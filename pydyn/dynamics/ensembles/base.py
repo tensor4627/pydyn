@@ -56,7 +56,7 @@ class Ensemble:
             missing_text = ", ".join(missing)
             raise ValueError(f"Missing required state extensions: {missing_text}")
 
-    def step(self, state, context, dt):
+    def step(self, state, context, dt, *, hooks=()):
         """Execute one integration step using operator splitting.
         使用算子分裂执行一个积分步。
 
@@ -74,6 +74,14 @@ class Ensemble:
                 for evaluator, requests in planned.requests.items():
                     scopes.enter_context(evaluator.planned_requests(state, requests))
                 op.apply(state, context, dt * ts)
+            if hooks:
+                changed = getattr(op, "modifies", None)
+                geometry = {"r", "box"} if changed is None else {"r", "box"}.intersection(changed)
+                if geometry:
+                    for hook in hooks:
+                        callback = getattr(hook, "geometry_changed", None)
+                        if callback is not None:
+                            callback(state, context, frozenset(geometry))
         for constraint in context.constraints:
             constraint.apply(state, context)
 

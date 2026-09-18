@@ -9,6 +9,9 @@ import pytest
 import sys
 import cupy as cp
 
+# These tests require real Torch and are exercised in an isolated subprocess.
+collect_ignore = ["gpu_checks/sampling"]
+
 # Create mock torch and submodules to avoid import errors
 # 创建模拟 torch 和子模块以避免导入错误
 class MockModule:

@@ -4,6 +4,15 @@ PyDyn is a GPU-accelerated molecular dynamics simulation framework leveraging CU
 
 ## Prerequisites
 
+The `sampling` branch bundles pyGAS main for native Python CV/bias definitions,
+NEP biased MD, paired restart, and `.pt`/`.pt2` deployment. Install
+`pip install -e ".[sampling,cuda12]"` in a matching Python 3.10+ CUDA environment.
+Start with [the native sampling example](examples/nep_sampling.py),
+[the user manual](docs/user_manual.md#native-pygas-sampling-sampling-branch), or
+the [native sampling agent skill](agents/skills/pydyn-sampling/SKILL.md).
+Use `pydyn-sampling gui` for the bundled CV graph editor. Source updates are pinned
+and verified by `tools/sync_pygas.py`; ordinary `main` is maintained separately.
+
 - Python 3.8 or higher
 - CUDA Toolkit 11.0 or later
 - NVIDIA GPU with compute capability 8.0 or higher (Ampere architecture and newer)

@@ -1,0 +1,4 @@
+interface:
+  display_name: "PyDyn native sampling"
+  short_description: "Design CVs and run native biased MD with pyGAS"
+  default_prompt: "Use $pydyn-sampling to define, validate, run and restart a native PyDyn sampling calculation."

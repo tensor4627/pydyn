@@ -1,5 +1,10 @@
 # PyDyn Examples
 
+For native NEP + a Python-defined CV umbrella, use
+[`nep_sampling.py`](nep_sampling.py). All scientific settings are explicit;
+the script runs biased NVE and saves a paired MD/sampling checkpoint. See the
+[sampling user manual](../docs/user_manual.md#native-pygas-sampling-sampling-branch).
+
 For a small accelerated HotPP NVE/NVT/NPT run, use
 [`hotpp_dynamics.py`](hotpp_dynamics.py). It accepts an eager trained model,
 defaults to 20 steps with pauses, and writes thermodynamic data plus a final

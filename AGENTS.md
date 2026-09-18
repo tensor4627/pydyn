@@ -1,5 +1,26 @@
 # Repository Instructions
 
+## Sampling branch and portable skills
+
+- Native sampling lives in `pydyn.sampling`; use `agents/skills/pydyn-sampling`
+  for PyDyn execution and `agents/skills/pygas-workflow` for model/export/analysis
+  workflows. GPUMD deployment uses the bundled `gpumd-gpu-sampling-wsl` skill.
+- `tools/sync_pygas.py` imports committed pyGAS `main` blobs with a recorded
+  commit, source hashes and deterministic namespace relocation. Never copy its
+  dirty worktree as the upstream source. Review local adapter changes separately.
+- Keep generic upstream `base`, `tools` and `entrypoints` out of the global
+  import namespace. `import pydyn.sampling` remains lightweight.
+- Dynamics hooks expose lifecycle/geometry events only; pyGAS owns histories.
+  Evaluate candidates without committing, commit once after a completed step,
+  before observers, and stop a failed hooked trajectory until fresh restoration.
+- Bias force addition must not mutate borrowed physical force arrays. Use the
+  provider invalidation API, including metadata bindings, and retain independent
+  neighbor safety checks. Runtime, history and providers belong to one trajectory.
+- Real sampling tests live under `tests/gpu_checks/sampling`; run with that
+  directory as `--confcutdir` to avoid shared Torch mocks. The regular suite
+  invokes them in an isolated subprocess. Imported upstream tests also require
+  real Torch and run separately under `pydyn/sampling/upstream_tests`.
+
 ## Repository hygiene and documentation
 
 - Keep generated output, logs, model weights/checkpoints, private-model artifacts, and machine-specific validation evidence untracked.

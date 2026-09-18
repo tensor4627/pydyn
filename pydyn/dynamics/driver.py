@@ -6,6 +6,7 @@ with configurable ensembles, initializers, and observers.
 """
 
 from typing import List, Optional, Any
+import inspect
 
 from ..forces.cache import normalize_fields
 
@@ -50,6 +51,7 @@ class Simulation:
         ensemble: EnsembleLike,
         observers: Optional[List[ObserverCallable]] = None,
         updaters: Optional[List[UpdaterLike]] = None,
+        hooks: Optional[List[Any]] = None,
     ) -> None:
         """Initialize a molecular dynamics simulation.
         初始化分子动力学模拟。
@@ -68,6 +70,8 @@ class Simulation:
             updaters: Optional state updaters run after each completed MD step
                 and before observers. / 在完成的 MD 步后、observer 前运行的
                 可选状态 updater 列表。
+            hooks: Optional lifecycle/geometry hooks. Commit callbacks run
+                after integration and before observers.
         """
         self.state = state
         self.ensemble = ensemble
@@ -80,8 +84,29 @@ class Simulation:
         self.conditions: Any = None
         self.observers: List[ObserverCallable] = observers or []
         self.updaters: List[UpdaterLike] = list(updaters or [])
+        self.hooks = list(hooks or [])
+        if len({id(hook) for hook in self.hooks}) != len(self.hooks):
+            raise ValueError("The same simulation hook cannot be registered twice")
+        self._failed = False
 
         self._initialized: bool = False
+
+    def _call_hooks(self, method, *args):
+        for hook in self.hooks:
+            callback = getattr(hook, method, None)
+            if callback is not None:
+                callback(*args)
+
+    def _hook_error(self, error):
+        if self.hooks and not self._failed:
+            self._failed = True
+            for hook in self.hooks:
+                callback = getattr(hook, "on_error", None)
+                if callback is not None:
+                    try:
+                        callback(self, error)
+                    except Exception:
+                        pass  # Keep the original integration/commit error.
 
     def _resolve_conditions(self):
         """Resolve numeric thermodynamic targets at the current clock."""
@@ -92,6 +117,16 @@ class Simulation:
         return self.conditions
 
     def initialize(self) -> None:
+        """Initialize state, extensions, hooks and observers once."""
+        if self._failed:
+            raise RuntimeError("Failed hooked simulation requires a fresh checkpoint restore")
+        try:
+            self._initialize()
+        except BaseException as error:
+            self._hook_error(error)
+            raise
+
+    def _initialize(self) -> None:
         """Initialize the simulation.
         初始化模拟。
 
@@ -103,6 +138,13 @@ class Simulation:
         """
         if self._initialized:
             return
+
+        if self.hooks:
+            try:
+                inspect.signature(self.ensemble.step).bind(self.state, None, self.dt, hooks=self.hooks)
+            except TypeError as error:
+                raise TypeError("Ensemble does not support simulation hooks") from error
+        self._call_hooks("validate", self)
 
         validate_context = getattr(self.ensemble, "validate_context", None)
         if validate_context is not None:
@@ -142,11 +184,22 @@ class Simulation:
                 raise
             self.invalidate_caches()
 
+        self._call_hooks("on_initialize", self)
         initialize_observers(self.observers)
 
         self._initialized = True
 
     def step(self) -> None:
+        """Advance one full timestep, then commit hooks before observation."""
+        if self._failed:
+            raise RuntimeError("Failed hooked simulation requires a fresh checkpoint restore")
+        try:
+            self._step()
+        except BaseException as error:
+            self._hook_error(error)
+            raise
+
+    def _step(self) -> None:
         """Advance the simulation by one timestep.
         将模拟向前推进一个时间步。
 
@@ -159,7 +212,11 @@ class Simulation:
             self.initialize()
 
         conditions = self._resolve_conditions()
-        self.ensemble.step(self.state, conditions, self.dt)
+        self._call_hooks("before_step", self)
+        if self.hooks:
+            self.ensemble.step(self.state, conditions, self.dt, hooks=self.hooks)
+        else:
+            self.ensemble.step(self.state, conditions, self.dt)
 
         self.time += self.dt
         self.step_count += 1
@@ -175,6 +232,7 @@ class Simulation:
                 raise
             self.invalidate_caches(changed)
 
+        self._call_hooks("after_step", self)
         notify_observers(self.observers, self)
 
     def invalidate_caches(self, fields=None):
@@ -232,8 +290,11 @@ class Simulation:
         Calls finalize() on all observers to perform cleanup and final output.
         / 调用所有观察者的 finalize()，以执行清理和最终输出。
         """
-        for updater in self.updaters:
-            finalize = getattr(updater, "finalize", None)
-            if finalize is not None:
-                finalize()
-        finalize_observers(self.observers)
+        try:
+            for updater in self.updaters:
+                finalize = getattr(updater, "finalize", None)
+                if finalize is not None:
+                    finalize()
+            finalize_observers(self.observers)
+        finally:
+            self._call_hooks("on_finalize", self)

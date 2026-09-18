@@ -1,4 +1,6 @@
 # User defined
+/workspace/
+/pydyn/sampling/workspace/
 test/
 .vscode
 .vs

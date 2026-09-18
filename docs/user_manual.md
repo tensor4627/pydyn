@@ -606,3 +606,66 @@ input boundary when convenient.
 - Reusing a `State` with a different thermostat or barostat configuration can
   raise a `ValueError`. Remove or recreate the relevant state extension before
   starting a physically different run.
+
+
+## Native pyGAS sampling (sampling branch)
+
+Install the optional workflow dependencies with `pip install -e ".[sampling,cuda12]"`
+in a matching Python 3.10+ CUDA environment. PyDyn's base package remains lightweight;
+CV/model imports load Torch on demand. This branch bundles pyGAS main, with the exact
+source commit in `pydyn/sampling/upstream.json`; no sibling checkout is needed.
+
+Define CVs and biases with `pydyn.sampling.base` (the upstream Python procedure API).
+`PyGASForceModel` accepts a Python `torch.nn.Module`, a `.pt`, a `.pt2`, or a manifest.
+Python modules are privately copied, converted to FP64 and scripted in memory;
+they do not require an intermediate model file. Export with
+`pydyn.sampling.base.artifact.export_model_bundle` for deployment. AOTI artifacts
+retain their exact Torch/CUDA/C++ ABI/device/shape checks; failures never trigger
+an implicit TorchScript fallback.
+
+```python
+from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator
+from pydyn.forces.evaluator import ForceEvaluator
+from pydyn.dynamics import Simulation, VelocityVerlet
+from pydyn.neighbors.cuda_neighbor import CudaNeighborList
+
+config = SamplingConfig(mode="static", atomic_numbers=tuple(map(int, atoms.numbers)),
+                        cv_size=1, neighbor_rc=cutoff, max_neighbors=capacity)
+bias = PyGASForceModel(cv_bias_model, config,
+                      CudaNeighborList(len(atoms), capacity, cutoff), log_dir=log_dir)
+evaluator = BiasedForceEvaluator(ForceEvaluator.from_model(physical_model), bias)
+sim = Simulation(state, context, dt_ps, initializers,
+                 VelocityVerlet(evaluator), hooks=[bias])
+sim.run(steps)
+```
+
+The complete CLI example is `examples/nep_sampling.py`: NEP + a user-defined
+mean-directed-neighbor-distance umbrella. Supply structure/model/library/output,
+center (angstrom), stiffness (eV/angstrom^2), cutoff (angstrom), temperature (K),
+dt (ps), max-neighbors and steps explicitly. This engineering CV has a hard
+neighbor cutoff and is not a universal production CV. Physical and bias E/F/virial
+are added; every force consumer must use the same biased evaluator.
+
+Supported modes are cvonly/static/metad/wtmetad/opes with standard NVE,
+Nose-Hoover or Berendsen NVT and MTTK NPT. Specify deposit_interval for MetaD/WTMetaD;
+OPES pace and parameters belong to the model. Use full PBC, CUDA FP64 geometry,
+right-handed cells with heights > 2 * bias cutoff, and at most momentum-only COM
+constraints. The original FP32 neighbor search remains a separate precision boundary.
+Optimized Verlet, spin, embedded MC, stochastic restart, multiple walkers and
+native FFS/path stopping are not part of this adapter; monitor construction/export
+and GPUMD FFS/path workflows remain available in the bundled upstream tools.
+
+Use `save_checkpoint(sim, bias, path, physical_id=...)` and `load_checkpoint` from
+`pydyn.sampling`. Identify the actual physical potential/parameters, preferably by
+SHA256. Restore fresh objects with `initializer=[]` and the same settings. Checkpoints
+pair MD state, thermostat/barostat state, committed history and current force packet.
+Use a fresh log directory per restart. `GASCVlog.txt` keeps bias/CV/mean-force columns;
+`GASCVsteps.txt` supplies their step numbers. Hills alone are not a complete restart.
+
+`pydyn-sampling gui` (or `python -m pydyn.sampling gui`) launches the bundled graph
+editor. The same CLI provides `reweight`, `opes-reweight`, and `opes-flooding`.
+The graph editor builds and exports models; execute PyDyn with the Python API above.
+Use explicit workspace/output paths, keeping runs under ignored `workspace/<task>/`.
+Repository agent workflows live in `agents/skills`: start native MD with
+`pydyn-sampling`, model/export/analysis with `pygas-workflow`, and GPUMD deployment
+with `gpumd-gpu-sampling-wsl`. Their scripts and templates use the bundled namespace.

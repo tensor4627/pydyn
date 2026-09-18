@@ -608,3 +608,57 @@ PyDyn 内部保持一套统一的单位约定，并在边界处进行转换。
   2D 薄层，只能使用 `x`、`y` 等面内分量，并可选择使用 `xy`。
 - 以不同的恒温器或恒压器配置复用 `State` 可能引发 `ValueError`。
   在开始物理设置不同的模拟之前，请移除或重新创建相应的模拟状态扩展。
+
+
+## 原生 pyGAS 采样（sampling 分支）
+
+在匹配的 Python 3.10+ CUDA 环境中运行 `pip install -e ".[sampling,cuda12]"`。
+本分支内置 pyGAS main，来源提交记录在 `pydyn/sampling/upstream.json`，无需兄弟仓库。
+基础包保持轻量；导入 CV/模型时才加载 Torch。
+
+通过 `pydyn.sampling.base` 使用上游的 CV、偏置和 procedure API。
+`PyGASForceModel` 可以接收 Python `torch.nn.Module`、`.pt`、`.pt2` 或 manifest。
+Python 模型会被独立复制、转换为 FP64，并在内存中 script，无须手工导出中间文件。
+需要部署时调用 `pydyn.sampling.base.artifact.export_model_bundle`。
+`.pt2` 严格检查 Torch/CUDA/C++ ABI、设备和尺寸范围；失败不会自动回退 `.pt`。
+
+```python
+from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator
+from pydyn.forces.evaluator import ForceEvaluator
+from pydyn.dynamics import Simulation, VelocityVerlet
+from pydyn.neighbors.cuda_neighbor import CudaNeighborList
+
+config = SamplingConfig(mode="static", atomic_numbers=tuple(map(int, atoms.numbers)),
+                        cv_size=1, neighbor_rc=cutoff, max_neighbors=capacity)
+bias = PyGASForceModel(cv_bias_model, config,
+                      CudaNeighborList(len(atoms), capacity, cutoff), log_dir=log_dir)
+evaluator = BiasedForceEvaluator(ForceEvaluator.from_model(physical_model), bias)
+sim = Simulation(state, context, dt_ps, initializers,
+                 VelocityVerlet(evaluator), hooks=[bias])
+sim.run(steps)
+```
+
+完整命令行示例为 `examples/nep_sampling.py`：NEP 势与用户定义的平均有向邻居距离 umbrella。
+显式提供 structure/model/library/output、center（Å）、stiffness（eV/Å²）、cutoff（Å）、
+temperature（K）、dt（ps）、max-neighbors 和 steps。这个工程 CV 带硬邻居截断，
+不是通用生产 CV。物理势与偏置的 E/F/维里相加，全部力消费者必须共用上述 evaluator。
+
+支持 cvonly/static/metad/wtmetad/opes，以及标准 NVE、Nose-Hoover/Berendsen NVT、
+MTTK NPT。MetaD/WTMetaD 必须显式给出 deposit_interval；OPES 的 pace 等参数由模型定义。
+要求全 PBC、CUDA FP64 几何、右手晶胞，各晶胞高度严格大于两倍偏置截断；约束仅支持
+移除质心动量。原邻居搜索仍使用 FP32，不能声称全流程 FP64。
+本适配层不支持 optimized Verlet、spin、嵌入 MC、随机重启、多 walker 或原生 FFS/path 停止；
+上游的 monitor 构造/导出及 GPUMD FFS/path 工作流仍由内置工具提供。
+
+使用 `pydyn.sampling` 的 `save_checkpoint(sim, bias, path, physical_id=...)` 与
+`load_checkpoint`。physical_id 应标识实际势和参数，推荐 SHA256。用全新对象、
+`initializer=[]` 和相同配置恢复。检查点配对保存 MD、恒温/恒压扩展、已提交历史与当前力包。
+每个 restart segment 使用新日志目录。`GASCVlog.txt` 保留 bias/CV/mean-force 列，
+对应完整步号位于 `GASCVsteps.txt`；单独高斯日志不是完整重启。
+
+`pydyn-sampling gui`（或 `python -m pydyn.sampling gui`）启动内置图编辑器，
+同一 CLI 提供 `reweight`、`opes-reweight`、`opes-flooding`。
+图编辑器负责构建和导出模型，PyDyn 执行使用上述 Python API。
+显式指定 workspace/output，将运行产物放在忽略的 `workspace/<task>/`。
+仓库 agent 技能位于 `agents/skills`：原生 MD 使用 `pydyn-sampling`，模型/导出/分析
+使用 `pygas-workflow`，GPUMD 部署使用 `gpumd-gpu-sampling-wsl`；脚本和模板已使用内置命名空间。

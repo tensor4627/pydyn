@@ -518,3 +518,46 @@ python -m pytest -q
 - 状态扩展实现 `copy()` 和有意义的配置比较。
 - 示例和文档链接到新工作流。
 - 已在 CUDA/CuPy 环境中运行针对性测试和完整的 `python -m pytest -q`。
+
+
+## 采样集成与来源同步
+
+`pydyn.sampling.base`、`.entrypoints`、`.tools` 从 pyGAS **main** 的 Git blob
+确定性导入，`upstream.json` 记录提交、原文件 SHA256 与迁移后 SHA256。
+`python tools/sync_pygas.py --source /path/to/pygas --ref main` 不读取源仓库脏工作区。
+`--check` 检查本地已记录快照，不查询远端。同步前拒绝覆盖本地修改；上游删除需显式审查。
+包装适配应修改同步脚本的 relocation 规则，不直接改生成文件。不会在 `sys.modules`
+注入通用 `base`/`tools` 别名。技能在仓库根供 agent 使用，并镜像为安装包资源供 GUI 调用。
+`upstream_docs` 是上游文档快照，原生契约维护在本手册与用户手册中。
+编辑器元数据、缓存、egg-info、上游二进制不导入。旧原型来源另记在
+`integration_origin.json`，不把它描述为 pyGAS main 已提交代码。
+
+Python 模型被独立复制并在内存中 script，序列化内容参与检查点身份。
+BiasRuntime 拥有历史/OPES 状态，evaluate 生成带 owner/revision 的候选，commit
+仅推进一个完整步。初始化产生 step 0 力包但不沉积 MetaD。几何通知保持算子顺序，
+位置和盒子变化合并到下一个力请求再求值。积分完成后、observer 前提交；失败后冻结
+带 hook 的轨迹。driver 不导入采样算法。偏置加和不修改物理力数组，失效走提供器 API。
+配对检查点以最后发布的 SHA256 manifest 绑定 MD/采样 generation，包含旧历史对应力包。
+重复查询与重启不重复沉积。未知扩展、不支持的积分器、嵌入 updater 和改几何约束明确拒绝。
+原生 NEP 仍要求默认 CUDA 流，采样桥不会放宽该限制。
+
+### GPU-Sampling ABI 参考
+
+2026-09-18 核查兄弟 GPUMD `GPU-Sampling-dev@3332787be85bb9d57af00c7518967f372a28bc27`，
+读取 `src/main_sampling/gas-metad.cu`、`gas-opes.cu`、`gas-model-runner.cu`。
+未提交改动仅在 `FFS_src/FFS_WORKFLOW_MANUAL.md` 与 `FFS_src/remote-runner/`，保持原样，
+不影响本次接口源码检查。输入为行晶格、Å、FP64 几何和 int64 有向边；输出为 eV、
+eV/Å 及 xx,yy,zz,xy,xz,yz,yx,zx,zy 九分量维里，转换为 PyDyn 完整 3×3 矩阵。
+GPUMD 在当前偏置求值后添加计划高斯，step 0 不沉积；OPES 使用独立八 tensor 状态
+和显式步号 ABI。源码检查不替代真实模型验证，也不是 MD 一致性测试。
+
+### 验证入口
+
+真实 Torch 测试避开共享 mock：
+`python -m pytest tests/gpu_checks/sampling --confcutdir=tests/gpu_checks/sampling -q`；
+上游回归为 `python -m pytest pydyn/sampling/upstream_tests -q`。
+PyDyn 全量套件通过子进程调用前者。先初始化 workspace，再运行
+`python -m tests.gpu_checks.sampling.run_cuda workspace/TASK --dual`，
+`--reuse-artifacts DIR` 用于明确验证已有保存模型。同模块的 `audit_contracts`
+检查 ABI 边界和独立 C++ loader。报告放在 workspace；短程工程测试不证明生产稳定性、
+科学收敛或加速收益。AOTI 保留上游 OPES 缓冲复用防护和严格装载检查。

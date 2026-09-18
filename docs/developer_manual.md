@@ -595,3 +595,63 @@ Before handing off a change:
 - Examples and docs link to the new workflow.
 - Targeted tests and full `python -m pytest -q` have been run in a CUDA/CuPy
   environment.
+
+
+## Sampling integration and source synchronization
+
+`pydyn.sampling.base`, `.entrypoints` and `.tools` are deterministic imports from
+pyGAS **main**, recorded with source and relocated SHA256 hashes in `upstream.json`.
+`python tools/sync_pygas.py --source /path/to/pygas --ref main` reads Git blobs,
+never dirty worktree files. `--check` verifies the recorded local import; it does
+not contact the remote. The sync rejects local modifications before writing and
+requires explicit review of upstream deletions. Update the relocation function
+for packaging adaptations instead of editing imported files. Original generic
+`base`/`tools` packages are never injected into `sys.modules`. Skills are mirrored
+at the repository root for agents and as package resources for installed GUI tools.
+Upstream manuals under `upstream_docs` are source snapshots; the native contract
+is maintained here and in the user manual. Editor metadata, caches, egg-info and
+upstream binaries are excluded. Local prototype provenance is recorded separately
+in `integration_origin.json`; it is not represented as committed pyGAS main code.
+
+The native runtime accepts artifact paths or Python modules. Modules are copied
+and scripted in memory, and serialized bytes contribute to their checkpoint
+identity. BiasRuntime owns histories and OPES state; evaluate creates an owned,
+revision-tagged candidate and commit advances exactly one step. Initialization
+creates step-0 E/F/virial without MetaD deposition. Geometry notifications follow
+operators in their existing order, combining position and box changes until the
+next force request. Commit occurs after completed integration and before observers.
+Failure freezes hooked trajectories. The core driver imports no sampling algorithms.
+
+The additive evaluator preserves physical array ownership and uses provider
+invalidation APIs. Full-step checkpoints save both MD and sampling generations
+with a final SHA256 manifest, including the old-history force packet. Repeated
+queries and restarts must not deposit again. Unknown extensions, unsupported
+integrators, embedded updaters and geometry-changing constraints are rejected.
+Native NEP uses the default CUDA stream; the sampling bridge does not relax this.
+
+### GPU-Sampling ABI reference
+
+Inspected 2026-09-18: sibling GPUMD `GPU-Sampling-dev`, commit
+`3332787be85bb9d57af00c7518967f372a28bc27`, source paths
+`src/main_sampling/gas-metad.cu`, `gas-opes.cu`, `gas-model-runner.cu`.
+Uncommitted changes were confined to `FFS_src/FFS_WORKFLOW_MANUAL.md` and
+`FFS_src/remote-runner/`; those were preserved and do not affect this source check.
+Geometry is row-cell Angstrom FP64; edges are directed int64 pairs; outputs are
+scalar eV, eV/Angstrom force and nine virial values in
+xx,yy,zz,xy,xz,yz,yx,zx,zy order, mapped to PyDyn's full 3x3 tensor.
+GPUMD evaluates bias before adding a scheduled hill and skips deposition at step 0.
+OPES uses its separate eight-tensor state and explicit step ABI. Actual saved-model
+validation remains required; C++ source inspection is not an MD parity test.
+
+### Verification
+
+Run real Torch tests independently of `tests/conftest.py` mocks:
+`python -m pytest tests/gpu_checks/sampling --confcutdir=tests/gpu_checks/sampling -q`
+and `python -m pytest pydyn/sampling/upstream_tests -q`. The full PyDyn suite invokes
+the former in a subprocess. GPU dual-backend/restart acceptance is available as
+`python -m tests.gpu_checks.sampling.run_cuda workspace/TASK --dual` after workspace
+initialization. `--reuse-artifacts DIR` explicitly tests existing saved models.
+Use `audit_contracts` from the same module package for ABI boundaries and the C++
+loader. Store reports under workspace; short engineering tests do not establish
+production stability, scientific convergence or a speedup. AOTI export retains
+upstream OPES buffer-reuse safeguards and never weakens loading checks.

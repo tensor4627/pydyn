@@ -16,11 +16,19 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+sampling = ["pyyaml", "matplotlib", "numpy"]
 cuda11 = ["cupy-cuda11x>=11.0"]
 cuda12 = ["cupy-cuda12x>=11.0"]
 
 [tool.setuptools.packages.find]
 include = ["pydyn*"]
+
+[project.scripts]
+pydyn-sampling = "pydyn.sampling.entrypoints.cli:main"
+
+[tool.setuptools.package-data]
+"pydyn.sampling" = ["upstream.json", "integration_origin.json", "upstream_docs/*.md", "upstream_docs/manual/*.md", "agents/skills/*/SKILL.md", "agents/skills/*/agents/*.yaml", "agents/skills/*/scripts/*.py", "agents/skills/*/assets/*.py", "agents/skills/*/references/*.md"]
+"pydyn.sampling.tools" = ["cv_bias_gui/*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
