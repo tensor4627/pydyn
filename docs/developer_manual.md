@@ -718,6 +718,13 @@ validation remains required; C++ source inspection is not an MD parity test.
 
 ### Verification
 
+Set `PYDYN_NEP_MODEL` to a Ga/N potential and `PYDYN_NEP_LIBRARY` to the built
+backend to enable `tests/gpu_checks/sampling/test_nep_cache.py`. Its four-step
+MetaD/NPT regression compares the shared route against uncached GPUMD search,
+checks five physical evaluations and one type mapping, and checks restart
+agreement at absolute tolerance 1e-10. This is a short regression, not evidence
+of ensemble convergence or bitwise equality between neighbor backends.
+
 Run real Torch tests independently of `tests/conftest.py` mocks:
 `python -m pytest tests/gpu_checks/sampling --confcutdir=tests/gpu_checks/sampling -q`
 and `python -m pytest pydyn/sampling/upstream_tests -q`. The full PyDyn suite invokes

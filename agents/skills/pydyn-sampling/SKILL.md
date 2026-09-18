@@ -23,8 +23,12 @@ deposition pace, ensemble and timestep. Do not infer production parameters from
 1. Build a Python procedure, or select a saved `.pt`, `.pt2` or bundle manifest.
    Python models are privately copied and scripted in memory. No manual export
    is needed. Test CV values and coordinate/strain derivatives independently.
-2. Construct `SamplingConfig`, an independent bias neighbor list, and
+2. Construct `SamplingConfig`, a bias neighbor list, and
    `PyGASForceModel(model_or_path, config, neighbors)` for each trajectory.
+   Before execution, `SharedNeighborList.bind` can replace participating NEP,
+   HotPP and bias lists with cutoff-specific views of one maximum-cutoff graph.
+   Retain each consumer's independent image/capacity checks; sharing does not
+   authorize multiple sampling runtimes or changing the force composition.
 3. Wrap the physical `ForceEvaluator` in `BiasedForceEvaluator`, give every
    force consumer that evaluator, and pass the same bias in `hooks=[bias]`.
    Bias augments physical E/F/virial; it must not replace the physical provider.

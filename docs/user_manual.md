@@ -715,11 +715,18 @@ dt (ps), max-neighbors and steps explicitly. This engineering CV has a hard
 neighbor cutoff and is not a universal production CV. Physical and bias E/F/virial
 are added; every force consumer must use the same biased evaluator.
 
+The example defaults to `--neighbor-mode shared`. Before initialization, bind
+`SharedNeighborList.bind({"nep": physical_model, "sampling": bias}, skin=0.3)`
+(import from `pydyn.neighbors`) to share one maximum-cutoff candidate graph.
+Use `--neighbor-mode pydyn` or `gpumd` for independent-search comparisons.
+Each consumer still validates its geometry and capacity.
+
 Supported modes are cvonly/static/metad/wtmetad/opes with standard NVE,
 Nose-Hoover or Berendsen NVT and MTTK NPT. Specify deposit_interval for MetaD/WTMetaD;
 OPES pace and parameters belong to the model. Use full PBC, CUDA FP64 geometry,
 right-handed cells with heights > 2 * bias cutoff, and at most momentum-only COM
-constraints. The original FP32 neighbor search remains a separate precision boundary.
+constraints. Legacy `CudaNeighborList` searches in FP32; shared PyDyn Verlet
+geometry uses FP64, while native NEP retains its own mixed precision.
 Optimized Verlet, spin, embedded MC, stochastic restart, multiple walkers and
 native FFS/path stopping are not part of this adapter; monitor construction/export
 and GPUMD FFS/path workflows remain available in the bundled upstream tools.

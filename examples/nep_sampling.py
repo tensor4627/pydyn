@@ -17,6 +17,7 @@ from pydyn.dynamics import Simulation, VelocityVerlet, MaxwellBoltzmannDistribut
 from pydyn.forces.nep_force import NEPForceModel
 from pydyn.forces.evaluator import ForceEvaluator
 from pydyn.neighbors.cuda_neighbor import CudaNeighborList
+from pydyn.neighbors import SharedNeighborList
 from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator, save_checkpoint
 from pydyn.sampling.base.combine import MetaDProcedure
 from pydyn.sampling.base.neighbor import PCVectorLB
@@ -46,6 +47,7 @@ def main():
     p.add_argument("--max-neighbors", type=int, required=True)
     p.add_argument("--steps", type=int, required=True)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--neighbor-mode", choices=("shared", "pydyn", "gpumd"), default="shared")
     args = p.parse_args()
     if args.stiffness < 0 or args.steps <= 0:
         p.error("stiffness must be nonnegative and steps positive")
@@ -53,12 +55,15 @@ def main():
     state = State()
     state.from_atoms(atoms)
     cp.random.seed(args.seed)
-    physical = NEPForceModel(args.model, library=args.library)
+    physical = NEPForceModel(args.model, library=args.library,
+                            neighbor_backend="gpumd" if args.neighbor_mode == "gpumd" else "pydyn")
     config = SamplingConfig("static", tuple(int(z) for z in atoms.numbers), 1,
                             args.cutoff, args.max_neighbors)
     model = MeanDistanceUmbrella(args.center, args.stiffness)
     bias = PyGASForceModel(model, config, CudaNeighborList(len(atoms), args.max_neighbors, args.cutoff),
                           log_dir=args.output / "logs")
+    neighbors = (SharedNeighborList.bind({"nep":physical, "sampling":bias})
+                 if args.neighbor_mode == "shared" else None)
     evaluator = BiasedForceEvaluator(ForceEvaluator.from_model(physical), bias)
     sim = Simulation(state, SimulationContext(target_temp=args.temperature), args.dt,
                      [MaxwellBoltzmannDistribution()], VelocityVerlet(evaluator), hooks=[bias])
@@ -67,6 +72,8 @@ def main():
     save_checkpoint(sim, bias, args.output / "checkpoint.json", physical_id=physical_id)
     sim.finalize()
     print(f"Completed {sim.step_count} steps; CV={bias.runtime.current['cv_now'].tolist()}")
+    if neighbors is not None:
+        print(f"Shared neighbors: {neighbors.rebuild_count} builds, {neighbors.geometry_count} geometry refreshes")
 
 
 if __name__ == "__main__":

@@ -605,6 +605,11 @@ GPUMD 在当前偏置求值后添加计划高斯，step 0 不沉积；OPES 使�
 
 ### 验证入口
 
+设置 `PYDYN_NEP_MODEL` 为 Ga/N 势、`PYDYN_NEP_LIBRARY` 为编译后的后端，启用
+`tests/gpu_checks/sampling/test_nep_cache.py`。四步 MetaD/NPT 回归比较共享路径与
+禁用缓存的 GPUMD 搜索，检查物理势仅计算五次、类型映射仅建立一次，并以绝对容差
+1e-10 检查断点续算。它不证明系综收敛，也不要求不同近邻后端逐位相等。
+
 真实 Torch 测试避开共享 mock：
 `python -m pytest tests/gpu_checks/sampling --confcutdir=tests/gpu_checks/sampling -q`；
 上游回归为 `python -m pytest pydyn/sampling/upstream_tests -q`。

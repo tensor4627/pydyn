@@ -68,6 +68,10 @@ class PyGASForceModel(ForcePlugin):
         if self._sim is not None and self._sim is not sim:
             raise ValueError("A pyGAS runtime cannot be shared between simulations")
 
+    def neighbor_request(self):
+        from pydyn.neighbors import NeighborRequest
+        return NeighborRequest(self.runtime.config.neighbor_rc, "full")
+
     def on_initialize(self, sim):
         self.validate(sim)
         self._sim = sim

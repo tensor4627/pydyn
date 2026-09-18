@@ -696,10 +696,16 @@ sim.run(steps)
 temperature（K）、dt（ps）、max-neighbors 和 steps。这个工程 CV 带硬邻居截断，
 不是通用生产 CV。物理势与偏置的 E/F/维里相加，全部力消费者必须共用上述 evaluator。
 
+示例默认 `--neighbor-mode shared`。从 `pydyn.neighbors` 导入 `SharedNeighborList`，
+在初始化前调用 `SharedNeighborList.bind({"nep": physical_model, "sampling": bias}, skin=0.3)`，
+即可共享最大截断的候选近邻图。使用 `--neighbor-mode pydyn` 或 `gpumd` 对照独立搜索。
+各组件的几何和容量检查仍然保留。
+
 支持 cvonly/static/metad/wtmetad/opes，以及标准 NVE、Nose-Hoover/Berendsen NVT、
 MTTK NPT。MetaD/WTMetaD 必须显式给出 deposit_interval；OPES 的 pace 等参数由模型定义。
 要求全 PBC、CUDA FP64 几何、右手晶胞，各晶胞高度严格大于两倍偏置截断；约束仅支持
-移除质心动量。原邻居搜索仍使用 FP32，不能声称全流程 FP64。
+移除质心动量。旧 `CudaNeighborList` 使用 FP32；共享 PyDyn Verlet 几何使用 FP64，
+原生 NEP 仍保留自身的混合精度，不能声称全流程 FP64。
 本适配层不支持 optimized Verlet、spin、嵌入 MC、随机重启、多 walker 或原生 FFS/path 停止；
 上游的 monitor 构造/导出及 GPUMD FFS/path 工作流仍由内置工具提供。
 
