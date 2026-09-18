@@ -1,5 +1,34 @@
 # PyDyn 用户手册
 
+## 原生 GPUMD NEP 接口
+
+`NEPForceModel` 直接调用 GPUMD CUDA 内核，支持普通 NEP3/4/5 及 ZBL 模型。
+Linux/WSL 下从外部 GPUMD 源码构建可选库，需要 `nvcc`；`--arch` 应匹配 GPU：
+
+```bash
+python tools/build_nep_backend.py --gpumd-source /path/to/GPUMD --arch 89
+python examples/nep_nve.py --structure model.xyz --model nep.txt \
+  --library build/nep/libpydyn_nep.so --steps 1000
+```
+
+```python
+from pydyn import NEPForceModel, ForceEvaluator
+from pydyn.dynamics import OptimizedVelocityVerlet
+model = NEPForceModel("nep.txt", library="build/nep/libpydyn_nep.so", fixed_cell=True)
+ensemble = OptimizedVelocityVerlet(ForceEvaluator.from_model(model))
+```
+
+也可用 `PYDYN_NEP_LIBRARY` 指定动态库。输出为 GPU 上的总能量（eV）、
+`(N,3)` 力（eV/Å）和完整 `(3,3)` virial（eV，等于 `-体积×应力`）。
+坐标须为当前设备上的连续 FP64 CuPy 数组，调用须使用 CUDA legacy default stream。
+力数组借用原生缓冲区，下次计算会覆盖；保存历史结果时须 `.copy()`。
+
+`fixed_cell=True` 表示两次普通 `compute` 调用之间，`compute_fresh` 可假定
+元素、盒子和 PBC 不变，以省去元数据同步。NPT 或可变元数据应保持默认 `False`。
+外部修改几何后须通知驱动器/积分器。单个模型实例不支持并发调用或多 GPU 分摊。
+不支持电荷、自旋、温度依赖 NEP，也不隐式读取 `run.in` 或启用 DFT-D3。
+链接的 GPUMD 后端遵循 GPL-3.0-or-later。
+
 [English](user_manual.md) | 中文
 
 geometry-only、无约束和无 hook 的运行可使用

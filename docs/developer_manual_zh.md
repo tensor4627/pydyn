@@ -1,5 +1,28 @@
 # PyDyn 开发者手册
 
+## 原生 NEP 后端约定
+
+`pydyn/forces/native/nep_bridge.cu` 持有 GPUMD NEP 对象和 GPU 缓冲区，
+在 GPU 上把 AoS 坐标转换并周期性包裹为 SoA。CuPy 输出视图保留 engine 所有者，
+在模型对象销毁或原子数变化后，旧视图仍保持有效；同一 engine 的下次求值会覆盖力。
+原生 virial 顺序 `xx yy zz xy xz yz yx zx zy` 转为完整笛卡尔张量。
+普通调用更新盒子/PBC/元素；固定盒子的 fresh 调用复用元数据。
+`invalidate_results()` 同时清除结果与静态绑定，保留 GPU 分配。
+未声明精确结果缓存，遵循未知依赖的保守失效规则；拒绝非默认 CUDA stream。
+
+构建脚本 `tools/build_nep_backend.py` 只修改构建目录中的 GPUMD 源码副本：
+把主机端 `exit(1)` 转为异常、保证析构不抛异常、禁用隐式 `run.in`/DFT-D3。
+数值内核不变，记录源码和库的哈希，不修改外部 GPUMD checkout。
+当前适配基于 GPUMD `256ae010`；仍受原生邻居容量和密度限制。
+模型、构建快照、二进制和机器相关验证证据不入库；分发后端须保留 GPL-3.0-or-later 声明。
+
+`tests/test_nep_contract.py` 不执行 GPU 计算。可选 GPU 测试需要
+`PYDYN_NEP_LIBRARY` 与 Ga/N 模型的 `PYDYN_NEP_MODEL`。
+`tools/validate_nep_backend.py` 使用 GaN 检查静态数值、九分量应变导数、
+未包裹坐标和 100 步轨迹，再测完整 NVE；该脚本会启动 GPU 工作，应明确选择执行。
+原生对照证明接口一致性，不等价于独立 NEP 实现验证；旧驱动器的测速结论不能直接
+套用到更新后的上游驱动器。
+
 [English](developer_manual.md) | 中文
 
 本手册介绍 PyDyn 的架构与扩展约定。

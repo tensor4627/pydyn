@@ -12,6 +12,40 @@ cell, and spin degrees of freedom. It is currently a research-code style
 project: examples are the best starting point, and the public API is still
 being tightened.
 
+## Native GPUMD NEP
+
+`NEPForceModel` evaluates ordinary NEP3/4/5 and ZBL potentials with GPUMD's
+native CUDA kernels. Build the optional Linux/WSL library from an external
+GPUMD checkout (CUDA `nvcc` required; use your GPU's architecture):
+
+```bash
+python tools/build_nep_backend.py --gpumd-source /path/to/GPUMD --arch 89
+python examples/nep_nve.py --structure model.xyz --model nep.txt \
+  --library build/nep/libpydyn_nep.so --steps 1000
+```
+
+```python
+from pydyn import NEPForceModel, ForceEvaluator
+from pydyn.dynamics import OptimizedVelocityVerlet
+
+model = NEPForceModel("nep.txt", library="build/nep/libpydyn_nep.so", fixed_cell=True)
+ensemble = OptimizedVelocityVerlet(ForceEvaluator.from_model(model))
+```
+
+`PYDYN_NEP_LIBRARY` can replace the `library` argument. Results are CuPy arrays:
+total `potential_energy` (eV), `(N,3)` `forces` (eV/Å), and full `(3,3)` `virial`
+(eV, `-volume * stress`). Coordinates must be contiguous FP64 CuPy arrays on the
+current device. Use the legacy default CUDA stream. Force arrays borrow backend
+storage and are overwritten by the next evaluation; copy them for history.
+
+`fixed_cell=True` accelerates `compute_fresh` by promising unchanged species,
+cell and PBC between ordinary `compute` calls. Keep its default `False` for NPT
+or changing metadata. Notify the driver/integrator of external geometry edits.
+Each model instance is single-device and must not be evaluated concurrently.
+Charge/spin/temperature-dependent NEP and implicit `run.in`/DFT-D3 settings are
+not supported. The linked GPUMD backend is GPL-3.0-or-later. See the
+[developer contract](developer_manual.md#native-nep-backend).
+
 ## Dynamics imports
 
 Dynamics drivers, initializers, and ensembles are available from

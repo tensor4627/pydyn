@@ -6,6 +6,38 @@ This manual describes the architecture and extension conventions for PyDyn.
 It is written for contributors adding force models, ensembles, state
 extensions, minimizers, observers, or examples.
 
+## Native NEP backend
+
+`pydyn/forces/native/nep_bridge.cu` owns GPUMD `NEP` and device buffers. The
+ctypes adapter packs/wraps AoS coordinates into GPUMD's SoA layout on the GPU;
+CuPy views keep their engine owner alive across adapter resize/deletion.
+Virial planes `xx yy zz xy xz yz yx zx zy` map to the full Cartesian tensor.
+Ordinary calls refresh cell/PBC/species; fixed-cell fresh calls reuse metadata.
+`invalidate_results()` clears that binding as well as results, preserving native
+allocations. No exact-result cache is declared, so unknown dependencies remain
+conservative under evaluator invalidation. Non-default CUDA streams are rejected.
+
+`tools/build_nep_backend.py` copies an external source tree into the build
+directory, records source/library hashes, and builds a separate shared library.
+It changes host `exit(1)` errors to exceptions, makes vector destruction
+nonthrowing, and disables implicit `run.in`/DFT-D3 initialization; numerical
+kernels remain unchanged. The original checkout is untouched. GPUMD neighbor
+capacity/density restrictions still apply. The bridge was developed against
+GPUMD commit `256ae010`; source API changes may need explicit adaptation.
+Keep model files, binaries, source snapshots and machine-specific results
+untracked. Preserve GPUMD's GPL-3.0-or-later notices when distributing the backend.
+
+CPU-only metadata/invalidation tests are in `tests/test_nep_contract.py`.
+Optional GPU tests in `tests/test_nep_native.py` require `PYDYN_NEP_LIBRARY` and
+`PYDYN_NEP_MODEL` (the fixture expects a Ga/N model). The GaN-specific
+`tools/validate_nep_backend.py` checks GPUMD parity, all nine strain derivatives,
+unwrapped positions and a 100-step trajectory; it also measures complete NVE
+`Simulation.run` versus GPUMD with identical velocities and 50 warmup steps.
+That command launches GPU work; run it deliberately, with background load
+recorded. Native parity tests validate the adapter rather than an independent
+NEP implementation. No performance result on an older driver establishes the
+timing of a changed upstream driver.
+
 ## Design Principles
 
 - Runtime array data lives in CuPy. Convert to NumPy only at boundary APIs such

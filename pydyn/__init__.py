@@ -28,6 +28,7 @@ _LAZY_EXPORTS = {
     "MonteCarloUpdater": ".mc.updater",
     # Force routing and model classes
     "ForceModel": ".forces.base",
+    "NEPForceModel": ".forces.nep_force",
     "TorchMLForceModel": ".forces.ml",
     "DPA4CForceModel": ".forces.dpa4c_force",
     "ForceEvaluator": ".forces.evaluator",
@@ -76,6 +77,7 @@ def __getattr__(name):
 
 
 __all__ = [
+    "NEPForceModel",
     "State",
     "CanonicalSpinExtension",
     "TSPINNHThermostatExtension",

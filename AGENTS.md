@@ -21,6 +21,10 @@
 
 ## Force cache invariants
 
+- Native NEP force arrays borrow engine storage; copy them before retaining
+  historical results. Result invalidation must also clear its fixed-cell
+  metadata binding. The backend uses the legacy default CUDA stream only.
+
 - Distinguish unknown dependencies or mutations (`None`) from explicitly empty sets. Default force caching requires complete state/context dependencies and parameter keys, with exact input equality.
 - Full result invalidation must reach every provider, including providers with no State dependencies. Cache snapshots must preserve container types and independently copy nested mutable inputs.
 - Result invalidation must not replace independent neighbor-list safety checks. Optimized integrators must own saved forces and receive external state-mutation notifications.
