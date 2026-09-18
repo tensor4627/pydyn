@@ -23,7 +23,10 @@
 
 ## Repository hygiene and documentation
 
+- Keep only portable project skills in the repository; personal environment setup skills and machine-specific paths stay outside the project.
+
 - Keep generated output, logs, model weights/checkpoints, private-model artifacts, and machine-specific validation evidence untracked.
+- The entire `benchmarks/` tree and GPUMD's `neighbor.out` diagnostics are ignored; keep reusable validation code under `tests/` or `tools/`.
 - Keep internal reports, handoffs, review notes, and planning artifacts untracked, including `docs/superpowers/`.
 - Document user-facing behavior in the user manuals and implementation contracts in the developer manuals; consult relevant sections as needed. Separate maintained design documents require the project owner's explicit approval.
 - Record confirmed, reusable repository conventions and design invariants in the relevant `AGENTS.md` within the same change; replace superseded rules and omit temporary discussion or proposals.
@@ -46,9 +49,31 @@
 
 ## Force cache invariants
 
+- Shared neighbors are explicit and trajectory-local. Collect component cutoffs
+  before execution, build at max cutoff plus skin, and preserve full/half and
+  periodic-image semantics during filtering. Never deduplicate distinct images
+  by atom pair. Identical views are borrowed read-only arrays; retain independent
+  consumer geometry/capacity checks and exact geometry invalidation. External
+  NEP uses PyDyn search and native descriptor/force kernels; keep the GPUMD
+  search route for compatibility and parity checks. Sharing search is not a
+  claim of faster total MD or a change to force composition.
+  Shared CSR capacity is bounded by the master candidate maximum from rebuild;
+  retain this bound through cutoff crossings and empty rows. Reuse master
+  distances and compact masks once. Trusted built-in CSR access must not remove
+  validation from arbitrary external providers or exact geometry matching.
+
 - Native NEP force arrays borrow engine storage; copy them before retaining
   historical results. Result invalidation must also clear its fixed-cell
   metadata binding. The backend uses the legacy default CUDA stream only.
+  Ordinary NEP calls cache the full native E/F/virial packet against exact geometry;
+  independently compared species/cell/PBC snapshots survive result invalidation.
+  Engine replacement must reset metadata. NPT cell-only updates must not rebuild
+  species mappings. Fresh calls must clear old snapshots and publish only when
+  explicitly enabled. Bias additions must never overwrite cached physical forces.
+  Device-box builds keep geometry and expanded-cell matrices on GPU; the host
+  reads only integer allocation/dispatch status. Preserve host-library fallback,
+  reject unknown snapshot patch layouts, and invalidate neighbor lists on cell
+  changes. Failed device updates must discard metadata snapshots before retry.
 
 - Distinguish unknown dependencies or mutations (`None`) from explicitly empty sets. Default force caching requires complete state/context dependencies and parameter keys, with exact input equality.
 - Full result invalidation must reach every provider, including providers with no State dependencies. Cache snapshots must preserve container types and independently copy nested mutable inputs.

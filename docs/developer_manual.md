@@ -9,23 +9,96 @@ extensions, minimizers, observers, or examples.
 ## Native NEP backend
 
 `pydyn/forces/native/nep_bridge.cu` owns GPUMD `NEP` and device buffers. The
-ctypes adapter packs/wraps AoS coordinates into GPUMD's SoA layout on the GPU;
+internal-search adapter packs/wraps AoS coordinates into GPUMD's SoA layout on the GPU;
 CuPy views keep their engine owner alive across adapter resize/deletion.
 Virial planes `xx yy zz xy xz yz yx zx zy` map to the full Cartesian tensor.
-Ordinary calls refresh cell/PBC/species; fixed-cell fresh calls reuse metadata.
+Ordinary calls cache the complete E/F/virial packet using exact snapshots of
+N, coordinates, cell, species and PBC, with no context dependencies. Momentum
+and bias-history changes do not invalidate the physical potential. Coordinate,
+cell and species edits (including in-place edits) must miss the cache.
+Fixed-cell fresh calls reuse metadata.
 `invalidate_results()` clears that binding as well as results, preserving native
-allocations. No exact-result cache is declared, so unknown dependencies remain
-conservative under evaluator invalidation. Non-default CUDA streams are rejected.
+allocations. Independently checked metadata snapshots survive result invalidation:
+species are downloaded and vectorized into types only when changed. New libraries
+export `pydyn_nep_configure_cell` to update the small host cell/PBC without uploading
+types. Older libraries reuse the host type map but still upload types on cell changes.
+Rebuild the library to enable the cell-only path. Engine replacement resets metadata.
+New builds additionally export `pydyn_nep_configure_device_cell`: the cell argument
+is a device pointer; PBC and optional types are host pointers. GPU-owned `Box` and
+`ExpandedBox` buffers outlive all kernels. `tools/nep_device_patch.py` adapts kernel
+arguments to read these buffers without changing descriptor/force formulas; checked
+source anchors reject unknown layouts. GPU inversion and expansion preserve the
+upstream FP64/FP32 division of precision, but rounding need not be bitwise identical.
+Only five integers are downloaded at configuration: validity, small/large route and
+three bin counts. Host allocation/dispatch and native neighbor-rebuild checks still
+synchronize. Cell updates force neighbor rebuilding on both device and host paths.
+A failed update drops Python metadata snapshots because device storage may already
+have changed; restoring an old cell must reconfigure, not reuse a stale binding.
+Fresh calls bypass result matching and clear the old snapshot; they publish a new
+complete packet/snapshot only with `publish_fresh_cache=True` (default False).
+Non-default CUDA streams are rejected. Counters `evaluation_count`,
+`type_mapping_count`, and `configuration_count` expose actual work for profiling.
 
 `tools/build_nep_backend.py` copies an external source tree into the build
 directory, records source/library hashes, and builds a separate shared library.
 It changes host `exit(1)` errors to exceptions, makes vector destruction
-nonthrowing, and disables implicit `run.in`/DFT-D3 initialization; numerical
-kernels remain unchanged. The original checkout is untouched. GPUMD neighbor
-capacity/density restrictions still apply. The bridge was developed against
+nonthrowing, and disables implicit `run.in`/DFT-D3 initialization and `neighbor.out`
+diagnostics. Device-box patches change geometry access and neighbor invalidation,
+not NEP descriptor/force formulas. The original checkout is untouched. GPUMD neighbor
+capacity/density restrictions still apply to the internal-search route. The bridge was developed against
 GPUMD commit `256ae010`; source API changes may need explicit adaptation.
 Keep model files, binaries, source snapshots and machine-specific results
 untracked. Preserve GPUMD's GPL-3.0-or-later notices when distributing the backend.
+
+Legacy `neighbor.out` diagnostics are ignored by Git, as is
+the entire `benchmarks/` tree. The validator defaults to `benchmarks/fast/nep_native`.
+Result storage is cleared before actual evaluation and on all failed calls,
+so failures cannot expose stale results. The PyDyn neighbor route validates
+coordinate/cell finiteness. The internal route only validates the cell; neither
+route scans all outputs for nonfinite values.
+
+### External and shared neighbor contracts
+
+New builds export `pydyn_nep_configure_types` and `pydyn_nep_compute_external`.
+The latter accepts device AoS positions, int32 neighbors, int64 CSR row offsets,
+FP64 Cartesian image offsets and a safe row-capacity bound. Packing filters the native
+type-dependent radial/angular cutoffs and constructs SoA planes. The checked
+snapshot patch skips `find_neighbor_list_small_box`, uses a dynamic stride,
+and calls the existing explicit-displacement descriptor/force/ZBL kernels.
+This route uses those kernels for all cell sizes, without their internal search
+or fixed 2000-neighbor stride. Capacity grows without truncation; int32 plane
+overflow is rejected. Floating-point accumulation order can differ from GPUMD.
+The Python candidate cutoff has a small outward FP32 guard; native filtering
+retains the model cutoff. Keep separate periodic images, including self images.
+
+`SharedNeighborList.bind` gathers every explicit `NeighborRequest` before
+attaching views and rejects unsupported or already-running components. A
+trajectory-local master Verlet graph uses max cutoff plus skin. Exact geometry
+snapshots gate refreshes; smaller cutoffs reuse the master geometry kernel's
+squared distances and compact each selection mask once for all edge arrays.
+Candidate topology is sorted once per rebuild; equal cutoff/list-type views
+share arrays and CSR conversion. Arrays are borrowed read-only. Rebuilding and
+consumer-specific constraints remain independent of force-result caching.
+Consumers must still enforce their own image/MIC/capacity restrictions.
+
+The built-in NEP shared path obtains CSR in one service query; arbitrary external
+providers retain bounds/type validation. Sorted centers provide row boundaries
+directly by GPU search. CSR capacity is the master candidate maximum recorded at
+rebuild, a conservative upper bound rather than the current maximum row length;
+no per-step capacity scalar download is required. Empty rows and neighbors
+crossing a cutoff during Verlet reuse must preserve this bound. Exact geometry
+matching remains at consumer boundaries to detect unannounced in-place edits.
+
+The external NEP call never needs a host box; the current PyDyn Verlet service
+still downloads box/PBC for validation and deformation bounds. Do not describe
+the complete route as free of CPU transfers or synchronization. Search sharing
+does not imply faster total MD: filtering, snapshots, CSR/SoA conversion and
+explicit-image kernels must also be timed. Opaque backends need a real external
+neighbor contract before participating, and force-composition rules are unchanged.
+`tests/test_shared_neighbors.py` uses independent ASE image lists;
+`tests/test_nep_external.py` compares native E/F/virial across cell/image modes,
+ZBL, typewise cutoffs, empty lists and species changes. These tests are adapter
+parity, not independent validation of NEP formulas or long-time ensembles.
 
 CPU-only metadata/invalidation tests are in `tests/test_nep_contract.py`.
 Optional GPU tests in `tests/test_nep_native.py` require `PYDYN_NEP_LIBRARY` and

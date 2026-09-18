@@ -29,7 +29,7 @@ def main():
     p.add_argument("--model", type=Path, required=True)
     p.add_argument("--gpumd", type=Path, required=True)
     p.add_argument("--library", type=Path, default=Path("build/nep/libpydyn_nep.so"))
-    p.add_argument("--output", type=Path, default=Path("benchmarks/nep_native_20260918"))
+    p.add_argument("--output", type=Path, default=Path("benchmarks/fast/nep_native"))
     p.add_argument("--steps", type=int, default=1000)
     p.add_argument("--repeats", type=int, default=3)
     args = p.parse_args()

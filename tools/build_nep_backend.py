@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+from nep_device_patch import patch_device_box
 
 
 def main():
@@ -45,6 +46,7 @@ def main():
             if text.count("  initialize_dftd3();") != 1:
                 raise RuntimeError("Unsupported GPUMD DFT-D3 initialization layout")
             text = text.replace("  initialize_dftd3();", "  // No implicit run.in in the PyDyn backend.")
+        text = patch_device_box(rel.as_posix(), text)
         dest.write_text(text)
     units = ["force/nep.cu", "force/neighbor.cu", "force/potential.cu",
              "force/dftd3.cu", "model/box.cu", "utilities/error.cu"]
@@ -55,9 +57,14 @@ def main():
     subprocess.run(command, check=True)
     manifest = {"source": str(source), "sha256": hashes, "command": command,
                 "bridge_sha256": hashlib.sha256(bridge.read_bytes()).hexdigest(),
+                "device_box_sha256": hashlib.sha256(bridge.with_name("nep_device_box.cuh").read_bytes()).hexdigest(),
+                "external_neighbors_sha256": hashlib.sha256(bridge.with_name("nep_external_neighbors.cuh").read_bytes()).hexdigest(),
+                "patcher_sha256": hashlib.sha256(Path(__file__).with_name("nep_device_patch.py").read_bytes()).hexdigest(),
                 "library_sha256": hashlib.sha256(output.read_bytes()).hexdigest(),
                 "patches": ["exit(1) to exception", "nonthrowing GPU_Vector destructor",
-                            "disable implicit run.in/DFT-D3"]}
+                            "disable implicit run.in/DFT-D3", "device-resident Box and expanded box",
+                            "rebuild neighbors after cell update", "disable neighbor.out diagnostics",
+                            "external explicit-image neighbor evaluation"]}
     output.with_suffix(".json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(output)
 

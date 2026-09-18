@@ -12,6 +12,8 @@ CUDA 扩展模块。
 from importlib import import_module
 
 _LAZY_EXPORTS = {
+    "SharedNeighborList": ".shared",
+    "NeighborRequest": ".shared",
     "CudaNeighborList": ".cuda_neighbor",
     "VerletCudaNeighborList": ".verlet_cuda_neighbor",
     "SmallCellNeighborList": ".small_cell_neighbor",
@@ -29,6 +31,8 @@ def __getattr__(name):
 
 
 __all__ = [
+    "SharedNeighborList",
+    "NeighborRequest",
     "CudaNeighborList",
     "VerletCudaNeighborList",
     "SmallCellNeighborList",
