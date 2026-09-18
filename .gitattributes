@@ -1,0 +1,4 @@
+# Deterministic imported-source hashes and executable Linux scripts.
+pydyn/sampling/** text eol=lf
+agents/skills/** text eol=lf
+tools/run_sampling_wsl.sh text eol=lf

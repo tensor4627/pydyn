@@ -1,0 +1,4 @@
+interface:
+  display_name: "Reweight pyGAS MetaD"
+  short_description: "Reweight MetaD from model or manifest"
+  default_prompt: "Use $pygas-reweight-metad to reconstruct WTMetaD free energies and assess trajectory convergence."

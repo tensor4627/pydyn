@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>pyGAS · CV 工作流图</title>
+  <style>
+    :root { --bg:#0d1220; --panel:#161d31; --panel2:#1d2741; --line:#33415f; --text:#e7edf9; --muted:#9baac4; --accent:#6ea8fe; --green:#49d49d; --orange:#ffb454; --pink:#f783ac; --purple:#b197fc; --shadow:0 18px 45px rgba(0,0,0,.24); }
+    * { box-sizing:border-box; } body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 Inter, ui-sans-serif, system-ui, "Microsoft YaHei", sans-serif; overflow:hidden; }
+    button,input,select,textarea { font:inherit; } button { color:var(--text); border:1px solid #3c4c70; background:#243251; border-radius:8px; padding:8px 10px; cursor:pointer; } button:hover { border-color:var(--accent); background:#2b3d62; } button.primary { background:#3979e9; border-color:#5d98ff; } button.danger { color:#ffb4bd; } .app { height:100vh; display:grid; grid-template-columns:250px minmax(620px,1fr) 310px; grid-template-rows:64px 1fr; }
+    header { grid-column:1/4; display:flex; align-items:center; gap:16px; padding:10px 18px; border-bottom:1px solid #27334e; background:linear-gradient(100deg,#141d32,#111827); } .brand { min-width:206px; font-size:17px; font-weight:750; letter-spacing:.2px; } .brand em { color:var(--accent); font-style:normal; } .mode { display:flex; align-items:center; gap:8px; } .mode select { min-width:130px; } .toolbar { margin-left:auto; display:flex; align-items:center; gap:7px; } .pill { color:#b9caec; background:#1c2944; padding:5px 9px; border-radius:999px; border:1px solid #35466a; font-size:12px; }
+    .left,.right { overflow:auto; background:var(--panel); } .left { border-right:1px solid #27334e; padding:14px; } .right { border-left:1px solid #27334e; padding:14px; } h2 { margin:4px 0 9px; font-size:13px; letter-spacing:.35px; color:#cbd8f2; text-transform:uppercase; } h3 { margin:18px 0 7px; font-size:12px; color:var(--muted); } .hint { margin:0 0 14px; color:var(--muted); font-size:12px; } .palette { display:grid; gap:7px; } .palette button { text-align:left; width:100%; display:flex; align-items:center; gap:8px; } .dot { width:9px; height:9px; border-radius:50%; background:var(--accent); box-shadow:0 0 12px currentColor; } .dot.cv { background:var(--green); color:var(--green); }.dot.switch { background:var(--orange); color:var(--orange); }.dot.bias { background:var(--pink); color:var(--pink); }.dot.flow { background:var(--purple); color:var(--purple); }
+    .legend { border-top:1px solid #293752; margin-top:17px; padding-top:12px; color:var(--muted); font-size:12px; }.legend div { margin:6px 0; display:flex; gap:8px; align-items:center;}.sample { width:28px; border-top:2px solid var(--accent); }.sample.dashed{border-top-style:dashed;border-color:var(--orange)}
+    .workspace { position:relative; overflow:auto; background:radial-gradient(circle at 20% 18%,#192644 0,#111827 39%,#0d1220 100%); } .canvas { position:relative; width:1600px; height:940px; min-height:100%; background-image:radial-gradient(#33415a 1px,transparent 1px); background-size:22px 22px; } #edges { position:absolute; inset:0; width:1600px; height:940px; pointer-events:none; overflow:visible; } .edge { fill:none; stroke:#6ea8fe; stroke-width:2.2; opacity:.78; } .edge.config { stroke:var(--orange); stroke-dasharray:8 6; }.edge.selected{stroke:#fff;stroke-width:3.5}.node { position:absolute; width:205px; background:linear-gradient(160deg,#24314d,#1a2238); border:1px solid #3a4a6c; border-radius:11px; box-shadow:var(--shadow); user-select:none; } .node.selected { outline:2px solid var(--accent); outline-offset:2px; }.node .title { display:flex; justify-content:space-between; align-items:center; padding:8px 10px; font-weight:700; cursor:grab; border-radius:10px 10px 0 0; background:#283758; }.node .title:active{cursor:grabbing}.node.kind-cv .title{border-left:4px solid var(--green)}.node.kind-switch .title{border-left:4px solid var(--orange)}.node.kind-bias .title{border-left:4px solid var(--pink)}.node.kind-collect .title{border-left:4px solid var(--purple)}.node.kind-input .title,.node.kind-output .title{border-left:4px solid var(--accent)}.node .impl{padding:5px 10px;color:#9fb0d2;font:11px ui-monospace,Consolas,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ports { padding:2px 0 8px;}.port-row { height:23px; display:flex; align-items:center; gap:7px; padding:0 9px; color:#c5d2ea; font-size:11px; }.port-row.out { justify-content:flex-end; }.port { width:12px;height:12px;border-radius:50%;border:2px solid #9fb8eb;background:#11192b; cursor:crosshair; flex:0 0 auto; }.port:hover,.port.pending{background:var(--accent);box-shadow:0 0 0 4px rgba(110,168,254,.2)}.port.config{border-color:var(--orange)}.port.value{border-color:var(--green)}.port.bias{border-color:var(--pink)}.port.cv{border-color:var(--purple)}
+    .empty { color:var(--muted); font-size:12px; padding:16px 0; }.form label { display:block; margin:10px 0 4px; color:#b6c5e2; font-size:12px; }.form input,.form select,.form textarea, header select { width:100%; color:var(--text); background:#101827; border:1px solid #344362; border-radius:7px; padding:7px 8px; }.form textarea{min-height:72px;resize:vertical;font:11px ui-monospace,Consolas,monospace}.field-help{color:var(--muted);font-size:11px;margin-top:3px}.node-actions{display:flex;gap:7px;margin-top:16px}.status { white-space:pre-wrap; background:#0d1423; border:1px solid #2b3a59; border-radius:8px; color:#b9cae6; padding:9px; max-height:200px; overflow:auto; font:11px/1.4 ui-monospace,Consolas,monospace; }.status.ok{border-color:#2e8568;color:#bcf2da}.status.error{border-color:#9d4655;color:#ffc2c9}.mini{font-size:11px;color:var(--muted)}.notice{color:#f8cc85;background:#342b1c;border:1px solid #705527;padding:8px;border-radius:8px;font-size:12px;margin:10px 0}.hidden{display:none!important}
+    .canvas { cursor:grab; touch-action:none; }
+    .canvas.panning { cursor:grabbing; user-select:none; }
+    .workspace { touch-action:none; }
+    .workspace.panning .canvas { cursor:grabbing; user-select:none; }
+    .canvas { min-width:100%; }
+    #edges { width:100%; height:100%; }
+    .port-row { height:29px; }
+    .port { width:18px; height:18px; border-width:3px; }
+    .edge.preview { stroke:var(--orange); stroke-dasharray:9 6; opacity:1; }
+    .edge.selectable { cursor:pointer; pointer-events:stroke; }
+    .edge-hitbox { fill:none; stroke:transparent; cursor:pointer; }
+    .language { position:absolute; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:7px; color:var(--muted); font-size:12px; }
+    .language select { min-width:104px; }
+    .hint-list { margin:0 0 14px; padding-left:18px; color:var(--muted); font-size:12px; }
+    .hint-list li { margin:5px 0; }
+    .connection-card { padding:9px; border:1px solid #344362; border-radius:8px; background:#101827; }
+    .connection-card + .connection-card { margin-top:8px; }
+    .connection-card strong { display:block; color:#cbd8f2; margin-bottom:3px; }
+    .connection-card code { color:#b9caec; font-size:11px; }
+    .path-control { display:flex; gap:7px; }
+    .path-control input { flex:1; min-width:0; }
+    .path-control button { flex:0 0 auto; white-space:nowrap; }
+    .theme-toggle { position:relative; width:52px; height:30px; padding:0; border:0; border-radius:999px; background:#314363; overflow:hidden; flex:0 0 auto; }
+    .theme-toggle:hover { background:#3b5078; border:0; }
+    .theme-toggle .theme-icon { position:absolute; top:5px; width:20px; color:#dce8ff; font-size:14px; line-height:20px; text-align:center; }
+    .theme-toggle .theme-icon.sun { left:3px; color:#ffd166; }
+    .theme-toggle .theme-icon.moon { right:3px; }
+    .theme-toggle .theme-thumb { position:absolute; z-index:1; top:3px; left:3px; width:24px; height:24px; border-radius:50%; background:#f7f9ff; box-shadow:0 2px 7px rgba(0,0,0,.35); transition:transform .22s ease, background .22s ease; }
+    body[data-theme="dark"] .theme-toggle .theme-thumb { transform:translateX(22px); }
+    body[data-theme="light"] { --bg:#f2f2f7; --panel:#ffffff; --panel2:#f7f7fc; --line:#d1d1d6; --text:#1c1c1e; --muted:#6e6e73; --accent:#007aff; --green:#34c759; --orange:#ff9500; --pink:#ff2d55; --purple:#5856d6; --shadow:0 12px 28px rgba(28,28,30,.12); }
+    body[data-theme="light"] header { border-color:#d1d1d6; background:linear-gradient(100deg,#ffffff,#f5f5fa); }
+    body[data-theme="light"] button { color:#1c1c1e; border-color:#c7c7cc; background:#ffffff; }
+    body[data-theme="light"] button:hover { background:#e9f2ff; border-color:#007aff; }
+    body[data-theme="light"] button.primary { color:#ffffff; background:#007aff; border-color:#007aff; }
+    body[data-theme="light"] .pill { color:#3a3a3c; background:#f2f2f7; border-color:#d1d1d6; }
+    body[data-theme="light"] .left { border-color:#d1d1d6; } body[data-theme="light"] .right { border-color:#d1d1d6; }
+    body[data-theme="light"] h2 { color:#3a3a3c; } body[data-theme="light"] .legend { border-color:#d1d1d6; }
+    body[data-theme="light"] .workspace { background:radial-gradient(circle at 20% 18%,#e7f0ff 0,#f7f9fd 39%,#eef0f5 100%); }
+    body[data-theme="light"] .canvas { background-image:radial-gradient(#c7d5ec 1px,transparent 1px); }
+    body[data-theme="light"] .edge { stroke:#007aff; } body[data-theme="light"] .edge.config,body[data-theme="light"] .edge.preview { stroke:var(--orange); } body[data-theme="light"] .edge.selected { stroke:#1c1c1e; }
+    body[data-theme="light"] .node { background:linear-gradient(160deg,#ffffff,#f4f6fb); border-color:#c9d2e3; }
+    body[data-theme="light"] .node .title { background:#e8effb; } body[data-theme="light"] .node .impl { color:#5f6c80; }
+    body[data-theme="light"] .port-row { color:#3a4658; } body[data-theme="light"] .port { background:#ffffff; border-color:#5577ad; } body[data-theme="light"] .port.config { border-color:var(--orange); } body[data-theme="light"] .port.value { border-color:var(--green); } body[data-theme="light"] .port.bias { border-color:var(--pink); } body[data-theme="light"] .port.cv { border-color:var(--purple); }
+    body[data-theme="light"] .form input,body[data-theme="light"] .form select,body[data-theme="light"] .form textarea,body[data-theme="light"] header select { color:#1c1c1e; background:#ffffff; border-color:#c7c7cc; }
+    body[data-theme="light"] .status { color:#3a4658; background:#f7f9fd; border-color:#cbd5e6; }
+    body[data-theme="light"] .notice { color:#7a4e00; background:#fff7e6; border-color:#f0c36b; }
+    body[data-theme="light"] .connection-card { background:#f7f9fd; border-color:#cbd5e6; }
+    body[data-theme="light"] .connection-card strong { color:#1c1c1e; } body[data-theme="light"] .connection-card code { color:#235b9e; }
+    body[data-theme="light"] .theme-toggle { background:#d1d1d6; } body[data-theme="light"] .theme-toggle:hover { background:#c7c7cc; }
+    body[data-theme="light"] .theme-toggle .theme-thumb { background:#ffffff; }
+  </style>
+</head>
+<body data-theme="dark">
+<div class="app">
+  <header>
+    <div class="brand"><em>pyGAS</em> · <span data-i18n="brand">CV 工作流图</span></div>
+    <div class="mode"><span class="mini" data-i18n="calculationMode">计算模式</span><select id="mode"><option value="metad" data-i18n="modeMetad">MetaD / 有偏采样</option><option value="opes" data-i18n="modeOpes">OPES / 压缩概率增强采样</option><option value="cvonly" data-i18n="modeCvOnly">CVOnly / 零偏置</option></select></div>
+    <span class="pill" id="graphInfo">载入模块中…</span>
+    <div class="language"><span>Language</span><select id="language"><option value="zh">中文</option><option value="en">English</option></select></div>
+    <div class="toolbar"><button id="load" data-i18n="loadYaml">读取 YAML</button><button id="save" data-i18n="saveWorkflow">保存 YAML + Markdown</button><button id="generate" data-i18n="generateScript">生成脚本</button><button class="primary" id="build" data-i18n="buildValidate">构建并验证模型包</button></div>
+    <button id="global-config" data-i18n="globalConfig">全局配置</button>
+    <button id="theme-toggle" class="theme-toggle" type="button" role="switch" aria-checked="true"><span class="theme-icon sun" aria-hidden="true">☀</span><span class="theme-icon moon" aria-hidden="true">☾</span><span class="theme-thumb" aria-hidden="true"></span></button>
+  </header>
+  <aside class="left">
+    <h2 data-i18n="components">组件库</h2><ul class="hint-list"><li data-i18n="hintAdd">单击卡片加入节点。</li><li data-i18n="hintConnect">从输出圆点连接到输入圆点。</li><li data-i18n="hintNode">单击节点修改实现与参数。</li><li data-i18n="hintEdge">单击连线以确认连接或断开。</li><li data-i18n="hintPan">拖动画布空白区域浏览全图。</li></ul>
+    <h3>Neighbor</h3><div class="palette" id="palette-neighbor"></div>
+    <h3>Colvar</h3><div class="palette" id="palette-cv"></div>
+    <h3 data-i18n="switchHeading">Switch（CV 初始化参数）</h3><div class="palette" id="palette-switch"></div>
+    <h3>Flow</h3><div class="palette"><button data-add="input"><i class="dot"></i><span data-i18n="inputCard">Inputs：positions / cell / 邻居表</span></button><button data-add="reduce"><i class="dot flow"></i><span data-i18n="reduceCard">Reduce：mean / sum / first</span></button><button data-add="collect"><i class="dot flow"></i><span data-i18n="collectCard">Collect CV：拼接 CV 向量</span></button><button data-add="output"><i class="dot"></i><span data-i18n="outputCard">Outputs：CV / bias</span></button></div>
+    <h3>Bias</h3><div class="palette" id="palette-bias"></div>
+    <div class="legend"><div><i class="sample"></i><span data-i18n="runtimeFlow">运行时张量流</span></div><div><i class="sample dashed"></i><span data-i18n="configFlow">配置依赖（switch_func）</span></div></div>
+  </aside>
+  <main class="workspace" id="workspace"><div class="canvas" id="canvas"><svg id="edges" viewBox="0 0 1600 940"></svg><div id="nodes"></div></div></main>
+  <aside class="right">
+    <h2 id="inspectorTitle">工作流设置</h2><div id="inspector"></div>
+    <h3 data-i18n="status">执行状态</h3><div id="status" class="status">等待操作。</div>
+    <div class="notice" data-i18n-html="notice">计算产物只写到 <code>workspace/&lt;task&gt;/</code>：workflow.yaml、workflow.md、脚本、.pt、GAScfg.yaml 与 run.in 片段均不会进入 Git。</div>
+  </aside>
+</div>
+<script>
+(() => {
+  const $ = s => document.querySelector(s);
+  const state = { catalog:null, graph:null, selected:null, selectedEdge:null, pending:null, pointer:null, language:'zh', theme:'dark', workRoot:'', workspace:'', repoRoot:'' };
+  try { state.theme=localStorage.getItem('pygas-theme')==='light'?'light':'dark'; } catch (_) {}
+  const colorFor = kind => ({input:'',output:'',neighbor:'',cv:'cv',switch:'switch',reduce:'flow',collect:'flow',bias:'bias'})[kind] || '';
+  const id = prefix => `${prefix}_${Math.random().toString(36).slice(2,8)}`;
+  const getEntry = (kind,name) => (state.catalog?.[kind] || []).find(x=>x.name===name);
+  const defaultParam = p => {
+    if (p.name === 'd0') return '0.8'; if (p.name === 'dmax') return '1.4'; if (p.name === 'r0') return '0.2';
+    if (p.name === 'sigma') return 'torch.tensor([0.1])'; if (p.name === 'weight') return 'torch.tensor([0.01])'; if (p.name === 'scale') return 'torch.tensor([1.0])';
+    if (p.name === 'temp') return '300'; if (p.name === 'bias_factor') return '10'; if (p.name === 'clamp_factor') return '5';
+    if (p.name === 'cutoff') return '5'; if (p.name === 'nn') return '6'; if (p.name === 'mm') return '12';
+    if (p.name === 'internal_dtype') return 'None'; if (p.name === 'pdl') return 'torch.tensor([[0.0, 1.0]])';
+    if (p.name === 'lowerbound' || p.name === 'upbound' || p.name === 'lowerk' || p.name === 'upk' || p.name === 'lstep' || p.name === 'rstep') return 'torch.tensor([0.0])';
+    if (p.name === 'interval') return '1'; return p.default || '';
+  };
+  function createNode(kind, className='', position={x:320,y:160}) {
+    const title = {input:'Inputs',output:'Outputs',neighbor:'Neighbor',cv:'CV',switch:'Switch',reduce:'Reduce',collect:'Collect CV',bias:'Bias'}[kind];
+    const entry = kind && ['neighbor','cv','switch','bias'].includes(kind) ? getEntry(kind,className) : null;
+    const params = {}; (entry?.params || []).forEach(p => { if (!p.is_module_param && p.name!=='n_atoms') params[p.name]=defaultParam(p); });
+    return { id:id(kind), kind, title, alias:`${kind}_${Math.random().toString(36).slice(2,5)}`, class_name:className, params, position };
+  }
+  function addEdge(sourceNode,sourcePort,targetNode,targetPort) { return {id:id('e'),source:{node:sourceNode,port:sourcePort},target:{node:targetNode,port:targetPort}}; }
+  function defaultGraph(mode='metad') {
+    const neighbor = state.catalog.neighbor.find(x=>x.name==='PCVectorLB') || state.catalog.neighbor[0];
+    const cv = state.catalog.cv.find(x=>x.name==='CoordNum') || state.catalog.cv[0];
+    const sw = state.catalog.switch.find(x=>x.name==='LessThanCubic') || state.catalog.switch[0];
+    const bias = state.catalog.bias.find(x=>x.name==='MetaDGaussianBias') || state.catalog.bias[0];
+    const input={id:'input',kind:'input',title:'Inputs',alias:'inputs',class_name:'',params:{},position:{x:50,y:310}};
+    const nb=createNode('neighbor',neighbor.name,{x:300,y:300}); nb.id='neighbor'; nb.alias='neighbor';
+    const s=createNode('switch',sw.name,{x:540,y:70}); s.id='switch'; s.alias='switch';
+    const c=createNode('cv',cv.name,{x:570,y:310}); c.id='cv'; c.alias='cv_coordnum';
+    const r=createNode('reduce','',{x:830,y:310}); r.id='reduce'; r.alias='reduce_mean'; r.params={operation:'mean'};
+    const collect=createNode('collect','',{x:1080,y:310}); collect.id='collect'; collect.alias='collect_cv';
+    const output={id:'output',kind:'output',title:'Outputs',alias:'outputs',class_name:'',params:{},position:{x:1360,y:310}};
+    const nodes=[input,nb,s,c,r,collect,output];
+    const edges=[addEdge('input','pos','neighbor','pos'),addEdge('input','cell','neighbor','cell'),addEdge('input','side_array','neighbor','side_array'),addEdge('neighbor','pcvector','cv','pcvector'),addEdge('neighbor','side_array','cv','side_array'),addEdge('switch','switch','cv','switch_func'),addEdge('cv','value','reduce','value'),addEdge('reduce','value','collect','value'),addEdge('collect','cv','output','cv')];
+    if(mode==='metad') { const b=createNode('bias',bias.name,{x:1100,y:585}); b.id='bias'; b.alias='bias'; nodes.splice(nodes.length-1,0,b); edges.push(addEdge('collect','cv','bias','cv'),addEdge('input','cv_traj','bias','cv_traj')); if((bias.forward_args||[]).includes('bias_traj'))edges.push(addEdge('input','bias_traj','bias','bias_traj')); edges.push(addEdge('bias','bias','output','bias')); }
+    const className=mode==='cvonly'?'GraphCVOnly':mode==='opes'?'GraphOPES':'GraphMetaD';
+    const opes={mode:'METAD',temperature:300.0,barrier:0.5,bias_factor:20.0,pace:500,sigma:[0.15],sigma_min:[0.01],fixed_sigma:false,compression_threshold:1.0,recursive_merge:true,periodic_min:[0.0],periodic_max:[0.0],calc_work:false};
+    return {version:2,mode,settings:{task_name:'cv-task',repo_dir:state.repoRoot,work_root:state.workRoot,workspace:state.workspace||state.workRoot,atoms_path:'',class_name:className,dtype_expr:'torch.double',device_expr:"torch.device('cuda')",cv_internal_dtype_expr:'None',cutoff:6.0,max_neighbors:512,history_size:2,max_cv_nums:10000,artifact_formats:['torchscript','aoti'],deployment_backend:'aoti',opes,script_path:'simulation/build_model.py',pt_path:'simulation/GASCVModel.pt',pt2_path:'simulation/GASCVModel.pt2',manifest_path:'simulation/GASCVModel.manifest.json',gascfg_path:'simulation/GAScfg.yaml',run_in_path:'simulation/run.in.snippet'},nodes,edges};
+  }
+  function ports(node) {
+    const mode=state.graph.mode; const entry=getEntry(node.kind,node.class_name);
+    if(node.kind==='input') return {in:{},out:{pos:'pos',cell:'cell',side_array:'side_array',...(mode==='metad'?{cv_traj:'cv_traj',bias_traj:'bias_traj'}:{})}};
+    if(node.kind==='output') return {in:{cv:'cv',...(mode==='metad'?{bias:'bias'}:{})},out:{}};
+    if(node.kind==='neighbor') return {in:{pos:'pos',cell:'cell',side_array:'side_array'},out:{pcvector:'pcvector',side_array:'side_array'}};
+    if(node.kind==='switch') return {in:{},out:{switch:'switch'}};
+    if(node.kind==='cv') { const ins={}; (entry?.forward_args||[]).forEach(a=>{const p={pcvector:'pcvector',side_vector:'pcvector',side_array:'side_array',edge_index:'side_array',pos:'pos',positions:'pos',coords:'pos',cell:'cell',lattice:'cell'}[a]; if(p) ins[p]=p;}); if(entry?.requires_switch)ins.switch_func='switch'; return {in:ins,out:{value:'value'}}; }
+    if(node.kind==='reduce') return {in:{value:'value'},out:{value:'value'}}; if(node.kind==='collect') return {in:{value:'value'},out:{cv:'cv'}};
+    if(node.kind==='bias') { const ins={cv:'cv',cv_traj:'cv_traj'}; if((entry?.forward_args||[]).includes('bias_traj'))ins.bias_traj='bias_traj'; return {in:ins,out:{bias:'bias'}}; } return {in:{},out:{}};
+  }
+  const typeClass = type => type==='switch'?'config':type==='value'?'value':type==='bias'?'bias':type==='cv'?'cv':'';
+  function updateCanvasSize(){
+    const nodes=state.graph?.nodes||[];
+    const maxX=Math.max(0,...nodes.map(node=>Number(node.position?.x)||0));
+    const maxY=Math.max(0,...nodes.map(node=>Number(node.position?.y)||0));
+    const width=Math.max(1600,Math.ceil((maxX+280)/200)*200);
+    const height=Math.max(940,Math.ceil((maxY+260)/160)*160);
+    const canvas=$('#canvas');const edges=$('#edges');
+    canvas.style.width=`${width}px`;canvas.style.height=`${height}px`;
+    edges.setAttribute('viewBox',`0 0 ${width} ${height}`);edges.setAttribute('width',String(width));edges.setAttribute('height',String(height));
+  }
+  function render() {
+    updateCanvasSize();
+    $('#mode').value=state.graph.mode; $('#graphInfo').textContent=state.language==='en'?`${state.graph.nodes.length} nodes · ${state.graph.edges.length} edges`:`${state.graph.nodes.length} 个节点 · ${state.graph.edges.length} 条连线`;
+    const host=$('#nodes'); host.innerHTML='';
+    state.graph.nodes.forEach(node=>{
+      const p=ports(node); const el=document.createElement('div'); el.className=`node kind-${node.kind}${state.selected===node.id?' selected':''}`; el.dataset.id=node.id; el.style.left=`${node.position.x}px`;el.style.top=`${node.position.y}px`;
+      const lines=(direction,obj)=>Object.entries(obj).map(([name,type])=>`<div class="port-row ${direction}">${direction==='in'?`<i class="port ${typeClass(type)}" data-dir="in" data-node="${node.id}" data-port="${name}" data-type="${type}" title="${name}"></i>`:''}<span>${name}</span>${direction==='out'?`<i class="port ${typeClass(type)}" data-dir="out" data-node="${node.id}" data-port="${name}" data-type="${type}" title="${name}"></i>`:''}</div>`).join('');
+      el.innerHTML=`<div class="title"><span>${node.title}</span><span class="mini">${node.id}</span></div><div class="impl">${node.class_name||node.kind}</div><div class="ports">${lines('in',p.in)}${lines('out',p.out)}</div>`;
+      el.querySelector('.title').addEventListener('pointerdown',e=>dragStart(e,node)); el.addEventListener('dblclick',()=>{state.selected=node.id;renderInspector();render();}); el.addEventListener('click',()=>{state.selected=node.id;renderInspector();render();}); host.append(el);
+    });
+    host.querySelectorAll('.port').forEach(el=>el.addEventListener('click',portClick)); requestAnimationFrame(renderEdges); renderInspector(); applyLanguage();
+  }
+  function renderEdges() { const svg=$('#edges');svg.innerHTML=''; const base=$('#canvas').getBoundingClientRect(); state.graph.edges.forEach(edge=>{const source=document.querySelector(`.port[data-dir="out"][data-node="${edge.source.node}"][data-port="${edge.source.port}"]`);const target=document.querySelector(`.port[data-dir="in"][data-node="${edge.target.node}"][data-port="${edge.target.port}"]`);if(!source||!target)return; const a=source.getBoundingClientRect(),b=target.getBoundingClientRect();const x1=a.left+a.width/2-base.left,y1=a.top+a.height/2-base.top,x2=b.left+b.width/2-base.left,y2=b.top+b.height/2-base.top;const dx=Math.max(55,Math.abs(x2-x1)*.46);const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',`M ${x1} ${y1} C ${x1+dx} ${y1}, ${x2-dx} ${y2}, ${x2} ${y2}`);path.setAttribute('class',`edge${edge.target.port==='switch_func'?' config':''}`);svg.append(path);}); }
+  function compatible(a,b){return a===b||((a==='value'||a==='cv')&&(b==='value'||b==='cv'));}
+  function portClick(event) { event.stopPropagation(); const el=event.currentTarget; const point={node:el.dataset.node,port:el.dataset.port,dir:el.dataset.dir,type:el.dataset.type}; if(point.dir==='out'){state.pending=point;document.querySelectorAll('.port').forEach(x=>x.classList.remove('pending'));el.classList.add('pending');setStatus('已选择输出端口。请选择目标输入端口。');return;} if(!state.pending){setStatus('请先点击一个输出端口。','error');return;} if(!compatible(state.pending.type,point.type)){setStatus(`端口类型不兼容：${state.pending.type} → ${point.type}`,'error');return;} const multi=(node,port)=>{const n=state.graph.nodes.find(x=>x.id===node);return (n.kind==='collect'&&port==='value')||(n.kind==='output'&&(port==='cv'||port==='bias'));}; if(!multi(point.node,point.port))state.graph.edges=state.graph.edges.filter(e=>!(e.target.node===point.node&&e.target.port===point.port)); state.graph.edges=state.graph.edges.filter(e=>!(e.source.node===state.pending.node&&e.source.port===state.pending.port&&e.target.node===point.node&&e.target.port===point.port));state.graph.edges.push(addEdge(state.pending.node,state.pending.port,point.node,point.port));state.pending=null;render();setStatus('已连接。'); }
+  function dragStart(event,node){if(event.button!==0)return;event.preventDefault();const initial={x:event.clientX,y:event.clientY,nx:node.position.x,ny:node.position.y}; const move=e=>{node.position.x=Math.max(10,initial.nx+e.clientX-initial.x);node.position.y=Math.max(10,initial.ny+e.clientY-initial.y);updateCanvasSize();const el=document.querySelector(`.node[data-id="${node.id}"]`);if(el){el.style.left=`${node.position.x}px`;el.style.top=`${node.position.y}px`;}renderEdges();}; const up=()=>{window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);};window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);}
+  function add(kind,className=''){
+    if(!state.graph)return;
+    if(kind==='bias'&&state.graph.mode!=='metad')return setStatus('Legacy Bias nodes are only valid in MetaD mode; OPES owns its compressed state and bias update.','error');
+    const fixed=['input','output'].includes(kind);
+    const existing=fixed?state.graph.nodes.find(node=>node.kind===kind):null;
+    if(existing){
+      state.selected=existing.id;state.selectedEdge=null;state.pending=null;state.pointer=null;
+      render();setStatus(`${existing.title} ${t('nodeAlreadyPresent')}`,'ok');return;
+    }
+    const pos=kind==='input'?{x:50,y:310}:kind==='output'?{x:1360,y:310}:{x:350+(state.graph.nodes.length%4)*210,y:80+((state.graph.nodes.length*87)%670)};
+    const node=createNode(kind,className,pos);
+    if(fixed){
+      if(!state.graph.nodes.some(item=>item.id===kind))node.id=kind;
+      node.alias=kind==='input'?'inputs':'outputs';
+    }
+    state.graph.nodes.push(node);state.selected=node.id;state.selectedEdge=null;state.pending=null;state.pointer=null;
+    render();setStatus(`${node.title} ${fixed?t('nodeRestored'):t('nodeAdded')}`,'ok');
+  }
+  document.querySelectorAll('[data-add]').forEach(button=>button.addEventListener('click',()=>add(button.dataset.add)));
+  function options(kind,current){return (state.catalog?.[kind]||[]).map(x=>`<option value="${x.name}"${x.name===current?' selected':''}>${x.name}</option>`).join('');}
+  function renderInspector(){const out=$('#inspector');const node=state.graph.nodes.find(n=>n.id===state.selected);if(!node){$('#inspectorTitle').textContent='工作流设置';const s=state.graph.settings;out.innerHTML=`<div class="form"><label>任务名</label><input data-setting="task_name" value="${esc(s.task_name)}"><label>结构文件（相对 work root）</label><input data-setting="atoms_path" placeholder="uploads/structure.xyz" value="${esc(s.atoms_path)}"><label>workflow YAML（修改后可读取）</label><input data-setting="workflow_path" placeholder="workspace/cv-task/workflow.yaml" value="${esc(s.workflow_path)}"><label>work root</label><input data-setting="work_root" value="${esc(s.work_root)}"><label>repo root</label><input data-setting="repo_dir" value="${esc(s.repo_dir)}"><label>模型类名</label><input data-setting="class_name" value="${esc(s.class_name)}"><label>邻居截断 / 最大邻居数</label><div style="display:flex;gap:7px"><input data-setting="cutoff" value="${esc(s.cutoff)}"><input data-setting="max_neighbors" value="${esc(s.max_neighbors)}"></div><label>cv_internal_dtype</label><input data-setting="cv_internal_dtype_expr" value="${esc(s.cv_internal_dtype_expr)}"><p class="field-help">保存后产生 workflow.yaml（规范数据）和 workflow.md（给人/agents 阅读）。修改 YAML 后点击“读取 YAML”即可形成新的参数图。Build 会生成 .pt，随后运行 GPUMD contract validator。</p></div>`;out.querySelectorAll('[data-setting]').forEach(i=>i.addEventListener('input',e=>state.graph.settings[e.target.dataset.setting]=e.target.value));return;}
+    $('#inspectorTitle').textContent=`节点 · ${node.title}`;let body=`<div class="form"><label>显示名</label><input data-title value="${esc(node.title)}"><label>别名（生成 Python 属性）</label><input data-alias value="${esc(node.alias)}">`;
+    if(['neighbor','cv','switch','bias'].includes(node.kind)) body+=`<label>实现</label><select data-class>${options(node.kind,node.class_name)}</select>`;
+    if(node.kind==='reduce')body+=`<label>操作</label><select data-param="operation"><option value="mean"${node.params.operation==='mean'?' selected':''}>mean</option><option value="sum"${node.params.operation==='sum'?' selected':''}>sum</option><option value="first"${node.params.operation==='first'?' selected':''}>first</option><option value="none"${node.params.operation==='none'?' selected':''}>none（保留向量）</option></select>`;
+    const entry=getEntry(node.kind,node.class_name);if((entry?.params||[]).some(p=>p.name==='n_atoms'))body+=`<label>n_atoms</label><div class="field-help">由 structure 自动推断；无需手填。</div>`;(entry?.params||[]).filter(p=>!p.is_module_param&&p.name!=='n_atoms').forEach(p=>body+=`<label>${p.name}${p.required?' *':''}</label><input data-param="${p.name}" value="${esc(node.params[p.name]??defaultParam(p))}"><div class="field-help">${esc(p.annotation||p.type_hint||'expression')}</div>`); body+=`<div class="node-actions"><button class="danger" data-delete>删除节点</button><button data-close>关闭</button></div></div>`;out.innerHTML=body;out.querySelector('[data-title]')?.addEventListener('input',e=>{node.title=e.target.value;render();});out.querySelector('[data-alias]')?.addEventListener('input',e=>node.alias=e.target.value);out.querySelector('[data-class]')?.addEventListener('change',e=>{node.class_name=e.target.value;const fresh=createNode(node.kind,node.class_name,node.position);node.params=fresh.params;const available=ports(node);state.graph.edges=state.graph.edges.filter(edge=>{if(edge.source.node===node.id&&!available.out[edge.source.port])return false;if(edge.target.node===node.id&&!available.in[edge.target.port])return false;return true;});render();});out.querySelectorAll('[data-param]').forEach(i=>i.addEventListener('input',e=>node.params[e.target.dataset.param]=e.target.value));out.querySelector('[data-delete]')?.addEventListener('click',()=>{if(['input','output'].includes(node.kind))return setStatus('Inputs 与 Outputs 是工作流的固定节点。','error');state.graph.nodes=state.graph.nodes.filter(n=>n.id!==node.id);state.graph.edges=state.graph.edges.filter(e=>e.source.node!==node.id&&e.target.node!==node.id);state.selected=null;render();});out.querySelector('[data-close]')?.addEventListener('click',()=>{state.selected=null;render();});}
+  const renderNodeInspector = renderInspector;
+  renderInspector = function renderInspectorWithGlobalSettings(){
+    renderNodeInspector();
+    if(state.selected)return;
+    $('#inspectorTitle').textContent='全局配置';
+    const form=$('#inspector .form');
+    if(!form||form.querySelector('[data-setting="pt_path"]'))return;
+    const fields=document.createElement('section');
+    const artifactFormats=(state.graph.settings.artifact_formats||['torchscript','aoti']).join(',');
+    fields.innerHTML=`<h3>构建输出（均相对 workspace/&lt;task&gt;）</h3><label>Python 构建脚本</label><input data-setting="script_path" placeholder="simulation/build_model.py" value="${esc(state.graph.settings.script_path||'simulation/build_model.py')}"><label>产物格式</label><select data-artifact-formats><option value="torchscript"${artifactFormats==='torchscript'?' selected':''}>TorchScript .pt（兼容）</option><option value="torchscript,aoti"${artifactFormats!=='torchscript'?' selected':''}>双产物 .pt + .pt2</option></select><label>部署后端</label><select data-setting="deployment_backend"><option value="torchscript"${state.graph.settings.deployment_backend==='torchscript'?' selected':''}>TorchScript</option><option value="aoti"${state.graph.settings.deployment_backend!=='torchscript'?' selected':''}>AOTInductor</option></select><label>TorchScript .pt</label><input data-setting="pt_path" placeholder="simulation/GASCVModel.pt" value="${esc(state.graph.settings.pt_path||'simulation/GASCVModel.pt')}"><label>AOTInductor .pt2</label><input data-setting="pt2_path" placeholder="simulation/GASCVModel.pt2" value="${esc(state.graph.settings.pt2_path||'simulation/GASCVModel.pt2')}"><label>Manifest</label><input data-setting="manifest_path" placeholder="simulation/GASCVModel.manifest.json" value="${esc(state.graph.settings.manifest_path||'simulation/GASCVModel.manifest.json')}"><label>GAScfg.yaml</label><input data-setting="gascfg_path" placeholder="simulation/GAScfg.yaml" value="${esc(state.graph.settings.gascfg_path||'simulation/GAScfg.yaml')}"><label>run.in 片段</label><input data-setting="run_in_path" placeholder="simulation/run.in.snippet" value="${esc(state.graph.settings.run_in_path||'simulation/run.in.snippet')}">`;
+    if(state.graph.mode==='opes')fields.innerHTML+=`<h3>OPES scientific configuration (eV / K / native CV units)</h3><label>settings.opes JSON</label><textarea id="opes-settings-json">${esc(JSON.stringify(state.graph.settings.opes||{},null,2))}</textarea><p class="field-help">Record mode, temperature, barrier, bias factor, pace, sigma or ADAPTIVE, sigma_min, periodic bounds, compression threshold, and merge/work flags. Flooding exclusion and terminal basin status are model hooks.</p>`;
+    form.insertBefore(fields,form.querySelector('.field-help'));
+    fields.querySelectorAll('[data-setting]').forEach(input=>input.addEventListener('input',event=>{state.graph.settings[event.target.dataset.setting]=event.target.value;}));
+    fields.querySelector('[data-artifact-formats]')?.addEventListener('input',event=>{state.graph.settings.artifact_formats=event.target.value.split(',');if(event.target.value==='torchscript')state.graph.settings.deployment_backend='torchscript';render();});
+    fields.querySelector('#opes-settings-json')?.addEventListener('input',event=>{try{const value=JSON.parse(event.target.value);if(!value||Array.isArray(value)||typeof value!=='object')throw new Error('expected an object');state.graph.settings.opes=value;setStatus('OPES configuration parsed.','ok');}catch(error){setStatus(`Invalid OPES JSON: ${error.message}`,'error');}});
+  };
+
+  function edgePath(svg,x1,y1,x2,y2,className){
+    const dx=Math.max(55,Math.abs(x2-x1)*.46);
+    const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+    path.setAttribute('d',`M ${x1} ${y1} C ${x1+dx} ${y1}, ${x2-dx} ${y2}, ${x2} ${y2}`);
+    path.setAttribute('class',className);
+    return path;
+  }
+  function renderPreviewEdge(svg,base){
+    if(!state.pending||!state.pointer)return;
+    const source=document.querySelector(`.port[data-dir="out"][data-node="${state.pending.node}"][data-port="${state.pending.port}"]`);
+    if(!source)return;
+    const a=source.getBoundingClientRect();
+    svg.append(edgePath(svg,a.left+a.width/2-base.left,a.top+a.height/2-base.top,state.pointer.clientX-base.left,state.pointer.clientY-base.top,'edge preview'));
+  }
+  function renderEdges(){
+    const svg=$('#edges');svg.innerHTML='';const base=$('#canvas').getBoundingClientRect();
+    state.graph.edges.forEach(edge=>{
+      const source=document.querySelector(`.port[data-dir="out"][data-node="${edge.source.node}"][data-port="${edge.source.port}"]`);
+      const target=document.querySelector(`.port[data-dir="in"][data-node="${edge.target.node}"][data-port="${edge.target.port}"]`);
+      if(!source||!target)return;
+      const a=source.getBoundingClientRect(),b=target.getBoundingClientRect();
+      const path=edgePath(svg,a.left+a.width/2-base.left,a.top+a.height/2-base.top,b.left+b.width/2-base.left,b.top+b.height/2-base.top,`edge selectable${edge.target.port==='switch_func'?' config':''}${state.selectedEdge===edge.id?' selected':''}`);
+      path.style.pointerEvents='stroke';
+      path.addEventListener('click',event=>{event.stopPropagation();state.selected=null;state.pending=null;state.selectedEdge=edge.id;render();setStatus('已选中连线；点击“断开已选连线”或按 Delete 即可移除。');});
+      svg.append(path);
+    });
+    renderPreviewEdge(svg,base);
+  }
+  function portClick(event){
+    event.stopPropagation();
+    const el=event.currentTarget;
+    const point={node:el.dataset.node,port:el.dataset.port,dir:el.dataset.dir,type:el.dataset.type};
+    if(point.dir==='out'){
+      state.pending=point;state.selectedEdge=null;
+      document.querySelectorAll('.port').forEach(port=>port.classList.remove('pending'));
+      el.classList.add('pending');renderEdges();setStatus('已选择输出端口。移动鼠标并点击目标输入端口即可连线；Esc 可取消。');return;
+    }
+    if(!state.pending){setStatus('请先选择一个输出端口。','error');return;}
+    if(!compatible(state.pending.type,point.type)){setStatus(`端口类型不兼容：${state.pending.type} → ${point.type}`,'error');return;}
+    const multi=(node,port)=>{const current=state.graph.nodes.find(item=>item.id===node);return (current.kind==='collect'&&port==='value')||(current.kind==='output'&&(port==='cv'||port==='bias'));};
+    if(!multi(point.node,point.port))state.graph.edges=state.graph.edges.filter(edge=>!(edge.target.node===point.node&&edge.target.port===point.port));
+    state.graph.edges=state.graph.edges.filter(edge=>!(edge.source.node===state.pending.node&&edge.source.port===state.pending.port&&edge.target.node===point.node&&edge.target.port===point.port));
+    state.graph.edges.push(addEdge(state.pending.node,state.pending.port,point.node,point.port));
+    state.pending=null;state.pointer=null;state.selectedEdge=null;render();setStatus('已连接。');
+  }
+  function removeSelectedEdge(){
+    if(!state.selectedEdge){setStatus('请先点击一条连线。','error');return;}
+    state.graph.edges=state.graph.edges.filter(edge=>edge.id!==state.selectedEdge);
+    state.selectedEdge=null;state.pending=null;state.pointer=null;render();setStatus('已断开连线。');
+  }
+  const canvas=$('#canvas');
+  const workspace=$('#workspace');
+  canvas.addEventListener('click',event=>{if(event.target.closest('.node'))state.selectedEdge=null;},true);
+  canvas.addEventListener('pointermove',event=>{if(state.pending){state.pointer={clientX:event.clientX,clientY:event.clientY};renderEdges();}});
+  workspace.addEventListener('pointerdown',event=>{
+    if(event.button!==0||!event.target.closest('#canvas')||event.target.closest('.node')||event.target.closest('.edge')||event.target.closest('.edge-hitbox'))return;
+    if(state.pending){state.pending=null;state.pointer=null;document.querySelectorAll('.port').forEach(port=>port.classList.remove('pending'));renderEdges();}
+    event.preventDefault();
+    const pointerId=event.pointerId;const start={x:event.clientX,y:event.clientY,left:workspace.scrollLeft,top:workspace.scrollTop};let active=true;
+    workspace.classList.add('panning');try{workspace.setPointerCapture?.(pointerId);}catch(_){}
+    const move=next=>{if(next.pointerId!==pointerId)return;const dx=next.clientX-start.x,dy=next.clientY-start.y;workspace.scrollLeft=start.left-dx;workspace.scrollTop=start.top-dy;};
+    const cleanup=()=>{if(!active)return;active=false;workspace.classList.remove('panning');try{if(workspace.hasPointerCapture?.(pointerId))workspace.releasePointerCapture(pointerId);}catch(_){}workspace.removeEventListener('pointermove',move);workspace.removeEventListener('pointerup',up);workspace.removeEventListener('pointercancel',up);workspace.removeEventListener('lostpointercapture',lost);};
+    const up=next=>{if(next.pointerId===pointerId)cleanup();};
+    const lost=next=>{if(next.pointerId===pointerId)cleanup();};
+    workspace.addEventListener('pointermove',move);workspace.addEventListener('pointerup',up);workspace.addEventListener('pointercancel',up);workspace.addEventListener('lostpointercapture',lost);
+  });
+  $('#global-config').onclick=()=>{state.selected=null;state.selectedEdge=null;state.pending=null;state.pointer=null;render();requestAnimationFrame(()=>document.querySelector('[data-setting="pt_path"]')?.focus());};
+  document.addEventListener('keydown',event=>{if((event.key==='Delete'||event.key==='Backspace')&&state.selectedEdge&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){event.preventDefault();removeSelectedEdge();}});
+  const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;');
+  function setStatus(message,kind=''){const el=$('#status');el.textContent=message;el.className=`status ${kind}`;}
+  const translations={
+    zh:{brand:'CV 工作流图',calculationMode:'计算模式',modeMetad:'MetaD / 有偏采样',modeCvOnly:'CVOnly / 零偏置',language:'语言',loadYaml:'读取 YAML',saveWorkflow:'保存 YAML + Markdown',generateScript:'生成脚本',buildValidate:'构建并验证模型包',globalConfig:'全局配置',components:'组件库',hintAdd:'单击卡片加入节点。',hintConnect:'从输出圆点连接到输入圆点。',hintNode:'单击节点修改实现与参数。',hintEdge:'单击连线以确认连接或断开。',globalSettings:'全局配置',taskName:'任务名',structure:'结构文件（相对 work root）',workflowYaml:'workflow YAML（修改后可读取）',workRoot:'work root',repoRoot:'repo root',className:'模型类名',neighbors:'邻居截断 / 最大邻居数',buildOutputs:'构建输出（均相对 workspace/<task>）',buildScript:'Python 构建脚本',torchscript:'TorchScript .pt',aoti:'AOTInductor .pt2',manifest:'Manifest',artifactFormats:'产物格式',deploymentBackend:'部署后端',gascfg:'GAScfg.yaml',runIn:'run.in 片段',settingsHelp:'保存会更新 workflow.yaml 与 workflow.md。v1 保持只生成 .pt；v2 可生成双产物并验证所选后端。',outputHelp:'输出路径只能位于当前任务 workspace 内。',node:'节点',displayName:'显示名',alias:'别名（生成 Python 属性）',implementation:'实现',operation:'操作',atoms:'n_atoms',atomsHelp:'由 structure 自动推断；无需手填。',deleteNode:'删除节点',close:'关闭',fixedNodes:'Inputs 与 Outputs 是工作流的固定节点。',connection:'连线',source:'起点',target:'终点',module:'模块',outputPort:'输出端口',inputPort:'输入端口',format:'数据格式',connectionType:'连接类型',compatible:'格式兼容',incompatible:'格式不兼容',disconnect:'断开连线',connectionHelp:'确认端点与数据格式后，可断开该连接。',edgeSelected:'已选中连线；可在右侧检查端点与断开连接。',selectOutput:'已选择输出端口。移动鼠标并点击目标输入端口即可连线；Esc 可取消。',selectOutputFirst:'请先选择一个输出端口。',typeMismatch:'端口类型不兼容：',connected:'已连接。',selectEdge:'请先点击一条连线。',disconnected:'已断开连线。',status:'执行状态'},
+    en:{brand:'CV workflow graph',calculationMode:'Calculation mode',modeMetad:'MetaD / biased sampling',modeCvOnly:'CVOnly / zero bias',language:'Language',loadYaml:'Load YAML',saveWorkflow:'Save YAML + Markdown',generateScript:'Generate script',buildValidate:'Build and validate model bundle',globalConfig:'Global configuration',components:'Components',hintAdd:'Click a card to add a node.',hintConnect:'Connect an output port to an input port.',hintNode:'Click a node to edit its implementation and parameters.',hintEdge:'Click a connection to inspect or disconnect it.',globalSettings:'Global configuration',taskName:'Task name',structure:'Structure file (relative to work root)',workflowYaml:'Workflow YAML (reload after editing)',workRoot:'Work root',repoRoot:'Repository root',className:'Model class name',neighbors:'Neighbor cutoff / maximum neighbors',buildOutputs:'Build outputs (relative to workspace/<task>)',buildScript:'Python build script',torchscript:'TorchScript .pt',aoti:'AOTInductor .pt2',manifest:'Manifest',artifactFormats:'Artifact formats',deploymentBackend:'Deployment backend',gascfg:'GAScfg.yaml',runIn:'run.in snippet',settingsHelp:'Saving updates workflow.yaml and workflow.md. v1 still creates only .pt; v2 may create a dual bundle and validate the selected backend.',outputHelp:'Output paths must remain inside the current task workspace.',node:'Node',displayName:'Display name',alias:'Alias (generated Python attribute)',implementation:'Implementation',operation:'Operation',atoms:'n_atoms',atomsHelp:'Inferred from the structure; no manual entry needed.',deleteNode:'Delete node',close:'Close',fixedNodes:'Inputs and Outputs are fixed workflow nodes.',connection:'Connection',source:'Source',target:'Target',module:'Module',outputPort:'Output port',inputPort:'Input port',format:'Data format',connectionType:'Connection type',compatible:'Formats compatible',incompatible:'Formats incompatible',disconnect:'Disconnect connection',connectionHelp:'Confirm the endpoints and data formats before disconnecting this connection.',edgeSelected:'Connection selected; inspect its endpoints or disconnect it in the right panel.',selectOutput:'Output port selected. Move to an input port and click to connect; Esc cancels.',selectOutputFirst:'Select an output port first.',typeMismatch:'Incompatible port types: ',connected:'Connected.',selectEdge:'Click a connection first.',disconnected:'Connection disconnected.',status:'Execution status'}
+  };
+  Object.assign(translations.zh,{switchHeading:'Switch（CV 初始化参数）',reduceCard:'Reduce：mean / sum / first',collectCard:'Collect CV：拼接 CV 向量',runtimeFlow:'运行时张量流',configFlow:'配置依赖（switch_func）',waiting:'等待操作。',notice:'默认计算产物写到 <code>workspace/&lt;task&gt;/</code>，该目录已被 Git 忽略。若将 work root 或 workspace 改到仓库内其他位置，请自行加入 <code>.gitignore</code>。'});
+  Object.assign(translations.en,{switchHeading:'Switch (CV initialization parameters)',reduceCard:'Reduce: mean / sum / first',collectCard:'Collect CV: concatenate the CV vector',runtimeFlow:'Runtime tensor flow',configFlow:'Configuration dependency (switch_func)',waiting:'Waiting for an action.',notice:'By default, artifacts are written to <code>workspace/&lt;task&gt;/</code>, which Git ignores. If you move work root or workspace elsewhere inside the repository, add that path to <code>.gitignore</code> yourself.'});
+  Object.assign(translations.zh,{inputCard:'Inputs：positions / cell / 邻居表',outputCard:'Outputs：CV / bias',nodeAdded:'已加入画布。',nodeRestored:'已恢复；请重新连接端口。',nodeAlreadyPresent:'已存在，已选中。'});
+  Object.assign(translations.en,{inputCard:'Inputs: positions / cell / neighbor list',outputCard:'Outputs: CV / bias',nodeAdded:'added to the canvas.',nodeRestored:'restored; reconnect its ports.',nodeAlreadyPresent:'already exists and is selected.'});
+  Object.assign(translations.zh,{hintPan:'拖动画布空白区域浏览全图。'});
+  Object.assign(translations.en,{hintPan:'Drag an empty canvas area to pan around the graph.'});
+  Object.assign(translations.zh,{browse:'Browse…',openingDirectory:'正在打开文件夹选择器…',directoryCancelled:'未更改目录。',directorySelected:'已选择目录：'});
+  Object.assign(translations.en,{browse:'Browse…',openingDirectory:'Opening folder browser…',directoryCancelled:'Directory unchanged.',directorySelected:'Selected directory:'});
+  Object.assign(translations.zh,{workspace:'workspace',workspaceHelp:'默认与 work root 相同；可设为其中的子目录。默认仓库 workspace 已被 Git 忽略。',themeToLight:'切换到浅色模式',themeToDark:'切换到深色模式'});
+  Object.assign(translations.en,{workspace:'Workspace',workspaceHelp:'Defaults to work root; you may choose a subdirectory within it. The default repository workspace is Git-ignored.',themeToLight:'Switch to light mode',themeToDark:'Switch to dark mode'});
+  Object.assign(translations.zh,{modeOpes:'OPES / 压缩概率增强采样'});
+  Object.assign(translations.en,{modeOpes:'OPES / compressed probability-enhanced sampling'});
+  const t=key=>translations[state.language][key]||translations.zh[key]||key;
+  function applyTheme(){
+    const isDark=state.theme==='dark';
+    document.body.dataset.theme=isDark?'dark':'light';
+    const toggle=$('#theme-toggle');
+    toggle.setAttribute('aria-checked',String(isDark));
+    toggle.setAttribute('aria-label',isDark?t('themeToLight'):t('themeToDark'));
+    toggle.title=isDark?t('themeToLight'):t('themeToDark');
+  }
+  function applyLanguage(){
+    document.documentElement.lang=state.language==='zh'?'zh-CN':'en';
+    document.title=`pyGAS · ${t('brand')}`;
+    document.querySelectorAll('[data-i18n]').forEach(element=>{element.textContent=t(element.dataset.i18n);});
+    document.querySelectorAll('[data-i18n-html]').forEach(element=>{element.innerHTML=t(element.dataset.i18nHtml);});
+    $('#language').value=state.language;
+    const statusHeading=document.querySelector('[data-status-heading]');if(statusHeading)statusHeading.textContent=t('status');
+    applyTheme();
+  }
+  function portType(node,port,direction){return ports(node)[direction]?.[port]||'unknown';}
+  function connectionCard(label,node,port,direction){
+    const type=portType(node,port,direction);
+    const portLabel=direction==='out'?t('outputPort'):t('inputPort');
+    return `<div class="connection-card"><strong>${label}</strong><div>${t('module')}: ${esc(node.title)} <span class="mini">(${esc(node.class_name||node.kind)})</span></div><div>${portLabel}: <code>${esc(port)}</code></div><div>${t('format')}: <code>${esc(type)}</code></div></div>`;
+  }
+  renderInspector=function renderLocalizedInspector(){
+    const out=$('#inspector');
+    const selectedEdge=state.graph.edges.find(edge=>edge.id===state.selectedEdge);
+    if(state.selectedEdge&&!selectedEdge){state.selectedEdge=null;}
+    if(selectedEdge){
+      const source=state.graph.nodes.find(node=>node.id===selectedEdge.source.node);
+      const target=state.graph.nodes.find(node=>node.id===selectedEdge.target.node);
+      if(!source||!target){state.selectedEdge=null;renderInspector();return;}
+      const sourceType=portType(source,selectedEdge.source.port,'out');
+      const targetType=portType(target,selectedEdge.target.port,'in');
+      const formatsMatch=compatible(sourceType,targetType);
+      $('#inspectorTitle').textContent=t('connection');
+      out.innerHTML=`<div class="form">${connectionCard(t('source'),source,selectedEdge.source.port,'out')}${connectionCard(t('target'),target,selectedEdge.target.port,'in')}<label>${t('connectionType')}</label><div class="field-help"><code>${esc(sourceType)} → ${esc(targetType)}</code> · ${formatsMatch?t('compatible'):t('incompatible')}</div><p class="field-help">${t('connectionHelp')}</p><div class="node-actions"><button class="danger" data-disconnect>${t('disconnect')}</button><button data-close>${t('close')}</button></div></div>`;
+      out.querySelector('[data-disconnect]').onclick=removeSelectedEdge;
+      out.querySelector('[data-close]').onclick=()=>{state.selectedEdge=null;render();};
+      return;
+    }
+    const node=state.graph.nodes.find(item=>item.id===state.selected);
+    if(!node){
+      $('#inspectorTitle').textContent=t('globalSettings');const s=state.graph.settings;
+      const artifactFormats=(s.artifact_formats||['torchscript','aoti']).join(',');
+      out.innerHTML=`<div class="form"><label>${t('taskName')}</label><input data-setting="task_name" value="${esc(s.task_name)}"><label>${t('structure')}</label><input data-setting="atoms_path" placeholder="uploads/structure.xyz" value="${esc(s.atoms_path)}"><label>${t('workflowYaml')}</label><input data-setting="workflow_path" placeholder="cv-task/workflow.yaml" value="${esc(s.workflow_path)}"><label>${t('workRoot')}</label><div class="path-control"><input data-setting="work_root" value="${esc(s.work_root)}"><button type="button" data-browse="work_root">${t('browse')}</button></div><label>${t('workspace')}</label><div class="path-control"><input data-setting="workspace" placeholder="${esc(s.work_root)}" value="${esc(s.workspace||s.work_root)}"><button type="button" data-browse="workspace">${t('browse')}</button></div><div class="field-help">${t('workspaceHelp')}</div><label>${t('repoRoot')}</label><div class="path-control"><input data-setting="repo_dir" value="${esc(s.repo_dir)}"><button type="button" data-browse="repo_dir">${t('browse')}</button></div><label>${t('className')}</label><input data-setting="class_name" value="${esc(s.class_name)}"><label>${t('neighbors')}</label><div style="display:flex;gap:7px"><input data-setting="cutoff" value="${esc(s.cutoff)}"><input data-setting="max_neighbors" value="${esc(s.max_neighbors)}"></div><label>cv_internal_dtype</label><input data-setting="cv_internal_dtype_expr" value="${esc(s.cv_internal_dtype_expr)}"><h3>${t('buildOutputs')}</h3><label>${t('buildScript')}</label><input data-setting="script_path" placeholder="simulation/build_model.py" value="${esc(s.script_path||'simulation/build_model.py')}"><label>${t('artifactFormats')}</label><select data-artifact-formats><option value="torchscript"${artifactFormats==='torchscript'?' selected':''}>TorchScript .pt</option><option value="torchscript,aoti"${artifactFormats!=='torchscript'?' selected':''}>.pt + .pt2</option></select><label>${t('deploymentBackend')}</label><select data-setting="deployment_backend"><option value="torchscript"${s.deployment_backend==='torchscript'?' selected':''}>TorchScript</option><option value="aoti"${s.deployment_backend!=='torchscript'?' selected':''}>AOTInductor</option></select><label>${t('torchscript')}</label><input data-setting="pt_path" placeholder="simulation/GASCVModel.pt" value="${esc(s.pt_path||'simulation/GASCVModel.pt')}"><label>${t('aoti')}</label><input data-setting="pt2_path" placeholder="simulation/GASCVModel.pt2" value="${esc(s.pt2_path||'simulation/GASCVModel.pt2')}"><label>${t('manifest')}</label><input data-setting="manifest_path" placeholder="simulation/GASCVModel.manifest.json" value="${esc(s.manifest_path||'simulation/GASCVModel.manifest.json')}"><label>${t('gascfg')}</label><input data-setting="gascfg_path" placeholder="simulation/GAScfg.yaml" value="${esc(s.gascfg_path||'simulation/GAScfg.yaml')}"><label>${t('runIn')}</label><input data-setting="run_in_path" placeholder="simulation/run.in.snippet" value="${esc(s.run_in_path||'simulation/run.in.snippet')}"><p class="field-help">${t('settingsHelp')} ${t('outputHelp')}</p></div>`;
+      const workspaceInput=out.querySelector('[data-setting="workspace"]');
+      const normalizeDirectory=value=>String(value||'').trim().replace(/[\\/]+$/,'').replace(/\//g,'\\').toLowerCase();
+      const isInsideDirectory=(child,root)=>{const normalizedChild=normalizeDirectory(child);const normalizedRoot=normalizeDirectory(root);return Boolean(normalizedRoot)&&(normalizedChild===normalizedRoot||normalizedChild.startsWith(`${normalizedRoot}\\`));};
+      const setSetting=(key,value)=>{const previous=state.graph.settings[key];if(key==='work_root'){const workspaceValue=state.graph.settings.workspace;const followsPrevious=!workspaceValue||normalizeDirectory(workspaceValue)===normalizeDirectory(previous);if(!value||followsPrevious||!isInsideDirectory(workspaceValue,value)){state.graph.settings.workspace=value;workspaceInput.value=value;}}state.graph.settings[key]=value;};
+      out.querySelectorAll('[data-setting]').forEach(input=>input.addEventListener('input',event=>setSetting(event.target.dataset.setting,event.target.value)));
+      out.querySelector('[data-artifact-formats]')?.addEventListener('input',event=>{state.graph.settings.artifact_formats=event.target.value.split(',');if(event.target.value==='torchscript')state.graph.settings.deployment_backend='torchscript';render();});
+      out.querySelectorAll('[data-browse]').forEach(button=>button.addEventListener('click',async()=>{
+        const field=button.dataset.browse;const input=out.querySelector(`[data-setting="${field}"]`);const initial=input?.value||state.graph.settings.work_root||state.graph.settings.repo_dir;
+        const labels={repo_dir:t('repoRoot'),work_root:t('workRoot'),workspace:t('workspace')};
+        try{
+          setStatus(t('openingDirectory'));
+          const response=await fetch('/api/pick-directory',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({field,initial_dir:initial,repo_dir:state.graph.settings.repo_dir,work_root:state.graph.settings.work_root,title:`${t('browse')} ${labels[field]}`})});
+          const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||'Directory selection failed');if(data.cancelled){setStatus(t('directoryCancelled'));return;}
+          setSetting(field,data.path);if(input)input.value=data.path;setStatus(`${t('directorySelected')} ${data.path}`,'ok');
+        }catch(error){setStatus(error.message,'error');}
+      }));
+      return;
+    }
+    $('#inspectorTitle').textContent=`${t('node')} · ${node.title}`;
+    let body=`<div class="form"><label>${t('displayName')}</label><input data-title value="${esc(node.title)}"><label>${t('alias')}</label><input data-alias value="${esc(node.alias)}">`;
+    if(['neighbor','cv','switch','bias'].includes(node.kind))body+=`<label>${t('implementation')}</label><select data-class>${options(node.kind,node.class_name)}</select>`;
+    if(node.kind==='reduce')body+=`<label>${t('operation')}</label><select data-param="operation"><option value="mean"${node.params.operation==='mean'?' selected':''}>mean</option><option value="sum"${node.params.operation==='sum'?' selected':''}>sum</option><option value="first"${node.params.operation==='first'?' selected':''}>first</option><option value="none"${node.params.operation==='none'?' selected':''}>none (${state.language==='zh'?'保留向量':'keep vector'})</option></select>`;
+    const entry=getEntry(node.kind,node.class_name);
+    if((entry?.params||[]).some(param=>param.name==='n_atoms'))body+=`<label>${t('atoms')}</label><div class="field-help">${t('atomsHelp')}</div>`;
+    (entry?.params||[]).filter(param=>!param.is_module_param&&param.name!=='n_atoms').forEach(param=>body+=`<label>${param.name}${param.required?' *':''}</label><input data-param="${param.name}" value="${esc(node.params[param.name]??defaultParam(param))}"><div class="field-help">${esc(param.annotation||param.type_hint||'expression')}</div>`);
+    body+=`<div class="node-actions"><button class="danger" data-delete>${t('deleteNode')}</button><button data-close>${t('close')}</button></div></div>`;out.innerHTML=body;
+    out.querySelector('[data-title]')?.addEventListener('input',event=>{node.title=event.target.value;render();});
+    out.querySelector('[data-alias]')?.addEventListener('input',event=>node.alias=event.target.value);
+    out.querySelector('[data-class]')?.addEventListener('change',event=>{node.class_name=event.target.value;const fresh=createNode(node.kind,node.class_name,node.position);node.params=fresh.params;const available=ports(node);state.graph.edges=state.graph.edges.filter(edge=>{if(edge.source.node===node.id&&!available.out[edge.source.port])return false;if(edge.target.node===node.id&&!available.in[edge.target.port])return false;return true;});render();});
+    out.querySelectorAll('[data-param]').forEach(input=>input.addEventListener('input',event=>node.params[event.target.dataset.param]=event.target.value));
+    out.querySelector('[data-delete]')?.addEventListener('click',()=>{if(['input','output'].includes(node.kind)){setStatus(t('fixedNodes'),'error');return;}state.graph.nodes=state.graph.nodes.filter(item=>item!==node);state.graph.edges=state.graph.edges.filter(edge=>edge.source.node!==node.id&&edge.target.node!==node.id);state.selected=null;render();});
+    out.querySelector('[data-close]')?.addEventListener('click',()=>{state.selected=null;render();});
+  };
+  function renderEdges(){
+    const svg=$('#edges');svg.innerHTML='';const base=$('#canvas').getBoundingClientRect();
+    state.graph.edges.forEach(edge=>{
+      const source=document.querySelector(`.port[data-dir="out"][data-node="${edge.source.node}"][data-port="${edge.source.port}"]`);
+      const target=document.querySelector(`.port[data-dir="in"][data-node="${edge.target.node}"][data-port="${edge.target.port}"]`);
+      if(!source||!target)return;
+      const a=source.getBoundingClientRect(),b=target.getBoundingClientRect();
+      const x1=a.left+a.width/2-base.left,y1=a.top+a.height/2-base.top,x2=b.left+b.width/2-base.left,y2=b.top+b.height/2-base.top;
+      const visible=edgePath(svg,x1,y1,x2,y2,`edge selectable${edge.target.port==='switch_func'?' config':''}${state.selectedEdge===edge.id?' selected':''}`);visible.style.pointerEvents='none';svg.append(visible);
+      const hitbox=edgePath(svg,x1,y1,x2,y2,'edge-hitbox');hitbox.style.stroke='rgba(0,0,0,0.001)';hitbox.style.strokeWidth='18';hitbox.style.pointerEvents='stroke';
+      hitbox.addEventListener('click',event=>{event.stopPropagation();state.selected=null;state.pending=null;state.selectedEdge=edge.id;render();setStatus(t('edgeSelected'));});svg.append(hitbox);
+    });
+    renderPreviewEdge(svg,base);
+  }
+  function portClick(event){
+    event.stopPropagation();const el=event.currentTarget;const point={node:el.dataset.node,port:el.dataset.port,dir:el.dataset.dir,type:el.dataset.type};
+    if(point.dir==='out'){state.pending=point;state.selectedEdge=null;document.querySelectorAll('.port').forEach(port=>port.classList.remove('pending'));el.classList.add('pending');renderEdges();setStatus(t('selectOutput'));return;}
+    if(!state.pending){setStatus(t('selectOutputFirst'),'error');return;}
+    if(!compatible(state.pending.type,point.type)){setStatus(`${t('typeMismatch')}${state.pending.type} → ${point.type}`,'error');return;}
+    const multi=(node,port)=>{const current=state.graph.nodes.find(item=>item.id===node);return (current.kind==='collect'&&port==='value')||(current.kind==='output'&&(port==='cv'||port==='bias'));};
+    if(!multi(point.node,point.port))state.graph.edges=state.graph.edges.filter(edge=>!(edge.target.node===point.node&&edge.target.port===point.port));
+    state.graph.edges=state.graph.edges.filter(edge=>!(edge.source.node===state.pending.node&&edge.source.port===state.pending.port&&edge.target.node===point.node&&edge.target.port===point.port));state.graph.edges.push(addEdge(state.pending.node,state.pending.port,point.node,point.port));state.pending=null;state.pointer=null;state.selectedEdge=null;render();setStatus(t('connected'));
+  }
+  function removeSelectedEdge(){
+    if(!state.selectedEdge){setStatus(t('selectEdge'),'error');return;}
+    state.graph.edges=state.graph.edges.filter(edge=>edge.id!==state.selectedEdge);state.selectedEdge=null;state.pending=null;state.pointer=null;render();setStatus(t('disconnected'));
+  }
+  $('#language').addEventListener('change',event=>{state.language=event.target.value==='en'?'en':'zh';render();});
+  $('#theme-toggle').addEventListener('click',()=>{state.theme=state.theme==='dark'?'light':'dark';try{localStorage.setItem('pygas-theme',state.theme);}catch(_){}applyTheme();});
+  Object.assign(translations.zh,{processing:'正在处理…',workflowSaved:'工作流已保存。',modelBuilt:'TorchScript 模型已构建。',contractPassed:'Contract 验证通过',contractFailed:'Contract 验证失败',artifacts:'产物',loadingYaml:'正在读取 YAML…',yamlLoaded:'已读取 YAML；参数图已更新。',ready:'图形编辑器已就绪。填入结构路径后即可保存、构建和验证。'});
+  Object.assign(translations.en,{processing:'Working…',workflowSaved:'Workflow saved.',modelBuilt:'TorchScript model built.',contractPassed:'Contract validation passed',contractFailed:'Contract validation failed',artifacts:'Artifacts',loadingYaml:'Loading YAML…',yamlLoaded:'YAML loaded; the parameter graph was updated.',ready:'Graph editor ready. Enter a structure path, then save, build, and validate.'});
+  post=async function localizedPost(path){
+    try{
+      setStatus(t('processing'));const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({graph:state.graph})});const data=await response.json();
+      if(!response.ok||!data.ok)throw new Error(data.error||data.stderr||data.stdout||'Request failed');
+      if(data.work_root)state.graph.settings.work_root=data.work_root;
+      if(data.workspace)state.graph.settings.workspace=data.workspace;
+      if(data.artifacts?.workflow_yaml){state.graph.settings.workflow_path=data.artifacts.workflow_yaml;if(!state.selected&&!state.selectedEdge)renderInspector();}
+      const artifactText=data.artifacts?`\n\n${t('artifacts')}:\n${Object.entries(data.artifacts).map(([key,value])=>`${key}: ${value}`).join('\n')}`:'';
+      let summary=t('workflowSaved');if(data.pt_exists)summary=t('modelBuilt');if(data.validation)summary=`${data.validation.ok?t('contractPassed'):t('contractFailed')} · ${data.validation.mode} · ${data.validation.n_edges} edges · cv_size=${data.validation.cv_size}`;
+      setStatus(summary+artifactText,'ok');return data;
+    }catch(error){setStatus(error.message,'error');throw error;}
+  };
+  loadYaml=async function localizedLoadYaml(){
+    try{
+      setStatus(t('loadingYaml'));const response=await fetch('/api/graph/load',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings:state.graph.settings,path:state.graph.settings.workflow_path})});const data=await response.json();
+      if(!response.ok||!data.ok)throw new Error(data.error||'Load failed');state.graph=data.graph;state.selected=null;state.selectedEdge=null;state.pending=null;render();setStatus(`${t('yamlLoaded')} ${data.path}`,'ok');
+    }catch(error){setStatus(error.message,'error');}
+  };
+  init=async function localizedInit(){
+    const response=await fetch('/api/catalog');const data=await response.json();state.catalog=data.catalog;state.workRoot=data.work_root;state.workspace=data.workspace||data.work_root;state.repoRoot=data.repo_dir;state.graph=defaultGraph('metad');[['neighbor','Neighbor'],['cv','CV'],['switch','Switch'],['bias','Bias']].forEach(([kind])=>{const host=$(`#palette-${kind}`);(state.catalog[kind]||[]).forEach(item=>{const button=document.createElement('button');button.innerHTML=`<i class="dot ${colorFor(kind)}"></i>${item.name}`;button.title=(item.forward_args||[]).join(', ');button.onclick=()=>add(kind,item.name);host.append(button);});});render();setStatus(t('ready'),'ok');
+  };
+  async function post(path){try{setStatus('正在处理…');const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({graph:state.graph})});const data=await r.json();if(!r.ok||!data.ok)throw new Error(data.error||data.stderr||data.stdout||'操作失败');if(data.artifacts?.workflow_yaml){state.graph.settings.workflow_path=data.artifacts.workflow_yaml;if(!state.selected)renderInspector();}const art=data.artifacts?`\n\n产物：\n${Object.entries(data.artifacts).map(([k,v])=>`${k}: ${v}`).join('\n')}`:'';let summary='工作流已保存。';if(data.pt_exists)summary='TorchScript 模型已构建。';if(data.validation)summary=`Contract 验证${data.validation.ok?'通过':'失败'} · ${data.validation.mode} · ${data.validation.n_edges} edges · cv_size=${data.validation.cv_size}`;setStatus(summary+art,'ok');return data;}catch(e){setStatus(e.message,'error');throw e;}}
+  async function loadYaml(){try{setStatus('正在读取 YAML…');const r=await fetch('/api/graph/load',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings:state.graph.settings,path:state.graph.settings.workflow_path})});const data=await r.json();if(!r.ok||!data.ok)throw new Error(data.error||'读取失败');state.graph=data.graph;state.selected=null;state.pending=null;render();setStatus(`已读取 ${data.path}；参数图已更新。`,'ok');}catch(e){setStatus(e.message,'error');}}
+  async function init(){const r=await fetch('/api/catalog');const data=await r.json();state.catalog=data.catalog;state.workRoot=data.work_root;state.repoRoot=data.repo_dir;state.graph=defaultGraph('metad');[['neighbor','Neighbor'],['cv','CV'],['switch','Switch'],['bias','Bias']].forEach(([kind,label])=>{const host=$(`#palette-${kind}`);(state.catalog[kind]||[]).forEach(item=>{const b=document.createElement('button');b.innerHTML=`<i class="dot ${colorFor(kind)}"></i>${item.name}`;b.title=(item.forward_args||[]).join(', ');b.onclick=()=>add(kind,item.name);host.append(b);});});render();setStatus('图形编辑器已就绪。填入结构路径后即可保存、构建和验证。','ok');}
+  $('#mode').addEventListener('change',e=>{if(confirm('切换模式会重置当前图。是否继续？')){state.selected=null;state.pending=null;state.graph=defaultGraph(e.target.value);render();}else e.target.value=state.graph.mode;});$('#load').onclick=loadYaml;$('#save').onclick=()=>post('/api/graph/save');$('#generate').onclick=()=>post('/api/graph/generate');$('#build').onclick=async()=>{try{await post('/api/graph/build');await post('/api/graph/validate');}catch(_){}};document.addEventListener('keydown',e=>{if((e.key==='Delete'||e.key==='Backspace')&&state.selected&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){const n=state.graph.nodes.find(x=>x.id===state.selected);if(n&&!['input','output'].includes(n.kind)){state.graph.nodes=state.graph.nodes.filter(x=>x!==n);state.graph.edges=state.graph.edges.filter(edge=>edge.source.node!==n.id&&edge.target.node!==n.id);state.selected=null;render();}} if(e.key==='Escape'){state.pending=null;state.selected=null;render();}});init().catch(e=>setStatus(e.message,'error'));
+})();
+</script>
+</body>
+</html>
