@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-source_root="${1:-/mnt/d/data/software/GPUMD}"
-if ! command -v nvcc >/dev/null 2>&1 && [[ -x /usr/local/cuda/bin/nvcc ]]; then
-  export PATH="/usr/local/cuda/bin:${PATH}"
+if [[ $# -lt 1 ]]; then
+  printf 'usage: %s SOURCE_ROOT [LIBTORCH_ROOT ...]\n' "$0" >&2
+  exit 2
 fi
+source_root="$1"
+shift
 printf 'source_root=%s\n' "$source_root"
 printf 'kernel=%s\n' "$(uname -r)"
 
@@ -40,7 +42,7 @@ else
   printf 'CHECKOUT_LIBTORCH=MISSING_OR_UNKNOWN\n'
 fi
 
-for root in /home/tensor/workspace/libtorch* /opt/libtorch*; do
+for root in "$@"; do
   if [[ -f "$root/lib/libtorch.so" && -f "$root/share/cmake/Torch/TorchConfig.cmake" ]]; then
     printf 'LINUX_LIBTORCH=%s\n' "$root"
   fi

@@ -5,7 +5,14 @@ description: Build, verify, and compare GPUMD GPU-Sampling under WSL with portab
 
 # GPU-Sampling dual-backend deployment on WSL
 
-Keep builds and disposable runs in the Linux filesystem; use `/mnt/d/...` for source and inputs. Preserve the user's dirty checkout. Read the pyGAS artifact manifest before selecting a toolchain.
+Keep builds and disposable runs in the Linux filesystem. Obtain source, input,
+CUDA and LibTorch paths from the caller; do not assume a Windows drive mount or
+personal installation layout. Preserve the user's dirty checkout. Read the pyGAS
+artifact manifest before selecting a toolchain. Machine-specific setup belongs
+in personal skills, not this portable project skill.
+
+Inspect an environment with `scripts/probe_gpumd_wsl.sh SOURCE_ROOT [LIBTORCH_ROOT ...]`.
+Use the caller's configured `PATH` for tool discovery.
 
 ## Select a compatibility lane
 

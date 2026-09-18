@@ -35,5 +35,8 @@
       "path": "scripts/smoke_gpu_sampling_metad.sh",
       "sha256_lf": "2d7e47bab83011fecba7cdf6409d911e651df4302c41b27f51fabe6f7e87ea23"
     }
+  ],
+  "local_adaptations": [
+    "SKILL.md and scripts/probe_gpumd_wsl.sh require caller-supplied paths; personal environment defaults removed. files hashes describe the original imported upstream snapshot."
   ]
 }
