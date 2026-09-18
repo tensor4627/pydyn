@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 @pytest.mark.parametrize(
     "script",
     [
+        "examples/hotpp_dynamics.py",
         "examples/minimize/atomic-fire/run.py",
         "examples/minimize/spin-fire-vse2/run.py",
         "examples/minimize/spin-fire-vse2/convert.py",

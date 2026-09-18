@@ -12,6 +12,52 @@ cell, and spin degrees of freedom. It is currently a research-code style
 project: examples are the best starting point, and the public API is still
 being tightened.
 
+## Accelerated HotPP quick start
+
+Use a CUDA PyTorch/CuPy environment with ASE, PyDyn and HotPP's
+`hotpp.inference.PreparedInference`. The accelerated adapter needs an **eager**
+model saved with `torch.save(model.cpu().eval(), "model.eager.pt")` after loading
+the correct trained weights. A `.ckpt` requires its original model configuration;
+renaming a checkpoint or TorchScript file does not convert it. Legacy TorchScript
+uses `MiaoForceModel`; comparisons require identical weights.
+
+```bash
+python examples/hotpp_dynamics.py --model model.eager.pt --structure model.xyz \
+  --ensemble nve --steps 20 --dt-fs 0.25 --outdir outputs/hotpp-nve
+```
+
+The example starts at 300 K with seed 1234 and newly sampled momenta, runs five
+steps per chunk, and pauses one second between chunks. It writes `thermo.csv`
+and `final.xyz`. First-call compilation/graph capture can take several minutes.
+Use `--pause 0` for uninterrupted MD only after checking the model and timestep.
+These defaults are a short-run starting point, not universal production settings.
+
+- `--ensemble nve`: optimized Velocity-Verlet, energy/force graph.
+- `--ensemble nvt --t-tau-ps 0.1`: standard Nosé-Hoover chain, same accelerated force backend.
+- `--ensemble npt --pressure-gpa 0 --t-tau-ps 0.1 --p-tau-ps 1`: MTTK with coupled `xyz` cell and energy/force/virial graph.
+
+Keep `torch.set_float32_matmul_precision("highest")`, FP64 PyDyn geometry, and a
+full directed neighbor list with the model's physical cutoff. Skin affects
+candidate reuse, not the potential cutoff. Runtime properties are fixed at graph
+construction; NPT must include virial. Notify `simulation.invalidate_caches()`
+after external state edits, and copy outputs retained across evaluations.
+
+Validate a <=256-atom structure with:
+
+```bash
+python tests/gpu_checks/hotpp_consistency.py --model model.eager.pt \
+  --structure small.xyz --output outputs/hotpp-check.json --steps 20 --pause 2
+```
+
+The checker compares ordinary/compiled inference, an eager FP64 oracle with
+independent ASE neighbors, and stepwise NVE/NVT/NPT trajectories. Optional
+`--torchscript model.script.pt` uses a real non-frozen legacy export and first
+checks every state tensor against the eager model. Without it, the ordinary
+adapter uses the same eager weights. This scope is ordinary short-range frozen
+MiaoNet, not charge-conditioned, long-range or spin extensions. Short trajectory
+agreement does not establish long-term stability or ensemble distributions.
+See the [Chinese tutorial](user_manual_zh.md#加速-hotpp-简明教程) for API examples.
+
 ## Native GPUMD NEP
 
 `NEPForceModel` evaluates ordinary NEP3/4/5 and ZBL potentials with GPUMD's

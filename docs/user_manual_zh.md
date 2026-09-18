@@ -1,5 +1,95 @@
 # PyDyn 用户手册
 
+## 加速 HotPP 简明教程
+
+### 1. 准备环境和模型
+
+需要同一个 Python 环境能导入 CUDA 版 PyTorch、CuPy、ASE、PyDyn 和带
+`hotpp.inference.PreparedInference` 的 HotPP。第一次运行会编译并捕获 CUDA Graph，
+启动可能需要几分钟；这不是每步 MD 的耗时。
+
+加速接口读取 **eager 模型对象**，例如从已正确恢复训练权重的 `model` 导出：
+
+```python
+torch.save(model.cpu().eval(), "model.eager.pt")
+```
+
+仅改文件扩展名不能把 `.ckpt` 或 TorchScript 变成 eager 模型。
+如果手头只有 `.ckpt`，先用对应训练配置恢复模型并严格加载权重，再导出；不要猜网络参数。
+旧 TorchScript 文件继续使用 `MiaoForceModel(neighbor, model_file="model.pt")`。
+两种接口对照时必须使用同一权重，不能仅因文件同名就认为模型相同。
+
+### 2. 先运行小体系
+
+在仓库根目录运行；`--structure` 使用 ASE 可读取的结构文件：
+
+```bash
+python examples/hotpp_dynamics.py --model model.eager.pt --structure model.xyz \
+  --ensemble nve --steps 20 --dt-fs 0.25 --outdir outputs/hotpp-nve
+```
+
+默认初温 300 K、随机种子 1234，每运行 5 步暂停 1 秒，以避免持续占用 GPU。
+输出 `thermo.csv` 和 `final.xyz`。温度初始化会重新生成动量，不沿用输入速度。
+本机 WSL 的既有环境可用 `bash tools/run_hotpp_wsl.sh python ...`；这个启动脚本
+是本机文件，不是仓库依赖安装方案。正式运行可设 `--pause 0`，但须先验证模型、
+结构和时间步；示例默认值不是所有材料的推荐生产参数。
+
+切换到 NVT 或 NPT：
+
+```bash
+python examples/hotpp_dynamics.py --model model.eager.pt --structure model.xyz \
+  --ensemble nvt --steps 20 --temperature 300 --t-tau-ps 0.1 --outdir outputs/hotpp-nvt
+python examples/hotpp_dynamics.py --model model.eager.pt --structure model.xyz \
+  --ensemble npt --steps 20 --temperature 300 --pressure-gpa 0 \
+  --t-tau-ps 0.1 --p-tau-ps 1 --outdir outputs/hotpp-npt
+```
+
+| 模式 | 积分器 | 加速模型固定输出 |
+|---|---|---|
+| NVE | `OptimizedVelocityVerlet` | 能量、力 |
+| NVT | `NVTNoseHoover` | 能量、力 |
+| NPT | `MTTKNPT`，三轴耦合 `xyz` | 能量、力、virial |
+
+### 3. 嵌入自己的脚本
+
+```python
+import torch
+from pydyn import ForceEvaluator, OptimizedMiaoForceModel, VerletCudaNeighborList
+from pydyn.dynamics import OptimizedVelocityVerlet
+
+torch.set_float32_matmul_precision("highest")
+model = torch.load("model.eager.pt", map_location="cuda", weights_only=False)
+neighbor = VerletCudaNeighborList(state.N, 64, float(model.cutoff), skin=0.5)
+provider = OptimizedMiaoForceModel(
+    neighbor, model, runtime_properties=("potential_energy", "forces", "virial")
+)
+evaluator = ForceEvaluator.from_model(provider)
+ensemble = OptimizedVelocityVerlet(evaluator)  # 仅固定盒子 NVE 快速积分器
+```
+
+这里的 `64` 是邻居初始容量提示，不是截断邻居数。`skin` 只影响候选邻居复用，
+物理 cutoff 必须与模型一致。必须使用完整有向邻居表；PyDyn 几何保留 FP64。
+Graph 的输出属性在构造时固定，NPT 必须提前包含 `virial`。
+外部修改位置、盒子或元素后调用 `simulation.invalidate_caches({"r", "box", "atomic_number"})`，
+只列出实际改动字段；不确定时用 `simulation.invalidate_caches()`。
+如果要留存历史输出，使用 `.copy()`；不要依赖 Graph 缓冲区在后续调用中保持不变。
+
+### 4. 对自己的模型复核
+
+```bash
+python tests/gpu_checks/hotpp_consistency.py --model model.eager.pt \
+  --structure small.xyz --output outputs/hotpp-check.json --steps 20 --pause 2
+```
+
+该检查限定不超过 256 原子，比较普通接口、编译加速接口和独立 ASE 邻居表＋FP64
+原始模型，并逐步比较 NVE/NVT/NPT。若有**同权重、未冻结**的 TorchScript 导出，
+加 `--torchscript model.script.pt`，脚本会先逐张量核对权重，再走实际普通部署接口。
+不传该选项时，普通接口使用同一 eager 权重，避免混用不同 checkpoint。
+
+这里的使用范围是普通、冻结权重的短程 MiaoNet。电荷条件、长程、自旋等扩展不在此
+教程和验证范围内。短轨迹一致性说明加速接入没有引入超出容差的偏差，不能代替
+长时间能量漂移、温压分布、结构稳定性或模型本身准确性的检验。
+
 ## 原生 GPUMD NEP 接口
 
 `NEPForceModel` 直接调用 GPUMD CUDA 内核，支持普通 NEP3/4/5 及 ZBL 模型。

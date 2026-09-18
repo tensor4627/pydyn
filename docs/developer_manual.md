@@ -38,6 +38,19 @@ recorded. Native parity tests validate the adapter rather than an independent
 NEP implementation. No performance result on an older driver establishes the
 timing of a changed upstream driver.
 
+## Real HotPP integration checks
+
+Run `tests/gpu_checks/hotpp_consistency.py` separately from pytest because the
+shared test fixtures intentionally mock Torch. The checker compares identical
+weights through ordinary MiaoForceModel and PreparedInference, plus an eager
+FP64 model with independently constructed ASE `(i,j,S)` edges. It checks cache
+reuse, coordinate mutation, `publish_fresh_cache`, complete virial tensors and
+small moving NVE/NVT/NPT trajectories (including thermostat/barostat state).
+Its optional TorchScript input must have exactly the same state tensors as the
+eager input. NPT must actually change the cell. Compare every frame, not only the
+last frame; record input/source hashes and keep machine-specific reports untracked.
+Small interrupted validation runs are not throughput or statistical-ensemble tests.
+
 ## Design Principles
 
 - Runtime array data lives in CuPy. Convert to NumPy only at boundary APIs such

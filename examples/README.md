@@ -1,5 +1,10 @@
 # PyDyn Examples
 
+For a small accelerated HotPP NVE/NVT/NPT run, use
+[`hotpp_dynamics.py`](hotpp_dynamics.py). It accepts an eager trained model,
+defaults to 20 steps with pauses, and writes thermodynamic data plus a final
+structure. See the [quick-start tutorial](../docs/user_manual_zh.md#加速-hotpp-简明教程).
+
 The optional [accelerated HotPP NVE example](hotpp_optimized_nve.py) accepts an
 eager model and structure path. It is restricted to geometry-only NVE without
 constraints or hooks.

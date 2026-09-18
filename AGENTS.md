@@ -9,6 +9,10 @@
 
 ## Testing
 
+- Real HotPP integration checks run as standalone scripts under
+  `tests/gpu_checks/`: the shared pytest fixtures mock Torch. Compare identical
+  weights and retain an independent ASE-neighbor/FP64 reference for E/F/virial.
+
 - Keep reproducible tests under `tests/` for public behavior, scientific definitions, and meaningful regressions.
 - During feature development and fixes, run only the tests needed to validate the affected behavior. Batch related edits before testing; do not run the full suite after each edit or rerun passing tests without relevant changes or new evidence.
 - Before handing off a merge request containing code changes as ready for review, run the full suite once: `python -m pytest tests/ -q`. Fix failures caused by the change and rerun affected tests; repeat the full suite only when subsequent changes create broader regression risk.

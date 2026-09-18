@@ -1,5 +1,15 @@
 # PyDyn 开发者手册
 
+## HotPP 真实联合验证
+
+`tests/gpu_checks/hotpp_consistency.py` 必须独立运行，因为 pytest 的公共 fixture
+会模拟 Torch。脚本以同一权重比较普通 MiaoForceModel、PreparedInference 和
+独立 ASE `(i,j,S)` 邻居表＋eager FP64 模型；可选 TorchScript 输入须逐张量匹配
+eager 权重。检查缓存复用、原位坐标更新、`publish_fresh_cache`、完整 virial，
+并逐步对照 NVE/NVT/NPT 的位置、速度、盒子及温控/压控状态，NPT 盒子必须实际变化。
+记录模型、结构和代码哈希，机器相关结果不入库。分段小体系短跑不替代性能测速
+或长时间系综分布验证。
+
 ## 原生 NEP 后端约定
 
 `pydyn/forces/native/nep_bridge.cu` 持有 GPUMD NEP 对象和 GPU 缓冲区，
