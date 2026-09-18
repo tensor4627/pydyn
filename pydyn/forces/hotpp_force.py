@@ -19,6 +19,10 @@ from .properties import (
 
 class MiaoForceModel(TorchMLForceModel):
 
+    def neighbor_request(self):
+        from pydyn.neighbors import NeighborRequest
+        return NeighborRequest(self.cutoff, "full")
+
     property_map = {
         POTENTIAL_ENERGY: "energy",
         FORCES: FORCES,
@@ -123,6 +127,10 @@ class OptimizedMiaoForceModel(TorchMLForceModel):
     archive. Runtime properties are fixed at construction because CUDA Graph
     capture cannot change output/gradient structure between MD steps.
     """
+
+    def neighbor_request(self):
+        from pydyn.neighbors import NeighborRequest
+        return NeighborRequest(self.cutoff, "full")
 
     property_map = MiaoForceModel.property_map
     geometry_only = True
