@@ -22,7 +22,9 @@ pydyn/neighbors/build
 /code-review-report.html
 
 # Local benchmark and private-model validation artifacts
-/benchmarks/fast/
+/benchmarks/
+# Diagnostic emitted by the upstream GPUMD neighbor implementation.
+neighbor.out
 /dpa4c_tests/
 # Byte-compiled / optimized / DLL files
 __pycache__/

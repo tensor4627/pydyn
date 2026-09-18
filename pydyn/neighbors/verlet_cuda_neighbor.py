@@ -28,6 +28,7 @@ class VerletCudaNeighborList:
     displacement bound; ``'rebuild'`` rebuilds on any cell change. These options
     do not change integrator restrictions. MN is never a truncation limit.
     """
+    csr_ordered = True
 
     def __init__(self, N, MN, cutoff, skin=0.15, *, every=1, delay=0,
                  check=True, safety_check=True, cell_policy="deformation",
@@ -163,6 +164,11 @@ class VerletCudaNeighborList:
         if not math.isfinite(radius * radius):
             raise ValueError("Neighbor radius squared is not representable in float64")
         i, j, images, maximum = build_candidates(r, h, box, pbc, radius)
+        # Canonical topology order is reused until the next rebuild. Consumers
+        # can form CSR without sorting the full edge list on every MD step.
+        if i.size:
+            order = cp.lexsort(cp.stack((images[:,2], images[:,1], images[:,0], j, i)))
+            i, j, images = i[order], j[order], images[order]
         self._idx_i, self._idx_j, self._images = i, j, images
         self._reference_r = r.copy()
         self._reference_box, self._reference_pbc = box.copy(), pbc.copy()
@@ -171,11 +177,12 @@ class VerletCudaNeighborList:
         self._capacity = max(self._capacity, int(maximum))
         self._build_step = step
         self.candidate_edge_count = int(i.size)
+        self.candidate_max_neighbors = int(maximum)
         self.rebuild_count += 1
         self.last_rebuild_reason = reason
         self.rebuild_reasons[reason] = self.rebuild_reasons.get(reason, 0) + 1
 
-    def find_neighbor(self, state, *, step=None, cutoff=None, list_type=None):
+    def find_neighbor(self, state, *, step=None, cutoff=None, list_type=None, with_distances=False):
         """Return independent int32 i/j and FP64 Cartesian offsets.
 
         A smaller cutoff or half list selects a view of the master graph.
@@ -201,10 +208,11 @@ class VerletCudaNeighborList:
         else:
             self.reuse_count += 1
         self._last_step = int(step)
-        active, x, y, z = image_geometry(
+        active, x, y, z, distance2 = image_geometry(
             r, h, self._idx_i, self._idx_j, self._images,
             view_cutoff ** 2, view_type == "half", size=self._idx_i.size)
         selected = cp.flatnonzero(active)
+        self.last_distance2 = distance2[selected] if with_distances else None
         self.last_image_shifts = self._images[selected]
         result = (self._idx_i[selected], self._idx_j[selected],
                   cp.stack((x[selected], y[selected], z[selected]), axis=1))

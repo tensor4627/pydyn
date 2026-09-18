@@ -23,6 +23,9 @@ class MockModule:
         return iter([self])
 
 mock_torch = MockModule()
+# SciPy's array dispatch uses issubclass(value_type, torch.Tensor).
+# Keep that attribute a real type even though this suite stubs Torch calls.
+mock_torch.Tensor = type("MockTensor", (), {})
 sys.modules['torch'] = mock_torch
 sys.modules['torch.utils'] = MockModule()
 sys.modules['torch.utils.dlpack'] = MockModule()
