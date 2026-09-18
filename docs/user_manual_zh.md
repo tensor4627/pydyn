@@ -700,6 +700,8 @@ temperature（K）、dt（ps）、max-neighbors 和 steps。这个工程 CV 带�
 在初始化前调用 `SharedNeighborList.bind({"nep": physical_model, "sampling": bias}, skin=0.3)`，
 即可共享最大截断的候选近邻图。使用 `--neighbor-mode pydyn` 或 `gpumd` 对照独立搜索。
 各组件的几何和容量检查仍然保留。
+内置采样视图由共享服务集中执行这些检查。排查近邻差异时，可为 `PyGASForceModel`
+设置 `debug_neighbor_checks=True`，启用适配器和 runtime 的严格输入检查路径。
 
 支持 cvonly/static/metad/wtmetad/opes，以及标准 NVE、Nose-Hoover/Berendsen NVT、
 MTTK NPT。MetaD/WTMetaD 必须显式给出 deposit_interval；OPES 的 pace 等参数由模型定义。

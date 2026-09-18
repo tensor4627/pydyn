@@ -720,6 +720,9 @@ The example defaults to `--neighbor-mode shared`. Before initialization, bind
 (import from `pydyn.neighbors`) to share one maximum-cutoff candidate graph.
 Use `--neighbor-mode pydyn` or `gpumd` for independent-search comparisons.
 Each consumer still validates its geometry and capacity.
+The built-in sampling view performs those checks in the shared service. Set
+`debug_neighbor_checks=True` on `PyGASForceModel` to also use the strict adapter
+and runtime input checks when diagnosing a neighbor mismatch.
 
 Supported modes are cvonly/static/metad/wtmetad/opes with standard NVE,
 Nose-Hoover or Berendsen NVT and MTTK NPT. Specify deposit_interval for MetaD/WTMetaD;

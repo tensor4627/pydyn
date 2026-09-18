@@ -725,6 +725,18 @@ queries and restarts must not deposit again. Unknown extensions, unsupported
 integrators, embedded updaters and geometry-changing constraints are rejected.
 Native NEP uses the default CUDA stream; the sampling bridge does not relax this.
 
+The sampling request declares minimum-image semantics and its capacity. Only an
+exact built-in `NeighborView` with that request may supply checked pairs. Its
+current-geometry validation replaces repeated adapter sorting/image inversion
+and runtime geometry-finiteness/index/capacity scans. The private runtime entry
+still enforces shape/device, total edge capacity, step/history and output checks;
+public `BiasRuntime.evaluate` always performs full input validation. Unknown
+providers and `debug_neighbor_checks=True` use the strict adapter/runtime path.
+Species are compared against a GPU copy of the configured atom order, avoiding
+per-evaluation downloads and Python tuple creation. Exact geometry guards and
+CUDA stream synchronization remain. Checked-vs-strict trajectories and full-state
+restarts are covered by `tests/gpu_checks/sampling/test_checked_neighbors.py`.
+
 ### GPU-Sampling ABI reference
 
 Inspected 2026-09-18: sibling GPUMD `GPU-Sampling-dev`, commit

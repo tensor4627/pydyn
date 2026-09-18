@@ -14,6 +14,7 @@ from pydyn.dynamics.ensembles.verlet import VelocityVerlet
 from pydyn.dynamics.ensembles.nvt import NVTNoseHoover, NVTBerendsen
 from pydyn.dynamics.ensembles.npt import MTTKNPT
 from pydyn.constraints import RemoveCOMMomentum
+from pydyn.neighbors.shared import NeighborView
 
 from pydyn.sampling.runtime import BiasRuntime, SamplingConfig
 
@@ -29,12 +30,18 @@ class PyGASForceModel(ForcePlugin):
     description = "Explicit-state pyGAS TorchScript/AOTI bias"
     implemented_properties = [POTENTIAL_ENERGY, FORCES, VIRIAL]
 
-    def __init__(self, artifact, config: SamplingConfig, neighbor_list, *, device="cuda", log_dir=None):
+    def __init__(self, artifact, config: SamplingConfig, neighbor_list, *, device="cuda", log_dir=None,
+                 debug_neighbor_checks=False):
         super().__init__()
         if torch.device(device).type != "cuda" or not torch.cuda.is_available():
             raise RuntimeError("The PyDyn bridge requires real CuPy/PyTorch CUDA")
         self.runtime = BiasRuntime(artifact, config, device=device, log_dir=log_dir)
         self.neighbor_list = neighbor_list
+        if type(debug_neighbor_checks) is not bool:
+            raise TypeError('debug_neighbor_checks must be bool')
+        self.debug_neighbor_checks = debug_neighbor_checks
+        self._expected_numbers = None
+        self._checked_inputs = False
         cutoff = getattr(neighbor_list, "rc", getattr(neighbor_list, "cutoff", None))
         if cutoff is None or not math.isclose(float(cutoff), config.neighbor_rc, rel_tol=0, abs_tol=1e-12):
             raise ValueError("Sampling neighbor cutoff must equal the declared neighbor_rc")
@@ -70,7 +77,8 @@ class PyGASForceModel(ForcePlugin):
 
     def neighbor_request(self):
         from pydyn.neighbors import NeighborRequest
-        return NeighborRequest(self.runtime.config.neighbor_rc, "full")
+        return NeighborRequest(self.runtime.config.neighbor_rc, "full", image_mode="minimum",
+                               max_neighbors=self.runtime.config.max_neighbors)
 
     def on_initialize(self, sim):
         self.validate(sim)
@@ -128,16 +136,20 @@ class PyGASForceModel(ForcePlugin):
     def on_finalize(self, sim):
         pass  # Log files are opened/closed at committed events, not held by the engine.
 
-    def _check_geometry(self, state):
+    def _check_geometry(self, state, *, checked_neighbors=False):
         cfg = self.runtime.config
-        if state.N != len(cfg.atomic_numbers) or tuple(cp.asnumpy(state.atomic_number).tolist()) != cfg.atomic_numbers:
-            raise ValueError("Atom count/order/species differs from SamplingConfig")
-        if not bool(cp.all(cp.asarray(state.pbc))) or cp.asarray(state.pbc).shape != (3,):
-            raise ValueError("pyGAS ABI v1 bridge requires full three-dimensional PBC")
         if state.r.dtype != cp.float64 or state.box.dtype != cp.float64:
             raise ValueError("PyDyn sampling geometry must be float64")
         if state.r.device.id != torch.cuda.current_device() or state.r.device.id != self.runtime.state[next(iter(self.runtime.state))].device.index:
             raise ValueError("CuPy state and pyGAS runtime must use the same current CUDA device")
+        if self._expected_numbers is None:
+            self._expected_numbers = cp.asarray(cfg.atomic_numbers, dtype=cp.int64)
+        if state.N != len(cfg.atomic_numbers) or not bool(cp.array_equal(state.atomic_number, self._expected_numbers)):
+            raise ValueError("Atom count/order/species differs from SamplingConfig")
+        if checked_neighbors:
+            return  # The exact built-in view checks current PBC/cell/images below.
+        if not bool(cp.all(cp.asarray(state.pbc))) or cp.asarray(state.pbc).shape != (3,):
+            raise ValueError("pyGAS ABI v1 bridge requires full three-dimensional PBC")
         box = state.box
         if box.shape != (3, 3) or not bool(cp.isfinite(box).all()):
             raise ValueError("Invalid periodic cell")
@@ -154,13 +166,22 @@ class PyGASForceModel(ForcePlugin):
             raise ValueError("Geometry changed without a supported integration notification")
 
     def _inputs(self, state):
-        self._check_geometry(state)
+        self._checked_inputs = False
+        checked = (not self.debug_neighbor_checks and type(self.neighbor_list) is NeighborView
+                   and self.neighbor_list._request == self.neighbor_request())
+        self._check_geometry(state, checked_neighbors=checked)
         # The existing native neighbor kernel uses CUDA's default stream. Isolate
         # that boundary; DLPack handles Torch/CuPy ownership for all other transfers.
         cp.cuda.get_current_stream().synchronize()
         with cp.cuda.Stream.null:
-            idx_i, idx_j, offsets = self.neighbor_list.find_neighbor(state)
+            if checked:
+                pairs = self.neighbor_list.find_minimum_pairs(state)
+            else:
+                idx_i, idx_j, offsets = self.neighbor_list.find_neighbor(state)
         cp.cuda.Stream.null.synchronize()
+        if checked:
+            self._checked_inputs = True
+            return cupy_to_torch(state.r), cupy_to_torch(state.box), cupy_to_torch(pairs)
         edges = torch.stack((cupy_to_torch(idx_i), cupy_to_torch(idx_j)), dim=1).to(torch.int64)
         pos = cupy_to_torch(state.r)
         cell = cupy_to_torch(state.box)
@@ -185,7 +206,9 @@ class PyGASForceModel(ForcePlugin):
                         VIRIAL: torch_to_cupy(values["virial"][virial_order].reshape(3, 3))}
 
     def _evaluate(self, state, step):
-        evaluation = self.runtime.evaluate(*self._inputs(state), step=step)
+        inputs = self._inputs(state)
+        evaluate = self.runtime._evaluate_prevalidated if self._checked_inputs else self.runtime.evaluate
+        evaluation = evaluate(*inputs, step=step)
         self._set_results(evaluation.values)
         self._remember_geometry(state)
         return evaluation

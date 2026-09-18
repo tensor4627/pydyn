@@ -15,7 +15,10 @@
   before observers, and stop a failed hooked trajectory until fresh restoration.
 - Bias force addition must not mutate borrowed physical force arrays. Use the
   provider invalidation API, including metadata bindings, and retain independent
-  neighbor safety checks. Runtime, history and providers belong to one trajectory.
+  neighbor safety contracts, directly or through matching built-in checked views.
+  Public runtime probes and unknown providers retain full input checks; only the
+  internal checked-view bridge may reuse a current-geometry validation result.
+  Runtime, history and providers belong to one trajectory.
 - Real sampling tests live under `tests/gpu_checks/sampling`; run with that
   directory as `--confcutdir` to avoid shared Torch mocks. The regular suite
   invokes them in an isolated subprocess. Imported upstream tests also require

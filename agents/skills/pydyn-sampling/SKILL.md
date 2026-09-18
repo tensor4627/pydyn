@@ -27,7 +27,8 @@ deposition pace, ensemble and timestep. Do not infer production parameters from
    `PyGASForceModel(model_or_path, config, neighbors)` for each trajectory.
    Before execution, `SharedNeighborList.bind` can replace participating NEP,
    HotPP and bias lists with cutoff-specific views of one maximum-cutoff graph.
-   Retain each consumer's independent image/capacity checks; sharing does not
+   Enforce each consumer's image/capacity contract directly or with a matching
+   built-in checked view. Unknown providers retain full checks; sharing does not
    authorize multiple sampling runtimes or changing the force composition.
 3. Wrap the physical `ForceEvaluator` in `BiasedForceEvaluator`, give every
    force consumer that evaluator, and pass the same bias in `hooks=[bias]`.

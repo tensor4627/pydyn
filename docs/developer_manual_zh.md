@@ -609,6 +609,14 @@ BiasRuntime 拥有历史/OPES 状态，evaluate 生成带 owner/revision 的候�
 重复查询与重启不重复沉积。未知扩展、不支持的积分器、嵌入 updater 和改几何约束明确拒绝。
 原生 NEP 仍要求默认 CUDA 流，采样桥不会放宽该限制。
 
+采样需求声明最小像语义及容量。仅类型精确为内置 `NeighborView` 且需求匹配时，
+才复用服务检查后的有序边，替代适配器重复排序/求逆与 runtime 重复扫描输入有限性、
+索引和容量。私有 runtime 路径仍检查形状、设备、总边容量、步号/历史和全部输出；
+公开 `BiasRuntime.evaluate` 始终完整检查。未知提供者或 `debug_neighbor_checks=True`
+保留严格路径。元素顺序与配置的 GPU 副本比较，避免逐次下载并建立 Python 元组；
+精确几何保护和 CUDA 流同步仍保留。`test_checked_neighbors.py` 覆盖严格路径对照及
+包含温压控状态的完整续算。
+
 ### GPU-Sampling ABI 参考
 
 2026-09-18 核查兄弟 GPUMD `GPU-Sampling-dev@3332787be85bb9d57af00c7518967f372a28bc27`，

@@ -185,24 +185,35 @@ class BiasRuntime:
 
     def evaluate(self, positions, cell, side_array, *, step=None):
         """Evaluate against committed state without advancing it (also for probes)."""
+        return self._evaluate(positions, cell, side_array, step=step, check_inputs=True)
+
+    def _evaluate_prevalidated(self, positions, cell, side_array, *, step=None):
+        """Private engine bridge: inputs just checked by its built-in service.
+
+        Not a public trust switch. Callers of evaluate always receive full checks.
+        Shape/device and all history/output validation remain mandatory here.
+        """
+        return self._evaluate(positions, cell, side_array, step=step, check_inputs=False)
+
+    def _evaluate(self, positions, cell, side_array, *, step, check_inputs):
         step = self.last_step + 1 if step is None else step
         if type(step) is not int or step < 0:
             raise ValueError("step must be a nonnegative integer")
         for value, shape in ((positions, (len(self.config.atomic_numbers), 3)), (cell, (3, 3))):
             if tuple(value.shape) != shape or value.dtype != torch.float64:
                 raise ValueError("geometry must have declared shape and float64 dtype")
-            if value.device != self.state[next(iter(self.state))].device or not bool(torch.isfinite(value).all()):
+            if value.device != self.state[next(iter(self.state))].device or (check_inputs and not bool(torch.isfinite(value).all())):
                 raise ValueError("geometry device/nonfinite mismatch")
         if side_array.dtype != torch.int64 or side_array.ndim != 2 or side_array.shape[1] != 2:
             raise ValueError("side_array must be int64[E,2]")
         if side_array.device != positions.device:
             raise ValueError("neighbor device mismatch")
         n_atoms = len(self.config.atomic_numbers)
-        if side_array.numel() and (side_array.min().item() < 0 or side_array.max().item() >= n_atoms):
+        if check_inputs and side_array.numel() and (side_array.min().item() < 0 or side_array.max().item() >= n_atoms):
             raise ValueError("neighbor index out of bounds")
         if side_array.shape[0] > n_atoms * self.config.max_neighbors:
             raise OverflowError("edge capacity exceeded")
-        if side_array.numel() and torch.bincount(side_array[:, 0], minlength=n_atoms).max().item() > self.config.max_neighbors:
+        if check_inputs and side_array.numel() and torch.bincount(side_array[:, 0], minlength=n_atoms).max().item() > self.config.max_neighbors:
             raise OverflowError("per-atom neighbor capacity exceeded")
         if self._deposits(step) and self.state["saved_cv_nums"].item() >= self.config.history_capacity:
             raise OverflowError("MetaD history capacity exhausted; no hills were discarded")
