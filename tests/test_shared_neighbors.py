@@ -84,3 +84,69 @@ def test_csr_empty_rows_and_capacity_during_reuse():
         cp.testing.assert_array_equal(cj,j)
         cp.testing.assert_array_equal(co,offsets)
     assert service.rebuild_count == 1
+
+
+def test_checked_pairs_match_independent_images_and_invalidate():
+    atoms = bulk('GaN', 'zincblende', a=4.5, cubic=True).repeat(3)
+    box = atoms.cell.array.copy(); box[1, 0] = 1.2
+    atoms.set_cell(box, scale_atoms=True)
+    state = State().from_atoms(atoms)
+    request = NeighborRequest(3., image_mode='minimum', max_neighbors=64)
+    service = SharedNeighborList({'a': request, 'same': request, 'nep': 5.})
+    view = service.view('a')
+    for step in range(3):
+        state.r *= 1.002; state.box *= 1.002
+        state.r[0] += state.box[0]
+        pairs = view.find_minimum_pairs(state)
+        current = atoms.copy()
+        current.set_cell(cp.asnumpy(state.box)); current.positions[:] = cp.asnumpy(state.r)
+        i, j, images = neighbor_list('ijS', current, 3.)
+        expected = np.stack((i, j), axis=1)
+        expected = expected[np.lexsort((j, i))]
+        cp.testing.assert_array_equal(pairs, cp.asarray(expected))
+        fractional = (current.positions[j]-current.positions[i]) @ np.linalg.inv(current.cell.array)
+        np.testing.assert_array_equal(images, -np.rint(fractional))
+        assert view.find_minimum_pairs(state) is pairs
+        assert service.view('same').find_minimum_pairs(state) is pairs
+        assert service.geometry_count == step+1
+    state.box *= .3
+    with pytest.raises(ValueError, match='heights'):
+        view.find_minimum_pairs(state)
+
+
+@pytest.mark.parametrize('failure', ['capacity', 'pbc', 'species', 'empty'])
+def test_checked_pairs_contract_changes(failure):
+    from ase import Atoms
+    atoms = Atoms('Ga3', positions=[[0,0,0], [2,0,0], [0,2,0]], cell=[20,20,20], pbc=True)
+    state = State().from_atoms(atoms)
+    request = NeighborRequest(3., image_mode='minimum', max_neighbors=2)
+    service = SharedNeighborList({'pairs': request})
+    view = service.view('pairs')
+    first = view.find_minimum_pairs(state)
+    if failure == 'capacity':
+        narrow = SharedNeighborList({'pairs': NeighborRequest(3., image_mode='minimum', max_neighbors=1)})
+        with pytest.raises(ValueError, match='capacity'):
+            narrow.view('pairs').find_minimum_pairs(state)
+    elif failure == 'pbc':
+        state.pbc[0] = False
+        with pytest.raises(ValueError, match='PBC'):
+            view.find_minimum_pairs(state)
+    elif failure == 'species':
+        state.atomic_number[0] = 7
+        assert view.find_minimum_pairs(state) is not first
+    else:
+        state.r *= 4
+        assert view.find_minimum_pairs(state).shape == (0, 2)
+
+
+def test_checked_pairs_reject_image_disagreement():
+    from ase import Atoms
+    state = State().from_atoms(Atoms('Ga2', positions=[[0,0,0],[2,0,0]], cell=[20,20,20], pbc=True))
+    request = NeighborRequest(3., image_mode='minimum', max_neighbors=16)
+    view = SharedNeighborList({'pairs': request}).view('pairs')
+    view.find_neighbor(state)
+    # Inject an incorrect image into the internal packet before validation to
+    # verify the fused guard, independently of the candidate builder.
+    view.last_image_shifts[0, 0] += 1
+    with pytest.raises(ValueError, match='images'):
+        view.find_minimum_pairs(state)

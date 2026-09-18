@@ -1,23 +1,52 @@
 """Task-local full candidate graph, with exact-geometry per-consumer views."""
 from dataclasses import dataclass
 import math
+import numbers
 
 import cupy as cp
+import numpy as np
 
 from pydyn.forces.cache import GEOMETRY_FIELDS, InputSnapshot
 from .verlet_cuda_neighbor import VerletCudaNeighborList
+
+
+_minimum_pairs = cp.ElementwiseKernel(
+    'raw float64 r, raw float64 inv, raw int32 src, raw int32 dst, '
+    'raw int64 images, int64 capacity',
+    'raw int64 pairs, bool invalid',
+    r'''
+    pairs[2*i] = src[i]; pairs[2*i+1] = dst[i];
+    double x = r[3*dst[i]] - r[3*src[i]];
+    double y = r[3*dst[i]+1] - r[3*src[i]+1];
+    double z = r[3*dst[i]+2] - r[3*src[i]+2];
+    invalid = (i > 0 && src[i] == src[i-1] && dst[i] == dst[i-1])
+           || (i >= capacity && src[i] == src[i-capacity]);
+    for (int k=0; k<3; ++k) {
+        double f = (x*inv[k] + y*inv[3+k]) + z*inv[6+k];
+        invalid |= images[3*i+k] != -nearbyint(f);
+    }
+    ''', 'pydyn_checked_minimum_pairs', options=('--fmad=false',))
 
 
 @dataclass(frozen=True)
 class NeighborRequest:
     cutoff: float
     list_type: str = "full"
+    image_mode: str = "explicit"
+    max_neighbors: int | None = None
 
     def __post_init__(self):
         if not math.isfinite(self.cutoff) or self.cutoff <= 0:
             raise ValueError("Neighbor cutoff must be positive and finite")
         if self.list_type not in ("full", "half"):
             raise ValueError("Neighbor list_type must be full or half")
+        if self.image_mode not in ('explicit', 'minimum'):
+            raise ValueError('image_mode must be explicit or minimum')
+        if self.max_neighbors is not None and (isinstance(self.max_neighbors, bool)
+                or not isinstance(self.max_neighbors, numbers.Integral) or self.max_neighbors < 1):
+            raise ValueError('max_neighbors must be a positive integer')
+        if self.image_mode == 'minimum' and (self.list_type != 'full' or self.max_neighbors is None):
+            raise ValueError('minimum-image pairs require a full list and max_neighbors')
 
 
 class SharedNeighborList:
@@ -39,6 +68,8 @@ class SharedNeighborList:
         self._snapshot = None
         self._packets = {}
         self._csr = {}
+        self._pairs = {}
+        self._pair_cells = {}
         self._views = {}
         self.geometry_count = 0
 
@@ -78,6 +109,8 @@ class SharedNeighborList:
         self._snapshot = None
         self._packets.clear()
         self._csr.clear()
+        self._pairs.clear()
+        self._pair_cells.clear()
         if self._master is not None:
             self._master.invalidate(reason)
 
@@ -86,6 +119,7 @@ class SharedNeighborList:
             self._snapshot = None
             self._packets.clear()
             self._csr.clear()
+            self._pairs.clear()
             if self._master is None:
                 self._master = VerletCudaNeighborList(state.N, self.initial_capacity,
                     self.cutoff, skin=self.skin, list_type="full")
@@ -148,3 +182,41 @@ class NeighborView:
             capacity = max(1, self.service._master.candidate_max_neighbors)
             self.service._csr[key] = (j, rows, cp.ascontiguousarray(offsets), capacity)
         return self.service._csr[key]
+
+    def find_minimum_pairs(self, state):
+        """Borrow sorted int64 pairs after current-cell/image/capacity checks.
+
+        Consumers may trust this exact built-in view, not arbitrary objects
+        implementing a similarly named method. Exact snapshots still detect
+        unannounced in-place geometry edits before reusing checked packets.
+        """
+        request = self._request
+        if request.image_mode != 'minimum':
+            raise ValueError('Declare a minimum-image request before execution')
+        if state.r.dtype != cp.float64 or state.box.dtype != cp.float64:
+            raise ValueError('Minimum-image pairs require FP64 geometry')
+        self.find_neighbor(state)
+        if request in self.service._pairs:
+            return self.service._pairs[request]
+        master = self.service._master
+        box, pbc = master.validated_box, master.validated_pbc
+        if not pbc.all():
+            raise ValueError('Minimum-image pairs require full three-dimensional PBC')
+        cell = self.service._pair_cells.get(request)
+        if cell is None or not np.array_equal(cell[0], box):
+            volume = np.linalg.det(box)
+            areas = np.linalg.norm(np.cross(box[[1,2,0]], box[[2,0,1]]), axis=1)
+            if np.any(volume / areas <= 2 * request.cutoff):
+                raise ValueError('Cell heights must be > 2 * neighbor_rc')
+            cell = (box.copy(), cp.asarray(np.linalg.inv(box)))
+            self.service._pair_cells[request] = cell
+        i, j, _, images = self.service._packets[(request.cutoff, request.list_type)]
+        pairs = cp.empty((i.size, 2), dtype=cp.int64)
+        if i.size:
+            invalid = cp.empty(i.size, dtype=bool)
+            _minimum_pairs(cp.ascontiguousarray(state.r), cell[1], i, j, images,
+                           request.max_neighbors, pairs, invalid)
+            if bool(invalid.any()):
+                raise ValueError('Neighbor images, duplicates or capacity violate the minimum-image contract')
+        self.service._pairs[request] = pairs
+        return pairs

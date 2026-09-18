@@ -52,8 +52,9 @@
 - Shared neighbors are explicit and trajectory-local. Collect component cutoffs
   before execution, build at max cutoff plus skin, and preserve full/half and
   periodic-image semantics during filtering. Never deduplicate distinct images
-  by atom pair. Identical views are borrowed read-only arrays; retain independent
-  consumer geometry/capacity checks and exact geometry invalidation. External
+  by atom pair. Identical views are borrowed read-only arrays; enforce consumer
+  geometry/capacity contracts directly or through exact built-in checked views,
+  with exact geometry invalidation. Unknown providers retain full checks. External
   NEP uses PyDyn search and native descriptor/force kernels; keep the GPUMD
   search route for compatibility and parity checks. Sharing search is not a
   claim of faster total MD or a change to force composition.
@@ -81,6 +82,11 @@
 - Property planning may expand requests only within explicitly declared read-before-write operators and provider input lifetimes; preserve operation order, time coefficients, and opaque predictor evaluations.
 
 ## Dynamics package boundaries
+
+- Fused chain kernels preserve fourth-order weights, subloops, dummy endpoints,
+  operator order and device-owned checkpoint state. Keep the reference recurrence
+  for unsupported layouts and numerical regression; do not drop validation or
+  replace integration substeps for speed. Honor the current CuPy stream.
 
 - Dynamics drivers, velocity and canonical-spin momentum initializers, and
   ensemble/operator implementations live under `pydyn.dynamics`.

@@ -79,7 +79,15 @@ squared distances and compact each selection mask once for all edge arrays.
 Candidate topology is sorted once per rebuild; equal cutoff/list-type views
 share arrays and CSR conversion. Arrays are borrowed read-only. Rebuilding and
 consumer-specific constraints remain independent of force-result caching.
-Consumers must still enforce their own image/MIC/capacity restrictions.
+Consumers enforce image/MIC/capacity restrictions directly or through an exact
+built-in view with the same declared contract. `NeighborRequest(image_mode="minimum",
+max_neighbors=...)` declares full-PBC, FP64, unique nearest-image pairs with cell
+heights strictly above twice cutoff. `NeighborView.find_minimum_pairs` reuses the
+master's validated current cell, checks images/duplicates/capacity in one GPU pass,
+and returns sorted int64 pairs. Equal requests share checked packets only at
+identical geometry. Box changes revalidate cell constraints without requiring a
+topology rebuild. Host box validation/transfer remains. Unknown providers retain
+independent checks; a method name or user-provided trust flag is insufficient.
 
 The built-in NEP shared path obtains CSR in one service query; arbitrary external
 providers retain bounds/type validation. Sorted centers provide row boundaries
@@ -383,6 +391,21 @@ class MyEnsemble(Ensemble):
 `ensemble.required_extensions`, so metadata is not just documentation.
 
 ## State Extensions
+
+### Fused thermostat chains
+
+NHC atomic/canonical-spin chains and the MTTK cell heat bath fuse each serial
+recurrence in a single FP64 CUDA kernel. The three fourth-order weights,
+subloop counts, forward/backward kicks, dummy endpoint and ensemble operator
+ordering are unchanged. Atomic/spin kinetic reduction and momentum scaling
+remain at each substep. Barostat kinetic energy is summed over the active
+components before and after scaling. No fast-math/FMA contraction is enabled.
+Kernels follow the current CuPy stream and keep chain state on the device;
+checkpoint layout is unchanged. Noncontiguous/non-FP64 chain arrays retain
+the original CuPy recurrence. Validation and DOF/scaling remain with operators.
+`tests/test_chain_fusion.py` compares the retained recurrence across chain lengths,
+subloops, negative timesteps, non-default streams and isotropic/directional/shear
+NPT trajectories. This is numerical parity, not statistical ensemble convergence.
 
 Extensions add optional state domains such as spins, thermostat variables, or
 barostat variables.
