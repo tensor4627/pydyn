@@ -202,6 +202,8 @@ class VerletCudaNeighborList:
         if self._last_step is not None and step < self._last_step:
             self.invalidate("step_reset")
         r, h, box, pbc = self._validate_state(state)
+        # Metadata of this refresh, distinct from the older rebuild reference.
+        self.validated_box, self.validated_pbc = box, pbc
         reason = self._reason(state, r, box, pbc, step)
         if reason is not None:
             self._rebuild(state, r, h, box, pbc, step, reason)

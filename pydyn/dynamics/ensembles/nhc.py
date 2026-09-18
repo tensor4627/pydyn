@@ -19,6 +19,7 @@ from ...state import (
     TSPINNHThermostatExtension,
 )
 from .barostat_work import build_static_external_work, build_target_stress_tensor
+from . import _chain_kernels
 
 """
 Nosé-Hoover chain update:
@@ -162,6 +163,15 @@ class MTTKNPTBarostatOp(Operator):
         barostat = state.get_extension("mttk_barostat", required=True)
 
         # ---- backward half (reverse order) ----
+        if (_chain_kernels.compatible(barostat.xi, barostat.p_xi, barostat.R,
+                                      barostat.box_p, barostat.W)
+                and all(a.shape == (self.pchain + 1,) for a in
+                        (barostat.xi, barostat.p_xi, barostat.R))
+                and barostat.box_p.shape == barostat.W.shape
+                and barostat.box_p.ndim == 1):
+            _chain_kernels.barostat_step(barostat, self.pchain,
+                                        Constants.kB * context.target_temp, dt)
+            return
         for j in reversed(range(self.pchain)):
             self._integrate_p_xi_j(state, context, j, dt2, dt4)
 
@@ -310,6 +320,12 @@ class _NoseHooverChainKernel(Operator):
         dt2 = dt / 2
         dt4 = dt / 4
         ke_current = self._twice_kinetic_energy(state)
+        if _chain_kernels.compatible(thermostat.eta, thermostat.p_eta,
+                                     thermostat.Q, ke_current):
+            factor = _chain_kernels.chain_step(thermostat, ke_current,
+                                               self.tchain, tdof, kT, dt)
+            self._scale_momenta(state, factor)
+            return
         # ---- backward half ----
         for j in reversed(range(self.tchain)):
             self._integrate_p_eta_j(
