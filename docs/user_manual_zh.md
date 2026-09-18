@@ -30,8 +30,8 @@ python examples/hotpp_dynamics.py --model model.eager.pt --structure model.xyz \
 
 默认初温 300 K、随机种子 1234，每运行 5 步暂停 1 秒，以避免持续占用 GPU。
 输出 `thermo.csv` 和 `final.xyz`。温度初始化会重新生成动量，不沿用输入速度。
-本机 WSL 的既有环境可用 `bash tools/run_hotpp_wsl.sh python ...`；这个启动脚本
-是本机文件，不是仓库依赖安装方案。正式运行可设 `--pause 0`，但须先验证模型、
+请在已安装兼容 CUDA、PyTorch、CuPy 和 HotPP 的 Python 环境中执行上述命令。
+正式运行可设 `--pause 0`，但须先验证模型、
 结构和时间步；示例默认值不是所有材料的推荐生产参数。
 
 切换到 NVT 或 NPT：
@@ -113,11 +113,64 @@ ensemble = OptimizedVelocityVerlet(ForceEvaluator.from_model(model))
 坐标须为当前设备上的连续 FP64 CuPy 数组，调用须使用 CUDA legacy default stream。
 力数组借用原生缓冲区，下次计算会覆盖；保存历史结果时须 `.copy()`。
 
+普通调用现在对完全相同的几何复用完整能量/力/virial，不会因分开请求而重算。
+NPT 仅更新变化的元数据，元素不变时不下载、不重新映射。重新运行
+`tools/build_nep_backend.py` 构建动态库，可进一步避免变盒时重新上传类型；旧库仍
+可使用缓存的主机类型映射。现有采样和 NPT 脚本无需修改。
+`publish_fresh_cache=True` 允许普通调用复用 `compute_fresh` 的结果，代价是额外快照。
+
+重建库后，默认 `neighbor_backend="auto"` 选择 PyDyn 的 `VerletCudaNeighborList`；
+旧库则回退到 GPUMD 内部搜索。显式 `neighbor_backend="pydyn"` 要求新接口，
+`"gpumd"` 保留原生对照。PyDyn 提供有向邻居和周期像位移，GPUMD 保留径向／角向
+筛选及描述符、能量和力内核。更新接口后须重新构建动态库。
+
+仅对 `"gpumd"` 路径，`device_box=True` 使当前设备上的连续 FP64 CuPy 盒子、逆矩阵
+和小盒子扩展矩阵驻留 GPU。用 `model.uses_device_box` 确认；旧库自动使用主机路径，
+也可用 `device_box=False` 显式对照。GPU 验证盒子后仍返回 5 个控制整数（20 字节），
+用于错误处理、大小盒分支和邻居网格分配，因此并非无同步后端。仅在改变时传输
+PBC 和元素；盒子更新会保守地重建邻居表。
+
 `fixed_cell=True` 表示两次普通 `compute` 调用之间，`compute_fresh` 可假定
 元素、盒子和 PBC 不变，以省去元数据同步。NPT 或可变元数据应保持默认 `False`。
 外部修改几何后须通知驱动器/积分器。单个模型实例不支持并发调用或多 GPU 分摊。
 不支持电荷、自旋、温度依赖 NEP，也不隐式读取 `run.in` 或启用 DFT-D3。
 链接的 GPUMD 后端遵循 GPL-3.0-or-later。
+
+旧库可能在工作目录写入 `neighbor.out`；重建后的库禁用该诊断及其邻居计数下载，
+仍在引擎创建时打印模型信息。仓库忽略旧诊断文件及整个 `benchmarks/` 验证输出目录。
+建议在独立运行目录保存输出。
+PyDyn 近邻路径检查坐标和盒子的有限性；原生 GPUMD 路径不扫描坐标。
+两条路径均不扫描全部输出的 NaN/Inf，调用方仍须按需检查返回结果。
+
+### 多力场与 sampling 共享近邻
+
+先创建所有组件，再在任何计算或模拟初始化之前收集需求并绑定：
+
+```python
+from pydyn.neighbors import SharedNeighborList
+
+# nep = NEPForceModel(..., neighbor_backend="pydyn")
+# hotpp 为普通或加速 HotPP 实例
+neighbors = SharedNeighborList.bind({"nep": nep, "hotpp": hotpp}, skin=0.3)
+# 原有物理力合成和 ForceEvaluator 配置继续使用。
+```
+
+其他 NEP、普通／加速 HotPP 实例可作为额外条目加入字典。各组件通过
+`neighbor_request()` 声明需求；隐藏内部近邻、没有此约定的后端会明确拒绝。
+这个服务只共享近邻，不改变多个物理势的合成规则。其他组件实现相同的需求声明
+和近邻接口即可参与；sampling 适配器及示例在独立的 `sampling` 分支开发。
+
+服务按最大 cutoff 加 skin 建立完整候选表，同一构型只刷新一次几何，再在 GPU
+按各 cutoff 和 full／half 要求筛选；相同需求复用视图及 CSR 转换。
+筛选复用主表距离，只压缩一次掩码；NEP 直接读取 CSR，避免重复查询及逐步容量下载。
+“一次”指同一构型共享，整个轨迹仍按 Verlet 安全条件重建。变盒、坐标包裹、PBC、
+原子数／顺序和元素变化均须校验。返回数组按只读约定使用，每个轨迹独占服务；
+sampling 自身的几何和容量限制仍保留，不能静默截断或合并不同周期像。
+
+当前 PyDyn Verlet 仍会在每次几何刷新时读取小型盒子／PBC 到主机，用于验证和
+形变安全界；NEP 外部求值入口本身不再需要主机盒子。筛选、快照及原生格式转换
+仍有开销，共享不保证比 GPUMD 更快。cutoff 相差很大时最大候选表会占更多内存，
+应以实际任务短跑决定统一共享还是分组共享。
 
 [English](user_manual.md) | 中文
 

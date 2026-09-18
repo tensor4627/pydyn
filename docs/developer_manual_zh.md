@@ -13,18 +13,70 @@ eager 权重。检查缓存复用、原位坐标更新、`publish_fresh_cache`�
 ## 原生 NEP 后端约定
 
 `pydyn/forces/native/nep_bridge.cu` 持有 GPUMD NEP 对象和 GPU 缓冲区，
-在 GPU 上把 AoS 坐标转换并周期性包裹为 SoA。CuPy 输出视图保留 engine 所有者，
+内部搜索路径在 GPU 上把 AoS 坐标转换并周期性包裹为 SoA。CuPy 输出视图保留 engine 所有者，
 在模型对象销毁或原子数变化后，旧视图仍保持有效；同一 engine 的下次求值会覆盖力。
 原生 virial 顺序 `xx yy zz xy xz yz yx zx zy` 转为完整笛卡尔张量。
-普通调用更新盒子/PBC/元素；固定盒子的 fresh 调用复用元数据。
+普通调用以 N、坐标、盒子、元素和 PBC 的精确快照缓存完整 E/F/virial，
+不依赖 context；动量和偏置历史变化不使物理势失效，几何/元素原位编辑须失效。
+固定盒子的 fresh 调用复用元数据。
 `invalidate_results()` 同时清除结果与静态绑定，保留 GPU 分配。
-未声明精确结果缓存，遵循未知依赖的保守失效规则；拒绝非默认 CUDA stream。
+独立校验的元数据快照在结果失效后保留：仅元素变化时下载编号并向量化映射。
+新库提供 `pydyn_nep_configure_cell`，NPT 只传小型盒子/PBC，不再上传元素类型。
+旧库兼容路径复用主机类型映射，但变盒时仍上传类型；须重新构建库才能启用新入口。
+更换 engine 时清空元数据。fresh 始终重算并清除旧快照；仅显式设置
+`publish_fresh_cache=True` 才发布新快照和完整结果，默认 False。
+`evaluation_count`、`type_mapping_count`、`configuration_count` 分别统计实际求值、
+类型映射和原生元数据更新次数。拒绝非默认 CUDA stream。
+
+新库还提供 `pydyn_nep_configure_device_cell`：盒子参数是 GPU 指针，PBC 和可选类型
+仍是主机指针。engine 持有 GPU `Box`/`ExpandedBox`，内核直接读取；构建补丁
+`tools/nep_device_patch.py` 检查源码锚点，不支持的布局明确拒绝。求逆和扩展在 GPU
+完成，保留原生 FP64/FP32 精度划分，但不承诺与 CPU 运算逐位一致。配置时只下载
+有效性、大小盒选择、三个网格维数，共五个整数；主机分配/调度及原生邻居重建检查
+仍会同步。GPU 和主机路径在变盒时均强制重建邻居。配置失败后清除元数据快照，
+因为 GPU 缓冲区可能已被修改；恢复旧盒子也必须重新配置。
 
 构建脚本 `tools/build_nep_backend.py` 只修改构建目录中的 GPUMD 源码副本：
 把主机端 `exit(1)` 转为异常、保证析构不抛异常、禁用隐式 `run.in`/DFT-D3。
-数值内核不变，记录源码和库的哈希，不修改外部 GPUMD checkout。
-当前适配基于 GPUMD `256ae010`；仍受原生邻居容量和密度限制。
+另禁用 `neighbor.out` 诊断及计数下载；GPU 盒子补丁修改几何读取和邻居失效，
+不改 NEP 描述符/力公式。记录源码、补丁、设备盒子头文件和库的哈希，不修改外部 checkout。
+当前适配基于 GPUMD `256ae010`；内部搜索路径仍受原生邻居容量和密度限制。
 模型、构建快照、二进制和机器相关验证证据不入库；分发后端须保留 GPL-3.0-or-later 声明。
+
+旧库的 `neighbor.out` 诊断输出由 Git 忽略；整个 `benchmarks/` 同样忽略。
+验证脚本默认写入 `benchmarks/fast/nep_native`。实际求值前及任何失败调用都会清空结果，
+保证失败时不暴露旧结果。PyDyn 近邻路径检查坐标／盒子有限性，原生内部路径只
+校验盒子；两者均不扫描全部输出有限性，调用方须按需检查输出。
+
+### 外部近邻和共享服务约定
+
+新库导出 `pydyn_nep_configure_types` 和 `pydyn_nep_compute_external`。
+后者接收设备 AoS 坐标、int32 邻居编号、int64 CSR 行起点、FP64 笛卡尔周期像位移
+及安全行容量上界。打包内核按元素相关的径向／角向 cutoff 筛选并生成原生 SoA 平面。
+构建补丁跳过 `find_neighbor_list_small_box`，改用动态 stride；各类盒子均复用
+现有显式位移描述符、力和 ZBL 内核，不执行其内部搜索，也不受固定 2000 stride
+限制。容量增长不截断，int32 平面索引溢出明确拒绝。累加顺序可与原生不同。
+Python 候选 cutoff 略向外扩以覆盖 FP32 边界误差，物理 cutoff 由原生筛选保持。
+必须保留不同周期像，包括自身周期像，不能仅按原子对去重。
+
+`SharedNeighborList.bind` 在绑定前收集全部 `NeighborRequest`，不接受不支持外部
+近邻或已经执行的组件。每轨迹的主 Verlet 表按最大 cutoff 加 skin 建立；精确几何
+快照控制刷新，小 cutoff 复用主表几何内核的距离平方，每种筛选掩码只压缩一次，
+再共同索引各边数组。候选边仅在重建时排序，相同需求
+复用数组和 CSR。数组按只读借用约定使用，近邻安全检查独立于力缓存。
+各消费者须保留自身多周期像、MIC 和容量检查，物理力合成规则不变。
+
+内置 NEP 共享路径一次查询直接获取 CSR；自定义外部提供者仍检查类型和索引范围。
+CSR 行起点从有序中心编号在 GPU 直接查找，容量取建表时已经统计的候选最大行数，
+是安全上界而非本步实际最大值，因此不再逐步下载容量标量。空行和 Verlet 复用时
+邻居跨 cutoff 也必须满足上界。消费者边界仍做精确几何匹配，检测未通知的原位修改。
+
+外部 NEP 入口不需要主机盒子；当前 PyDyn Verlet 仍下载盒子／PBC 用于校验与
+形变安全界，不能宣称整条路径没有 CPU 传输或同步。共享搜索不代表完整 MD 加速，
+还须计入筛选、快照、CSR／SoA 转换和显式周期像内核成本。
+`tests/test_shared_neighbors.py` 对照独立 ASE 周期像近邻；
+`tests/test_nep_external.py` 覆盖盒子／周期像、ZBL、逐元素 cutoff、空表和元素变化
+的原生 E/F/virial 一致性。这不等于独立 NEP 公式验证或长时间系综验证。
 
 `tests/test_nep_contract.py` 不执行 GPU 计算。可选 GPU 测试需要
 `PYDYN_NEP_LIBRARY` 与 Ga/N 模型的 `PYDYN_NEP_MODEL`。
