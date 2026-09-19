@@ -19,6 +19,7 @@ from pydyn.neighbors import SharedNeighborList
 from pydyn.neighbors.cuda_neighbor import CudaNeighborList
 from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator, save_checkpoint, load_checkpoint
 from tools._sampling_pairs_reference import pair_path
+from tools._sampling_geometry_reference import geometry_path
 from .models import PairMetaD
 
 
@@ -81,17 +82,20 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
             for key, value in getattr(bias.runtime, mapping).items():
                 torch.testing.assert_close(value, getattr(other_bias.runtime, mapping)[key], rtol=0, atol=1e-10)
 
-    fast, old, strict = make(), make(), make(True)
+    fast, old, strict, separate = make(), make(), make(True), make()
     fast[0].run(4)
     with pair_path('filtered'):
         old[0].run(4)
     strict[0].run(4)
-    compare(fast, old); compare(fast, strict)
+    with geometry_path('separate'):
+        separate[0].run(4)
+    compare(fast, old); compare(fast, strict); compare(fast, separate)
     assert fast[2].evaluation_count == 5
     assert fast[1].runtime.state['saved_cv_nums'].item() == 2
     path = save_checkpoint(fast[0], fast[1], tmp_path / 'pairs.json', physical_id='user-nep-pairs-regression')
     fast[0].run(2)
     resumed = make()
     load_checkpoint(resumed[0], resumed[1], path, physical_id='user-nep-pairs-regression')
-    resumed[0].run(2)
+    with geometry_path('separate'):
+        resumed[0].run(2)
     compare(fast, resumed)

@@ -737,6 +737,8 @@ MTTK NPT。MetaD/WTMetaD 必须显式给出 deposit_interval；OPES 的 pace 等
 
 在 GPU 计算节点、源码仓库根目录运行 `python -m tools.benchmark_sampling_pairs --help`。工具在独立进程中比较当前候选图直出 pairs 与冻结的旧过滤路径，不增加生产邻居模式选项。显式提供结构、NEP 势和动态库、CV 产物以及包含 `SamplingConfig` 字段的 JSON 文件。元素顺序由结构确定，若配置包含 `atomic_numbers` 则必须一致。工程替代夹具可用 `--gan-repeat 3 --umbrella 2.0 0.2` 代替 `--structure` 和 `--cv-model`，要求支持 Ga/N 的势、static 模式和单个 CV，不能据此复现生产任务性能。
 
+使用 `--comparison geometry` 可比较融合采样生命周期检查与冻结的 `512adb8` 实现，两条路径都使用候选 pairs。默认 `--comparison pairs` 仍比较旧过滤路径与候选 pairs。报告标明比较类型，几何诊断分别记录精确坐标/晶胞检查和快照复制的耗时。
+
 ```bash
 python -m tools.benchmark_sampling_pairs --structure structure.xyz --model nep.txt --library build/nep/libpydyn_nep.so --cv-model bias.pt --sampling-config sampling.json --temperature 300 --dt 0.001 --ensemble npt --t-tau 0.1 --p-tau 1.0 --pressure 0 --skin 0.3 --output benchmarks/pairs-comparison
 ```

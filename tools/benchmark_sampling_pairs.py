@@ -5,7 +5,7 @@ not claims of kernel-only CUDA duration. Scientific inputs are explicit.
 """
 import argparse
 from collections import defaultdict
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from functools import wraps
 import hashlib
 import json
@@ -93,7 +93,9 @@ def parse_args(argv=None):
     p.add_argument('--repeats', type=int, default=5)
     p.add_argument('--seed', type=int, default=431)
     p.add_argument('--write-logs', action='store_true', help='Sampling logs at config.log_interval; default no output')
-    p.add_argument('--worker', choices=('candidate', 'filtered'), help=argparse.SUPPRESS)
+    p.add_argument('--comparison', choices=('pairs', 'geometry'), default='pairs',
+                   help='pairs: ae2ad15 filtered vs candidate; geometry: 512adb8 separate vs fused lifecycle guard, both candidate pairs')
+    p.add_argument('--worker', choices=('candidate', 'filtered', 'separate', 'fused'), help=argparse.SUPPRESS)
     p.add_argument('--diagnostic', action='store_true', help=argparse.SUPPRESS)
     p.add_argument('--result', type=Path, help=argparse.SUPPRESS)
     a = p.parse_args(argv)
@@ -131,6 +133,7 @@ def worker(a):
     from pydyn.neighbors.cuda_neighbor import CudaNeighborList
     from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator
     from tools._sampling_pairs_reference import pair_path
+    from tools._sampling_geometry_reference import geometry_path
     atoms = read(a.structure) if a.structure else bulk('GaN', 'zincblende', a=4.5, cubic=True).repeat(a.gan_repeat)
     rng = np.random.default_rng(a.seed)
     if a.structure is None:
@@ -172,7 +175,8 @@ def worker(a):
         memory['cupy_pool_peak_observed_used_bytes'] = max(
             memory['cupy_pool_peak_observed_used_bytes'], cp.get_default_memory_pool().used_bytes())
     probe = WallProbe(diagnostic_boundary)
-    with pair_path(a.worker):
+    with pair_path(a.worker if a.comparison == 'pairs' else 'candidate'), \
+            (geometry_path(a.worker) if a.comparison == 'geometry' else nullcontext()):
         sim.initialize()
         sim.run(a.warmup)
         synchronize()
@@ -185,6 +189,8 @@ def worker(a):
             (SharedNeighborList, '_find', 'neighbors_filtered_view'),
             (NeighborView, 'find_minimum_pairs', 'sampling_pairs'),
             (InputSnapshot, 'matches', 'snapshot_compare'), (InputSnapshot, '__init__', 'snapshot_copy'),
+            (bias, '_assert_geometry', 'sampling_geometry_guard'),
+            (bias, '_remember_geometry', 'sampling_geometry_copy'),
             (bias, '_inputs', 'sampling_inputs'), (bias.runtime, 'evaluate', 'sampling_evaluate'),
             (bias.runtime, '_evaluate_prevalidated', 'sampling_evaluate_checked'),
             (bias.runtime, 'commit', 'history_commit'),
@@ -206,7 +212,7 @@ def worker(a):
             synchronize()
             elapsed = time.perf_counter() - start
         result = {
-            'path': a.worker, 'diagnostic': a.diagnostic, 'ms_per_step': elapsed * 1000 / a.steps,
+            'path': a.worker, 'comparison': a.comparison, 'diagnostic': a.diagnostic, 'ms_per_step': elapsed * 1000 / a.steps,
             'steps': a.steps, 'warmup': a.warmup, 'atoms': len(atoms),
             'evaluations': physical.evaluation_count - before_calls,
             'rebuilds': service.rebuild_count - before_builds,
@@ -241,7 +247,8 @@ def main(argv=None):
     root.mkdir(parents=True, exist_ok=False)
     paths = [args.model, args.library, args.sampling_config]
     paths += [p for p in (args.structure, args.cv_model) if p is not None]
-    paths += [Path(__file__), Path(__file__).with_name('_sampling_pairs_reference.py')]
+    paths += [Path(__file__), Path(__file__).with_name('_sampling_pairs_reference.py'),
+              Path(__file__).with_name('_sampling_geometry_reference.py')]
     repo = Path(__file__).resolve().parents[1]
     metadata = {'args': {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
         'sha256': {str(p): digest(p) for p in paths},
@@ -258,8 +265,9 @@ def main(argv=None):
     (root / 'metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
     base = list(sys.argv[1:] if argv is None else argv)
     rows = []
+    baseline, optimized = ('filtered', 'candidate') if args.comparison == 'pairs' else ('separate', 'fused')
     for repeat in range(args.repeats):
-        order = ('filtered', 'candidate') if repeat % 2 == 0 else ('candidate', 'filtered')
+        order = (baseline, optimized) if repeat % 2 == 0 else (optimized, baseline)
         for diagnostic in (False, True):
             for path in order:
                 name = f'{repeat}-{path}-{"diagnostic" if diagnostic else "steady"}'
@@ -274,7 +282,7 @@ def main(argv=None):
                 rows.append(row)
                 print(name, row['ms_per_step'], 'ms/step', flush=True)
     summary = {}
-    for path in ('filtered', 'candidate'):
+    for path in (baseline, optimized):
         steady = [r['ms_per_step'] for r in rows if r['path'] == path and not r['diagnostic']]
         diagnostic = [r['ms_per_step'] for r in rows if r['path'] == path and r['diagnostic']]
         pairs = [r['probes']['sampling_pairs']['inclusive_s'] * 1000 / args.steps
@@ -282,10 +290,13 @@ def main(argv=None):
         summary[path] = {'median_ms': statistics.median(steady), 'min_ms': min(steady), 'max_ms': max(steady),
             'stdev_ms': statistics.stdev(steady) if len(steady) > 1 else 0.,
             'diagnostic_pairs_ms_per_step_median': statistics.median(pairs),
+            'diagnostic_geometry_guard_ms_per_step_median': statistics.median([
+                r['probes']['sampling_geometry_guard']['inclusive_s'] * 1000 / args.steps
+                for r in rows if r['path'] == path and r['diagnostic']]),
             'diagnostic_overhead_percent': 100 * (statistics.median(diagnostic) / statistics.median(steady) - 1)}
-    summary['paired_candidate_minus_filtered_ms'] = [
-        next(r['ms_per_step'] for r in rows if r['repeat'] == i and r['path'] == 'candidate' and not r['diagnostic']) -
-        next(r['ms_per_step'] for r in rows if r['repeat'] == i and r['path'] == 'filtered' and not r['diagnostic'])
+    summary[f'paired_{optimized}_minus_{baseline}_ms'] = [
+        next(r['ms_per_step'] for r in rows if r['repeat'] == i and r['path'] == optimized and not r['diagnostic']) -
+        next(r['ms_per_step'] for r in rows if r['repeat'] == i and r['path'] == baseline and not r['diagnostic'])
         for i in range(args.repeats)]
     (root / 'report.json').write_text(json.dumps({'summary': summary, 'runs': rows}, indent=2) + '\n')
     print(json.dumps(summary, indent=2))

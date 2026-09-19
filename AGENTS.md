@@ -18,7 +18,12 @@
   neighbor safety contracts, directly or through matching built-in checked views.
   Public runtime probes and unknown providers retain full input checks; only the
   internal checked-view bridge may reuse a current-geometry validation result.
-  Runtime, history and providers belong to one trajectory.
+  Runtime, history and providers belong to one trajectory. Sampling lifecycle guards
+  compare owned coordinate/cell snapshots exactly on every call, including
+  in-place mutations. Fused checks honor the current CuPy stream and keep the
+  generic array-equality fallback; step numbers never certify geometry.
+  Benchmark geometry-guard changes with candidate pairs on both paths, separate
+  from the filtered-versus-candidate pairs comparison.
 - Real sampling tests live under `tests/gpu_checks/sampling`; run with that
   directory as `--confcutdir` to avoid shared Torch mocks. The regular suite
   invokes them in an isolated subprocess. Imported upstream tests also require

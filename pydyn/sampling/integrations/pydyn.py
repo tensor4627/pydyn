@@ -17,6 +17,7 @@ from pydyn.constraints import RemoveCOMMomentum
 from pydyn.neighbors.shared import NeighborView
 
 from pydyn.sampling.runtime import BiasRuntime, SamplingConfig
+from ._geometry import geometry_matches
 
 
 class PyGASForceModel(ForcePlugin):
@@ -162,7 +163,7 @@ class PyGASForceModel(ForcePlugin):
         self._geometry = (state.r.copy(), state.box.copy())
 
     def _assert_geometry(self, state):
-        if self._geometry is None or not bool(cp.array_equal(state.r, self._geometry[0])) or not bool(cp.array_equal(state.box, self._geometry[1])):
+        if not geometry_matches(state, self._geometry):
             raise ValueError("Geometry changed without a supported integration notification")
 
     def _inputs(self, state):
