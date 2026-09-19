@@ -8,7 +8,7 @@ import math
 
 import cupy as cp
 import numpy as np
-from . import _cell_prepare
+from . import _cell_prepare, _bin_order
 
 
 _SEARCH_SOURCE = r'''
@@ -150,8 +150,8 @@ def build_candidates(positions, box, box_host, pbc, radius):
         bin_counts = cp.bincount(ids, minlength=math.prod(int(b) for b in bins))
     else:
         atom_bins, ids, bin_counts = packed
-    contents = cp.argsort(ids).astype(cp.int32)
     starts = cp.concatenate((cp.zeros(1, dtype=cp.int64), cp.cumsum(bin_counts, dtype=cp.int64)))
+    contents = _bin_order.ordered_contents(ids, bin_counts, starts)
     counts = cp.empty(n, dtype=cp.int64)
     empty_i = cp.empty(0, dtype=cp.int32)
     empty_l = cp.empty(0, dtype=cp.int64)

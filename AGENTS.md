@@ -101,6 +101,8 @@
 
 - Exact geometry status reductions use per-call, current-stream-owned flags. Preserve numeric FP64 equality (NaN misses and signed-zero equality), every coordinate/cell/species element, integer widths, generic-storage fallback, and independent PBC/parameter checks. Frozen mask reductions belong only to test/benchmark tooling.
 
+- Bin-local atom ordering may use atomic scatter only as an intermediate permutation. Restore ascending atom index in each bin before search, exactly matching stable global argsort and capture prefixes. Inputs must be the internal producer's matching IDs/counts/offsets; scratch and outputs are current-stream owned. Oversized bins or unsupported index ranges retain global sort.
+
 - Native NEP force arrays borrow engine storage; copy them before retaining
   historical results. Result invalidation must also clear its fixed-cell
   metadata binding. The backend uses the legacy default CUDA stream only.

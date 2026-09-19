@@ -30,6 +30,7 @@ from tools._cell_prepare_reference import preparation_path
 from tools._cell_capture_reference import search_path
 from tools._output_handoff_reference import handoff_path
 from tools._work_gradient_reference import gradient_path
+from tools._cell_bin_reference import bin_order_path
 from tools._sampling_geometry_reference import geometry_path
 from .models import PairMetaD
 
@@ -121,6 +122,10 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
         with gradient_path('separate'):
             work_reference[0].run(4)
         compare(fast, work_reference)
+    global_bins = make()
+    with bin_order_path('global'):
+        global_bins[0].run(4)
+    compare(fast, global_bins)
     individual = make()
     with handoff_path('individual'):
         individual[0].run(4)
@@ -171,6 +176,14 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
         with gradient_path('separate'):
             work_resumed[0].run(2)
         compare(fast, work_resumed)
+    with bin_order_path('global'):
+        global_bins[0].run(2)
+    compare(fast, global_bins)
+    bin_resumed = make()
+    load_checkpoint(bin_resumed[0], bin_resumed[1], path, physical_id='user-nep-pairs-regression')
+    with bin_order_path('global'):
+        bin_resumed[0].run(2)
+    compare(fast, bin_resumed)
     with handoff_path('individual'):
         individual[0].run(2)
     compare(fast, individual)
