@@ -112,6 +112,8 @@
   for unsupported layouts and numerical regression; do not drop validation or
   replace integration substeps for speed. Honor the current CuPy stream.
 
+- Diagonal NPT affine flow may bypass the eigensolve only for built-in normal-only barostat configurations and supported FP64 arrays. Derive this from component semantics, never a tolerance on current rates. Preserve the spectral fallback for shear/custom configurations, the zero-rate limit, MTK correction, stream ordering and owned outputs; compare full trajectories and deposited-history restarts at existing tolerances.
+
 - Dynamics drivers, velocity and canonical-spin momentum initializers, and
   ensemble/operator implementations live under `pydyn.dynamics`.
 - Use `pydyn.dynamics` public exports or its implementation submodules for

@@ -3,6 +3,7 @@ NPT（等温等压）系综实现。
 """
 
 from .base import Ensemble, Operator
+from . import _linear_kernels
 import cupy as cp
 from ...constants import Constants
 from ...context import pressure_from_eVA3
@@ -34,6 +35,12 @@ def solve_linear_evolution(A, X, dt, b=None):
     return sol @ U.T
 
 
+def _configured_evolution(config, A, X, dt, b=None):
+    if _linear_kernels.compatible(config, A, X, b):
+        return _linear_kernels.evolve(A, X, dt, b)
+    return solve_linear_evolution(A, X, dt, b)
+
+
 class BoxOp(Operator):
     """Box (cell) update operator for NPT ensemble.
     用于NPT系综的晶胞更新算子。
@@ -54,7 +61,8 @@ class BoxOp(Operator):
         rate_tensor = self.config.rate_tensor(
             barostat.box_p / barostat.W
         )
-        state.box = solve_linear_evolution(
+        state.box = _configured_evolution(
+            self.config,
             rate_tensor,
             state.box,
             dt,
@@ -81,7 +89,8 @@ class PositionOp(Operator):
         rate_tensor = self.config.rate_tensor(
             barostat.box_p / barostat.W
         )
-        state.r = solve_linear_evolution(
+        state.r = _configured_evolution(
+            self.config,
             rate_tensor,
             state.r,
             dt,
@@ -176,7 +185,8 @@ class MomentumOp(Operator):
             )
             rate_tensor = rate_tensor + mtk_rate * cp.eye(3)
 
-        state.p = solve_linear_evolution(
+        state.p = _configured_evolution(
+            self.config,
             -rate_tensor,
             state.p,
             dt,

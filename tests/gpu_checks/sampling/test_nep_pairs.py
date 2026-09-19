@@ -5,6 +5,7 @@ structure must support the engineering 3 A mean-distance CV (cell heights >6 A).
 This is interface/regression validation, not a production scientific protocol.
 """
 import os
+from unittest.mock import patch
 import cupy as cp
 import numpy as np
 import pytest
@@ -90,6 +91,12 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
     with geometry_path('separate'):
         separate[0].run(4)
     compare(fast, old); compare(fast, strict); compare(fast, separate)
+    if ensemble == 'npt':
+        from pydyn.dynamics.ensembles import _linear_kernels
+        spectral = make()
+        with patch.object(_linear_kernels, 'compatible', return_value=False):
+            spectral[0].run(4)
+        compare(fast, spectral)
     assert fast[2].evaluation_count == 5
     assert fast[1].runtime.state['saved_cv_nums'].item() == 2
     path = save_checkpoint(fast[0], fast[1], tmp_path / 'pairs.json', physical_id='user-nep-pairs-regression')
@@ -99,3 +106,7 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
     with geometry_path('separate'):
         resumed[0].run(2)
     compare(fast, resumed)
+    if ensemble == 'npt':
+        with patch.object(_linear_kernels, 'compatible', return_value=False):
+            spectral[0].run(2)
+        compare(fast, spectral)
