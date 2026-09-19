@@ -126,6 +126,8 @@
 
 - Direct normal-only NPT coefficients are per-call temporaries. Preserve normal-rate summation order, the active-axis MTK denominator and inactive-axis correction, source unit/division order, and owned outputs. Retain matrix preparation for unsupported storage/configuration and compare against both matrix and spectral references.
 
+- Fused box-momentum drives retain full/shear component extraction, ordered active-normal MTK summation, coupling order, and multiply-before-add updates. Reuse existing kinetic virial, static external-work gradient and dynamic volume calculations; do not replace the external-work model with instantaneous target pressure. Custom configurations, overrides and unsupported storage retain the component reference.
+
 - Dynamics drivers, velocity and canonical-spin momentum initializers, and
   ensemble/operator implementations live under `pydyn.dynamics`.
 - Use `pydyn.dynamics` public exports or its implementation submodules for
