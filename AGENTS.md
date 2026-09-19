@@ -103,6 +103,8 @@
 
 - Bin-local atom ordering may use atomic scatter only as an intermediate permutation. Restore ascending atom index in each bin before search, exactly matching stable global argsort and capture prefixes. Inputs must be the internal producer's matching IDs/counts/offsets; scratch and outputs are current-stream owned. Oversized bins or unsupported index ranges retain global sort.
 
+- Row-local sampling compaction preserves candidate order and exact FP64 image-distance arithmetic. Count only active neighbors; check duplicate destinations across chunks, images and capacity before publishing/cache insertion. Scan row counts only, keep the error word outside the scan, and retain current-stream scratch ownership. Missing canonical rows/unsupported storage fall back to candidate-mask compaction; frozen reference switches stay in test tooling.
+
 - Native NEP force arrays borrow engine storage; copy them before retaining
   historical results. Result invalidation must also clear its fixed-cell
   metadata binding. The backend uses the legacy default CUDA stream only.

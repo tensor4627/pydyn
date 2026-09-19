@@ -255,6 +255,14 @@ class NeighborView:
         # no Cartesian image-offset arrays or per-step edge sort are needed.
         i, j, images = master._idx_i, master._idx_j, master._images
         r, h = self.service._current_r, self.service._current_h
+        from ._pair_rows import minimum_pairs
+        pairs = minimum_pairs(r, h, cell[1], i, j, images,
+                              master._candidate_rows, request.cutoff**2,
+                              request.max_neighbors)
+        if pairs is not None:
+            self.service._pairs[request] = pairs
+            return pairs
+        # Unsupported storage or missing canonical CSR rows retain mask compaction.
         active, bad_image = _pair_candidates(r, h, cell[1], i, j, images,
                                              request.cutoff**2, size=i.size)
         selected = cp.flatnonzero(active)
