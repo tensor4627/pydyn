@@ -157,6 +157,56 @@ recorded. Native parity tests validate the adapter rather than an independent
 NEP implementation. No performance result on an older driver establishes the
 timing of a changed upstream driver.
 
+### Pending NPT + sampling performance work
+
+The following work is pending against `6d1a464`, not a description of completed
+optimizations. User-reported RTX 5090 timings for complete NPT + sampling steps
+are 13.195 ms for PyDyn Shared and approximately 6.147 ms for native
+GPUMD/GPU-Sampling. These measurements have not been independently reproduced.
+The reported NEP, neighbor and cache/snapshot probes are 4.227, 2.036 and
+0.684 ms respectively; their nesting must be established before attributing or
+adding costs. The native complete-step timing uses a different probe setup.
+
+1. **Establish timing boundaries and the active native route.** Record inclusive
+   and exclusive stages: NEP evaluation can include shared-neighbor preparation,
+   cache comparison, reductions and snapshots. Verify the loaded library path,
+   hash, `pydyn_nep_compute_candidates` symbol and actual dispatch. A source
+   checkout alone does not activate the candidate route; an older library or
+   unsupported provider can retain the filtered-CSR fallback. This is a
+   diagnostic prerequisite, not evidence that the measured run used a stale library.
+2. **Produce sampling pairs directly from candidates.** Currently
+   `NeighborView.find_minimum_pairs` goes through the filtered neighbor view:
+   the shared service materializes a full list at the largest requested cutoff,
+   then filters and gathers fields for sampling, including unused Cartesian
+   offsets. Add an on-demand candidate-to-directed-pairs route at the sampling
+   cutoff, combining current-distance filtering with minimum-image, duplicate
+   and capacity checks. Preserve supported cell/PBC contracts, distinct-image
+   semantics and overflow errors. Keep ordinary filtered views and offsets for
+   consumers that need them; sharing must still support multiple force models.
+3. **Reduce repeated geometry checks and snapshots.** Reuse validated geometry
+   only within an explicit internal lifetime shared by NEP, neighbor services
+   and sampling. Preserve exact detection of in-place edits, cell/species/PBC
+   and parameter changes, unknown-provider checks, rollback and restart safety.
+   A step index alone is insufficient because NPT substeps change geometry.
+4. **Revisit remaining NPT and history overhead after the above.** Profile
+   thermostat/barostat launches and bias/history commits with the corrected
+   timing boundaries. Preserve operator ordering, coefficients, chain substeps,
+   checkpoint state and exactly one history commit per completed step. The
+   supplied measurements do not prioritize optimizing the CV model itself.
+
+Acceptance requires native E/F/full-virial parity at existing tolerances,
+independent ASE `(i,j,S)` neighbor checks, cutoff crossings, empty lists and
+capacity failures, cell/image modes and supported fallbacks, in-place edits,
+real CV/bias NPT execution, hill deposition and checkpoint continuation.
+For performance, compare uninstrumented steady-state complete steps using the
+same inputs, NEP/CV artifacts, device, cutoffs/skin, ensemble, timestep and output
+cadence. Record warmup and GPU background load; run at least five paired repeats
+and report median/p95, force evaluations, rebuilds, candidate/active edge counts,
+synchronizations and memory use. Use exclusive-stage profiling or a CUDA timeline
+for diagnosis and report probe overhead separately. Kernel-only or NEP-only
+gains do not establish complete-step gains. Keep machine-specific raw reports
+and artifact hashes in ignored output directories, not in maintained docs.
+
 ## Real HotPP integration checks
 
 Run `tests/gpu_checks/hotpp_consistency.py` separately from pytest because the
