@@ -1,0 +1,97 @@
+"""Optional user-model NEP pairs parity and MetaD restart across ensembles.
+
+Set PYDYN_PAIRS_MODEL, PYDYN_PAIRS_LIBRARY and PYDYN_PAIRS_STRUCTURE. The
+structure must support the engineering 3 A mean-distance CV (cell heights >6 A).
+This is interface/regression validation, not a production scientific protocol.
+"""
+import os
+import cupy as cp
+import numpy as np
+import pytest
+import torch
+from ase.io import read
+from pydyn import State, SimulationContext, TargetStress
+from pydyn.dynamics import Simulation, VelocityVerlet, MTTKNPT
+from pydyn.dynamics.ensembles.nvt import NVTNoseHoover
+from pydyn.dynamics.ensembles.barostat import BarostatConfig
+from pydyn.forces import ForceEvaluator, NEPForceModel
+from pydyn.neighbors import SharedNeighborList
+from pydyn.neighbors.cuda_neighbor import CudaNeighborList
+from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator, save_checkpoint, load_checkpoint
+from tools._sampling_pairs_reference import pair_path
+from .models import PairMetaD
+
+
+@pytest.fixture
+def inputs():
+    paths = [os.getenv('PYDYN_PAIRS_' + key) for key in ('MODEL', 'LIBRARY', 'STRUCTURE')]
+    if not all(paths):
+        pytest.skip('set PYDYN_PAIRS_MODEL/LIBRARY/STRUCTURE for user-model validation')
+    model, library, structure = paths
+    return model, library, read(structure, index=0)
+
+
+def test_user_nep_packets_match_native(inputs):
+    model, library, atoms = inputs
+    direct = NEPForceModel(model, library=library, neighbor_backend='pydyn')
+    native = NEPForceModel(model, library=library, neighbor_backend='gpumd')
+    state = State().from_atoms(atoms)
+    for stage in range(3):
+        if stage == 1:
+            deformation = cp.asarray([[1., .002, 0.], [0., .999, .001], [0., 0., 1.001]])
+            state.r = state.r @ deformation; state.box = state.box @ deformation
+        elif stage == 2:
+            state.r[0] += 2 * state.box[0]
+        direct.compute(state); native.compute(state)
+        assert abs(float(direct.results['potential_energy'] - native.results['potential_energy'])) / state.N < 2e-5
+        cp.testing.assert_allclose(direct.results['forces'], native.results['forces'], rtol=0, atol=3e-4)
+        cp.testing.assert_allclose(direct.results['virial'] / state.N, native.results['virial'] / state.N, rtol=0, atol=3e-5)
+
+
+@pytest.mark.parametrize('ensemble', ['nve', 'nvt', 'npt'])
+def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_path):
+    model, library, atoms = inputs
+    config = SamplingConfig('metad', tuple(map(int, atoms.numbers)), 1, 3., 128,
+                            history_capacity=16, deposit_interval=2)
+    def make(strict=False):
+        state = State().from_atoms(atoms)
+        state.p = cp.asarray(np.random.default_rng(123).normal(0, 3., (len(atoms), 3)))
+        physical = NEPForceModel(model, library=library, neighbor_backend='pydyn')
+        bias = PyGASForceModel(PairMetaD(), config, CudaNeighborList(len(atoms), 128, 3.))
+        bias.debug_neighbor_checks = strict
+        SharedNeighborList.bind({'nep': physical, 'sampling': bias})
+        evaluator = BiasedForceEvaluator(ForceEvaluator.from_model(physical), bias)
+        integrator = (VelocityVerlet(evaluator) if ensemble == 'nve' else
+                      NVTNoseHoover(.1, evaluator) if ensemble == 'nvt' else
+                      MTTKNPT(.1, BarostatConfig.iso(1.), evaluator))
+        context = SimulationContext(target_temp=300., constraints=[],
+            target_stress=TargetStress.constant({'x': 0., 'y': 0., 'z': 0.}) if ensemble == 'npt' else None)
+        return Simulation(state, context, .0001, [], integrator, hooks=[bias]), bias, physical
+
+    def compare(a, b):
+        sim, bias, _ = a; other, other_bias, _ = b
+        for name in ('r', 'p', 'box'):
+            cp.testing.assert_allclose(getattr(sim.state, name), getattr(other.state, name), rtol=0, atol=1e-10)
+        for descriptor, ext in sim.state.iter_extensions():
+            other_ext = other.state.get_extension(descriptor)
+            for key, value in vars(ext).items():
+                if isinstance(value, cp.ndarray):
+                    cp.testing.assert_allclose(value, getattr(other_ext, key), rtol=0, atol=1e-10)
+        for mapping in ('current', 'state'):
+            for key, value in getattr(bias.runtime, mapping).items():
+                torch.testing.assert_close(value, getattr(other_bias.runtime, mapping)[key], rtol=0, atol=1e-10)
+
+    fast, old, strict = make(), make(), make(True)
+    fast[0].run(4)
+    with pair_path('filtered'):
+        old[0].run(4)
+    strict[0].run(4)
+    compare(fast, old); compare(fast, strict)
+    assert fast[2].evaluation_count == 5
+    assert fast[1].runtime.state['saved_cv_nums'].item() == 2
+    path = save_checkpoint(fast[0], fast[1], tmp_path / 'pairs.json', physical_id='user-nep-pairs-regression')
+    fast[0].run(2)
+    resumed = make()
+    load_checkpoint(resumed[0], resumed[1], path, physical_id='user-nep-pairs-regression')
+    resumed[0].run(2)
+    compare(fast, resumed)

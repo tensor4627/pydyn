@@ -67,6 +67,12 @@
   validation from arbitrary external providers or exact geometry matching.
   Candidate CSR/images may persist until rebuild; native NEP must apply its own
   radial/angular cutoffs to the entire graph, including skin and larger requests.
+  Minimum-image sampling pairs filter candidate edges directly at the request
+  cutoff, preserve rebuild-time ordering and exact FP64 distance arithmetic,
+  and check images/duplicates/active-row capacity before caching. Do not create
+  full filtered views or Cartesian offsets solely for pairs; refresh distances
+  after geometry changes even when topology is reused. The frozen filtered-pair
+  reference belongs to test/benchmark tooling only, never production routing.
   Materialize filtered views lazily. Fused snapshot equality remains exact and
   falls back for unsupported storage. Fused neighbor status must retain finite,
   species, displacement and cell checks. Default cell_policy='lammps' uses the

@@ -19,7 +19,14 @@ def make(mode, ensemble='nve', debug=False):
 
 @pytest.mark.parametrize('mode', MODES)
 @pytest.mark.parametrize('ensemble', ENSEMBLES)
-def test_checked_inputs_match_strict_and_restart(mode, ensemble, tmp_path):
+@pytest.mark.parametrize('pair_mode', ['candidate', 'filtered'])
+def test_checked_inputs_match_strict_and_restart(mode, ensemble, tmp_path, pair_mode):
+    from tools._sampling_pairs_reference import pair_path
+    with pair_path(pair_mode):
+        _checked_inputs_match_strict_and_restart(mode, ensemble, tmp_path)
+
+
+def _checked_inputs_match_strict_and_restart(mode, ensemble, tmp_path):
     fast, bias, _ = make(mode, ensemble)
     strict, reference_bias, _ = make(mode, ensemble, debug=True)
     fast.run(4); strict.run(4)

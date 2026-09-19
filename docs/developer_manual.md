@@ -157,32 +157,17 @@ recorded. Native parity tests validate the adapter rather than an independent
 NEP implementation. No performance result on an older driver establishes the
 timing of a changed upstream driver.
 
-### Pending NPT + sampling performance work
+### NPT + sampling performance work
 
-The following work is pending against `6d1a464`, not a description of completed
-optimizations. User-reported RTX 5090 timings for complete NPT + sampling steps
+The baseline below was recorded against `6d1a464`; implementation status is listed separately. User-reported RTX 5090 timings for complete NPT + sampling steps
 are 13.195 ms for PyDyn Shared and approximately 6.147 ms for native
 GPUMD/GPU-Sampling. These measurements have not been independently reproduced.
 The reported NEP, neighbor and cache/snapshot probes are 4.227, 2.036 and
 0.684 ms respectively; their nesting must be established before attributing or
 adding costs. The native complete-step timing uses a different probe setup.
 
-1. **Establish timing boundaries and the active native route.** Record inclusive
-   and exclusive stages: NEP evaluation can include shared-neighbor preparation,
-   cache comparison, reductions and snapshots. Verify the loaded library path,
-   hash, `pydyn_nep_compute_candidates` symbol and actual dispatch. A source
-   checkout alone does not activate the candidate route; an older library or
-   unsupported provider can retain the filtered-CSR fallback. This is a
-   diagnostic prerequisite, not evidence that the measured run used a stale library.
-2. **Produce sampling pairs directly from candidates.** Currently
-   `NeighborView.find_minimum_pairs` goes through the filtered neighbor view:
-   the shared service materializes a full list at the largest requested cutoff,
-   then filters and gathers fields for sampling, including unused Cartesian
-   offsets. Add an on-demand candidate-to-directed-pairs route at the sampling
-   cutoff, combining current-distance filtering with minimum-image, duplicate
-   and capacity checks. Preserve supported cell/PBC contracts, distinct-image
-   semantics and overflow errors. Keep ordinary filtered views and offsets for
-   consumers that need them; sharing must still support multiple force models.
+1. **Paired diagnostics are available.** `python -m tools.benchmark_sampling_pairs` runs independent new/old trajectories with matching inputs, alternating their order. Uninstrumented complete-step timing is separate from synchronized diagnostic runs. Diagnostics record inclusive/exclusive wall stages and count actual `pydyn_nep_compute_candidates` versus filtered-CSR calls; they fail if the candidate route is inactive. The report records library/model/source identities, repeat dispersion, diagnostic p95 and probe overhead. These are wall measurements, not isolated CUDA kernel durations. Memory sampling distinguishes device usage (including other processes), CuPy pool usage and Torch allocation peaks; it does not establish exact total per-process peak memory. Reproduce the original production workload before attributing its historical gap.
+2. **Candidate-to-sampling pairs are implemented.** `NeighborView.find_minimum_pairs` refreshes the shared candidate graph and applies the sampling cutoff directly. FP64 displacement and squared-distance arithmetic matches the ordinary filter, with FMA contraction disabled. A fused pass computes the selection mask and minimum-image validity; one stable compaction preserves the rebuild-time order, followed by direct int64 pair packing and duplicate/capacity checks. Capacity counts active sampling edges, not the larger master graph. Distinct images are never silently deduplicated. Only successful checked results enter the exact-geometry/request cache. Ordinary filtered views and Cartesian offsets remain lazy for other consumers. Geometry changes require new distance filtering even without a rebuild; public APIs and the sampling ABI are unchanged.
 3. **Reduce repeated geometry checks and snapshots.** Reuse validated geometry
    only within an explicit internal lifetime shared by NEP, neighbor services
    and sampling. Preserve exact detection of in-place edits, cell/species/PBC
@@ -824,6 +809,9 @@ Species are compared against a GPU copy of the configured atom order, avoiding
 per-evaluation downloads and Python tuple creation. Exact geometry guards and
 CUDA stream synchronization remain. Checked-vs-strict trajectories and full-state
 restarts are covered by `tests/gpu_checks/sampling/test_checked_neighbors.py`.
+
+The frozen `ae2ad15` filtered-pair implementation lives in `tools/_sampling_pairs_reference.py` for tests and benchmark subprocesses only. It is not a production fallback or runtime option. Regressions compare both paths against the strict adapter, independent ASE neighbors, cutoff/capacity boundaries, errors followed by repair, and deposited-history restarts. Set `PYDYN_PAIRS_MODEL`, `PYDYN_PAIRS_LIBRARY` and `PYDYN_PAIRS_STRUCTURE` to validate an available user potential with `tests/gpu_checks/sampling/test_nep_pairs.py`: the structure must support its explicit 3 A engineering CV. It checks native E/F/full-virial parity and candidate/filtered/strict NVE/NVT/NPT plus full-state MetaD continuation at existing tolerances. This does not establish long-time ensemble statistics.
+
 
 ### GPU-Sampling ABI reference
 
