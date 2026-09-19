@@ -29,6 +29,7 @@ from tools._npt_drive_reference import drive_path
 from tools._cell_prepare_reference import preparation_path
 from tools._cell_capture_reference import search_path
 from tools._output_handoff_reference import handoff_path
+from tools._work_gradient_reference import gradient_path
 from tools._sampling_geometry_reference import geometry_path
 from .models import PairMetaD
 
@@ -115,6 +116,11 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
         with drive_path('components'):
             components[0].run(4)
         compare(fast, components)
+    if ensemble == 'npt':
+        work_reference = make()
+        with gradient_path('separate'):
+            work_reference[0].run(4)
+        compare(fast, work_reference)
     individual = make()
     with handoff_path('individual'):
         individual[0].run(4)
@@ -156,6 +162,15 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
         with drive_path('components'):
             components[0].run(2)
         compare(fast, components)
+    if ensemble == 'npt':
+        with gradient_path('separate'):
+            work_reference[0].run(2)
+        compare(fast, work_reference)
+        work_resumed = make()
+        load_checkpoint(work_resumed[0], work_resumed[1], path, physical_id='user-nep-pairs-regression')
+        with gradient_path('separate'):
+            work_resumed[0].run(2)
+        compare(fast, work_resumed)
     with handoff_path('individual'):
         individual[0].run(2)
     compare(fast, individual)

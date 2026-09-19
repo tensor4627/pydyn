@@ -134,6 +134,8 @@
 
 - Fused box-momentum drives retain full/shear component extraction, ordered active-normal MTK summation, coupling order, and multiply-before-add updates. Reuse existing kinetic virial, static external-work gradient and dynamic volume calculations; do not replace the external-work model with instantaneous target pressure. Custom configurations, overrides and unsupported storage retain the component reference.
 
+- Static external-work gradient fusion retains the original CuPy pivoted LU, determinant sign/log/exp and singular status, tensor work model, current-stream ordering and owned output. Read mutable pressure/sigma each call; zero pressure is not a shortcut. Unknown LU interfaces/layouts, explicit linalg error checking and unsupported work/storage must fall back to the original expression. Keep frozen reference routing in test/benchmark tooling only.
+
 - Dynamics drivers, velocity and canonical-spin momentum initializers, and
   ensemble/operator implementations live under `pydyn.dynamics`.
 - Use `pydyn.dynamics` public exports or its implementation submodules for
