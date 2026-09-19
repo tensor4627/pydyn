@@ -24,20 +24,22 @@ class UncachedNEP(NEPForceModel):
         return False
 
 
-def test_nep_metad_npt_cache_and_restart(tmp_path):
+@pytest.mark.parametrize('repeat', [2, 3])
+def test_nep_metad_npt_cache_and_restart(tmp_path, repeat):
     model, library = os.getenv("PYDYN_NEP_MODEL"), os.getenv("PYDYN_NEP_LIBRARY")
     if not model or not library:
         pytest.skip("set PYDYN_NEP_MODEL (Ga/N) and PYDYN_NEP_LIBRARY")
-    atoms = bulk("GaN", "zincblende", a=4.5, cubic=True).repeat(2)
-    atoms.positions += np.random.default_rng(431).normal(0, 0.01, (64, 3))
+    atoms = bulk("GaN", "zincblende", a=4.5, cubic=True).repeat(repeat)
+    n = len(atoms)
+    atoms.positions += np.random.default_rng(431).normal(0, 0.01, (n, 3))
     config = SamplingConfig("metad", tuple(map(int, atoms.numbers)), 1, 3.0, 64,
                             history_capacity=16, deposit_interval=2)
 
     def make(cls=NEPForceModel):
         state = State().from_atoms(atoms)
-        state.p = cp.asarray(np.random.default_rng(123).normal(0, 3., (64, 3)))
+        state.p = cp.asarray(np.random.default_rng(123).normal(0, 3., (n, 3)))
         physical = cls(model, library=library, neighbor_backend="gpumd" if cls is UncachedNEP else "auto")
-        bias_neighbors = CudaNeighborList(64, 64, 3.0)
+        bias_neighbors = CudaNeighborList(n, 64, 3.0)
         bias = PyGASForceModel(PairMetaD(), config, bias_neighbors)
         if physical.neighbor_backend == "pydyn":
             SharedNeighborList.bind({"nep":physical, "sampling":bias})
@@ -58,6 +60,8 @@ def test_nep_metad_npt_cache_and_restart(tmp_path):
     if physical.neighbor_backend == "pydyn":
         assert physical.configuration_count == 1  # only static types reach NEP
         assert physical.neighbor_list.service.geometry_count == 5
+        assert physical.neighbor_list.service._master.cell_policy == 'lammps'
+        assert physical.neighbor_list.service._master._reference_single_image == (repeat == 3)
     else:
         assert physical.configuration_count == 5
     assert float(cp.max(cp.abs(sim.state.box-cp.asarray(atoms.cell.array)))) > 1e-10

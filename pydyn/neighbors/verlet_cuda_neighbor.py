@@ -11,6 +11,7 @@ import numpy as np
 from ._cell_list import build_candidates, smallest_stretch
 from ._image_kernels import image_geometry
 from ._state_checks import scan_state, reduce_status
+from ._lammps_rebuild import corner_motion, single_image_cell, displacement_expired
 
 
 class VerletCudaNeighborList:
@@ -25,6 +26,9 @@ class VerletCudaNeighborList:
     can be missed. False explicitly selects unchecked LAMMPS-like intervals.
     Without explicit ``step``, the schedule counts neighbor queries.
 
+    Default ``cell_policy='lammps'`` subtracts box-corner motion from skin, then
+    checks atom motion in the image chosen at rebuild. Small/mixed-PBC cells
+    fall back to the affine bound to protect multiple images.
     ``cell_policy='deformation'`` uses a conservative affine stretch/nonaffine
     displacement bound; ``'rebuild'`` rebuilds on any cell change. These options
     do not change integrator restrictions. MN is never a truncation limit.
@@ -32,7 +36,7 @@ class VerletCudaNeighborList:
     csr_ordered = True
 
     def __init__(self, N, MN, cutoff, skin=0.15, *, every=1, delay=0,
-                 check=True, safety_check=True, cell_policy="deformation",
+                 check=True, safety_check=True, cell_policy="lammps",
                  list_type="full"):
         for name, value, minimum in (("N", N, 1), ("MN", MN, 1),
                                      ("every", every, 1), ("delay", delay, 0)):
@@ -47,8 +51,8 @@ class VerletCudaNeighborList:
             raise ValueError("delay must be zero or a multiple of every")
         if not isinstance(check, bool) or not isinstance(safety_check, bool):
             raise ValueError("check and safety_check must be bool")
-        if cell_policy not in ("deformation", "rebuild"):
-            raise ValueError("cell_policy must be 'deformation' or 'rebuild'")
+        if cell_policy not in ("lammps", "deformation", "rebuild"):
+            raise ValueError("cell_policy must be 'lammps', 'deformation' or 'rebuild'")
         if list_type not in ("full", "half"):
             raise ValueError("list_type must be 'full' or 'half'")
         self.N, self._capacity = int(N), int(MN)
@@ -136,7 +140,7 @@ class VerletCudaNeighborList:
             box = self._checked_box
         return r, h, box, pbc
 
-    def _reason(self, state, r, box, pbc, step):
+    def _reason(self, state, r, h, box, pbc, step):
         if self._reference_r is None:
             return self._pending_reason
         if self._device != r.device.id:
@@ -158,6 +162,22 @@ class VerletCudaNeighborList:
             return "scheduled"
         if not eligible and not self.safety_check:
             return None
+        if changed_box and self.cell_policy == "lammps":
+            # The elementary corner rule bounds shifts from one periodic cell.
+            # Preserve the proven affine bound for small/multiple-image cells.
+            radius = self.cutoff + self.skin
+            guard = 64*np.finfo(float).eps*max(radius, np.abs(box).max(), self._roundoff_scale, 1.)
+            if ((pbc.all() or not pbc.any()) and self._reference_single_image
+                    and single_image_cell(box, pbc, radius+guard)):
+                remaining = self.skin - (corner_motion(self._reference_box, box) if pbc.any() else 0.)
+                expired = remaining <= guard or bool(displacement_expired(
+                    r, self._reference_r, self._reference_winding, h, self._reference_h,
+                    max(0., (remaining-guard)/2)**2, size=state.N).any())
+                if expired:
+                    if not eligible:
+                        self.safety_rebuild_count += 1
+                    return "deformation"
+                return None
         stretch = 1.
         reference = self._reference_r
         if changed_box:
@@ -186,7 +206,7 @@ class VerletCudaNeighborList:
         radius = np.nextafter(self.cutoff + self.skin + guard, np.inf)
         if not math.isfinite(radius * radius):
             raise ValueError("Neighbor radius squared is not representable in float64")
-        i, j, images, maximum = build_candidates(r, h, box, pbc, radius)
+        i, j, images, maximum, winding = build_candidates(r, h, box, pbc, radius)
         # Canonical topology order is reused until the next rebuild. Consumers
         # can form CSR without sorting the full edge list on every MD step.
         if i.size:
@@ -195,6 +215,10 @@ class VerletCudaNeighborList:
         self._idx_i, self._idx_j, self._images = i, j, images
         self._candidate_rows = None
         self._reference_r = r.copy()
+        self._reference_h = h.copy()
+        self._reference_winding = winding
+        self._roundoff_scale = scale
+        self._reference_single_image = single_image_cell(box, pbc, radius)
         self._reference_box, self._reference_pbc = box.copy(), pbc.copy()
         self._reference_numbers = state.atomic_number.copy()
         self._device, self.N = r.device.id, int(state.N)
@@ -233,7 +257,7 @@ class VerletCudaNeighborList:
         r, h, box, pbc = self._validate_state(state)
         # Metadata of this refresh, distinct from the older rebuild reference.
         self.validated_box, self.validated_pbc = box, pbc
-        reason = self._reason(state, r, box, pbc, step)
+        reason = self._reason(state, r, h, box, pbc, step)
         if reason is not None:
             self._rebuild(state, r, h, box, pbc, step, reason)
         else:

@@ -69,7 +69,11 @@
   radial/angular cutoffs to the entire graph, including skin and larger requests.
   Materialize filtered views lazily. Fused snapshot equality remains exact and
   falls back for unsupported storage. Fused neighbor status must retain finite,
-  species, displacement and cell checks; changed cells retain deformation bounds.
+  species, displacement and cell checks. Default cell_policy='lammps' uses the
+  corner-motion skin rule on large fully periodic cells; nonperiodic cells use
+  Cartesian displacement. Keep the affine fallback for small/multiple-image or
+  mixed-PBC cells, and the explicit 'deformation' option. Atom windings are fixed
+  at rebuild; never hide whole-cell motion by rewrapping during safety checks.
   Reuse host cell metadata only after exact device comparison of the current box.
 
 - Native NEP force arrays borrow engine storage; copy them before retaining

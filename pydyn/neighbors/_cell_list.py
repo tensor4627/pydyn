@@ -65,7 +65,7 @@ extern "C" __global__ void search(
 
 
 def build_candidates(positions, box, box_host, pbc, radius):
-    """Return full directed (i,j,integer image) graph and max row length."""
+    """Return full directed image graph, max row length and atom windings."""
     n = len(positions)
     inverse = np.linalg.inv(box_host)
     heights = 1.0 / np.linalg.norm(inverse, axis=0)
@@ -116,7 +116,7 @@ def build_candidates(positions, box, box_host, pbc, radius):
     images = cp.empty((total, 3), dtype=cp.int64)
     if total:
         _SEARCH(*launch, (*args, np.int32(1), counts, rows, i, j, images))
-    return i, j, images, maximum
+    return i, j, images, maximum, atom_images
 
 
 def smallest_stretch(reference_box, box):

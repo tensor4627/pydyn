@@ -151,6 +151,14 @@ library to enable direct candidate CSR consumption: integer periodic images and
 rows persist until rebuilding, and NEP applies its original physical cutoffs.
 NEP-only queries avoid per-step filtered CSR and Cartesian-offset construction;
 other consumers' views are generated on demand. Older libraries still work.
+The default Verlet cell policy is now `"lammps"`: box-corner motion reduces the
+available skin before checking atom displacement. Both NEP's automatic list and
+`SharedNeighborList` use this default. Choose the former affine policy explicitly
+with `VerletCudaNeighborList(..., cell_policy="deformation")` or
+`SharedNeighborList.bind(components, cell_policy="deformation")`.
+The LAMMPS mode retains the affine bound for changing small/multiple-image or
+mixed-PBC cells. It adopts a rebuilding rule, not LAMMPS's search code; the CUDA
+cell-list search and explicit-image contracts remain PyDyn's implementation.
 Verlet safety checks govern rebuilding; "once" does not mean once for the whole
 trajectory. Cell deformation, wrapping, PBC, atom count/order and species remain
 part of correctness checks. Returned arrays are read-only by contract. Use one

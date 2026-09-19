@@ -57,13 +57,16 @@ class SharedNeighborList:
     Different states/PBC/species/atom orders never share cached geometry.
     Components still enforce their own image, capacity and physics contracts.
     """
-    def __init__(self, requests, *, skin=0.3, initial_capacity=128):
+    def __init__(self, requests, *, skin=0.3, initial_capacity=128, cell_policy="lammps"):
         if not requests:
             raise ValueError("Declare at least one neighbor request")
+        if cell_policy not in ("lammps", "deformation", "rebuild"):
+            raise ValueError("cell_policy must be 'lammps', 'deformation' or 'rebuild'")
         self._requests = {name: (value if isinstance(value, NeighborRequest) else NeighborRequest(float(value)))
                           for name, value in requests.items()}
         self.cutoff = max(request.cutoff for request in self._requests.values())
         self.skin, self.initial_capacity = skin, initial_capacity
+        self.cell_policy = cell_policy
         self._master = None
         self._snapshot = None
         self._all = None
@@ -124,7 +127,7 @@ class SharedNeighborList:
             self._pairs.clear()
             if self._master is None:
                 self._master = VerletCudaNeighborList(state.N, self.initial_capacity,
-                    self.cutoff, skin=self.skin, list_type="full")
+                    self.cutoff, skin=self.skin, list_type="full", cell_policy=self.cell_policy)
             self._current_r, self._current_h = self._master.prepare_candidates(state)
             self._snapshot = InputSnapshot(state, None, GEOMETRY_FIELDS, (), ())
             self.geometry_count += 1

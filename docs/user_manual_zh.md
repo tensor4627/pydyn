@@ -165,6 +165,12 @@ neighbors = SharedNeighborList.bind({"nep": nep, "hotpp": hotpp}, skin=0.3)
 筛选复用主表距离，只压缩一次掩码。重新编译 NEP 动态库后，会直接消费候选 CSR，
 整数周期像和行起点保持到下次重建，由 NEP 按原生物理 cutoff 筛选。
 只有 NEP 的查询不再逐步生成筛选 CSR 和笛卡尔偏移，其他消费者的视图按需生成；旧库仍兼容。
+Verlet 默认变盒策略现为 `"lammps"`：用盒子角点移动量扣减可用 skin，再检查原子位移。
+NEP 自动创建的邻居表和 `SharedNeighborList` 均采用这个默认值。需要旧仿射策略时，
+使用 `VerletCudaNeighborList(..., cell_policy="deformation")`，或在
+`SharedNeighborList.bind(components, cell_policy="deformation")` 中显式指定。
+小盒子多周期像或混合 PBC 在变盒时仍采用仿射安全界。这里采用的是 LAMMPS 重建规则，
+CUDA cell-list 搜索及显式周期像接口仍为 PyDyn 实现，并非移植整个 LAMMPS 邻居模块。
 “一次”指同一构型共享，整个轨迹仍按 Verlet 安全条件重建。变盒、坐标包裹、PBC、
 原子数／顺序和元素变化均须校验。返回数组按只读约定使用，每个轨迹独占服务；
 sampling 自身的几何和容量限制仍保留，不能静默截断或合并不同周期像。

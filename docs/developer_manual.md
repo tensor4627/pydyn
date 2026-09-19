@@ -114,7 +114,26 @@ comparison into one scan/reduction, retaining exact parameter/PBC/type checks.
 Unsupported layouts use the general comparator; no approximate matching or
 mutation-token assumption is allowed. Neighbor validation separately fuses
 finite geometry, species, unchanged-cell displacement and cell-change flags into
-one scan/status read. Changed cells retain the affine deformation safety bound.
+one scan/status read.
+The default `cell_policy="lammps"` uses a corner-motion skin budget on fully
+periodic cells whose reference and current perpendicular heights strictly exceed
+twice the candidate radius. For axis-aligned boxes the fixed zero origin makes
+the lo-corner motion zero; use the hi-corner displacement. For general cells use
+the sum of the two largest of the eight corner displacements. Clamp the remaining
+skin at zero and rebuild at/above the guarded half-skin threshold. This implements
+the rule described by LAMMPS `Neighbor::check_distance`, with PyDyn's conservative
+roundoff guard and optional out-of-schedule safety checks.
+
+Retain build-time atom windings and compare motion after subtracting their
+current-minus-reference image offsets in a fused GPU scan. Do not rewrap each new
+position for the check: that could conceal whole-cell jumps. No periodic dimensions
+means only Cartesian atom motion matters. Small/multiple-image and mixed-PBC cells
+fall back to the affine bound; a single-cell corner bound must not be applied to
+arbitrary image multiplicities or unbounded nonperiodic fractional coordinates.
+`cell_policy="deformation"` selects the former affine rule everywhere, and
+`"rebuild"` rebuilds on every cell change. Shared services forward the selected
+policy to their master. All policies use the same search, canonical image ordering,
+exact snapshots and native NEP candidate ABI.
 The external NEP call never needs a host box; the PyDyn Verlet service downloads
 the box only when changed, for validation and deformation bounds. Host PBC is
 read directly; device PBC still requires a download. Do not describe

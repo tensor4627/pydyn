@@ -152,7 +152,7 @@ def test_candidate_boundary_can_enter_cutoff_before_rebuild():
     [[0., -1., 0.], [1., 0., 0.], [0., 0., 1.]]])
 def test_safe_affine_cell_reuse_updates_offsets(f):
     state = state_of([[.1, .1, .1], [11.7, .2, .1]])
-    nl = VerletCudaNeighborList(2, 1, 2., skin=.6)
+    nl = VerletCudaNeighborList(2, 1, 2., skin=.6, cell_policy="deformation")
     old = assert_oracle(nl, state)
     old_copy = [cp.asnumpy(a).copy() for a in old]
     state.r = state.r @ cp.asarray(f)
