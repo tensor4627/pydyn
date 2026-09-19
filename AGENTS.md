@@ -24,6 +24,7 @@
   generic array-equality fallback; step numbers never certify geometry.
   Benchmark geometry-guard changes with candidate pairs on both paths, separate
   from the filtered-versus-candidate pairs comparison.
+- Sampling output finite checks may pack contiguous FP64 same-device plain CUDA tensors into at most 1 MiB, or batch scalar flags for other same-device plain CUDA tensors, but must validate every output again at commit, retain serial fallback and report the first invalid field. Virial permutation indices are reusable only within the same device/stream; never cache output validity or mutate borrowed physical/bias tensors.
 - Real sampling tests live under `tests/gpu_checks/sampling`; run with that
   directory as `--confcutdir` to avoid shared Torch mocks. The regular suite
   invokes them in an isolated subprocess. Imported upstream tests also require

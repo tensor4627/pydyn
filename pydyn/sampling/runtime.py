@@ -77,6 +77,42 @@ class BiasEvaluation:
     values: dict[str, torch.Tensor]
 
 
+def _check_finite_outputs(values):
+    """Bounded CUDA output checks; retain every validation and error name."""
+    items = list(values.items())
+    if not items:
+        return
+    first = items[0][1]
+    if (type(first) is torch.Tensor and first.device.type == "cuda"
+            and all(type(value) is torch.Tensor and value.device == first.device
+                    for _, value in items)):
+        # Bound extra storage to 1 MiB. Packing removes repeated pointwise
+        # launches/reductions for the usual four small FP64 result tensors.
+        if (all(value.dtype == torch.float64 and value.is_contiguous()
+                for _, value in items)
+                and sum(value.numel() for _, value in items) <= 131072):
+            packed = torch.cat([value.reshape(-1) for _, value in items])
+            if bool(torch.isfinite(packed).all()):
+                return
+            # Recheck the original tensors only on failure to locate the first
+            # bad field. Do not change error order or retain a validity token.
+            for name, value in items:
+                if not bool(torch.isfinite(value).all()):
+                    raise ValueError(f"nonfinite bias output: {name}")
+            return
+        flags = torch.stack([torch.isfinite(value).all() for _, value in items])
+        # One bulk host read, including error cases. Do not cache validity:
+        # callers may mutate evaluation tensors before commit.
+        checks = flags.cpu().tolist()
+        for (name, _), finite in zip(items, checks):
+            if not finite:
+                raise ValueError(f"nonfinite bias output: {name}")
+        return
+    for name, value in items:
+        if not bool(torch.isfinite(value).all()):
+            raise ValueError(f"nonfinite bias output: {name}")
+
+
 def _clone(values, device=None):
     return {key: value.detach().to(device=device or value.device).clone()
             for key, value in values.items()}
@@ -179,9 +215,7 @@ class BiasRuntime:
             value = values[name]
             if value.dtype != torch.float64 or value.device != self.state[next(iter(self.state))].device:
                 raise ValueError(f"invalid bias output dtype/device: {name}")
-        for name, value in values.items():
-            if not bool(torch.isfinite(value).all()):
-                raise ValueError(f"nonfinite bias output: {name}")
+        _check_finite_outputs(values)
 
     def evaluate(self, positions, cell, side_array, *, step=None):
         """Evaluate against committed state without advancing it (also for probes)."""

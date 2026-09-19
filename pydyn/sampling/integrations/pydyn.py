@@ -201,7 +201,14 @@ class PyGASForceModel(ForcePlugin):
         return pos, cell, edges
 
     def _set_results(self, values):
-        virial_order = torch.tensor([0, 3, 4, 6, 1, 5, 7, 8, 2], device=values["virial"].device)
+        device = values["virial"].device
+        stream = torch.cuda.current_stream(device).cuda_stream if device.type == "cuda" else None
+        virial_order = getattr(self, "_virial_order", None)
+        if (virial_order is None or virial_order.device != device
+                or getattr(self, "_virial_order_stream", None) != stream):
+            virial_order = torch.tensor([0, 3, 4, 6, 1, 5, 7, 8, 2], device=device)
+            self._virial_order = virial_order
+            self._virial_order_stream = stream
         self.results = {POTENTIAL_ENERGY: torch_to_cupy(values["bias"]),
                         FORCES: torch_to_cupy(values["forces"]),
                         VIRIAL: torch_to_cupy(values["virial"][virial_order].reshape(3, 3))}
