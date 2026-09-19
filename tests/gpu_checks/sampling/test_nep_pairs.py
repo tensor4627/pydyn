@@ -22,6 +22,7 @@ from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator
 from tools._sampling_pairs_reference import pair_path
 from tools._neighbor_sort_reference import candidate_sort_path
 from tools._sampling_outputs_reference import output_path
+from tools._npt_coefficients_reference import coefficient_path
 from tools._sampling_geometry_reference import geometry_path
 from .models import PairMetaD
 
@@ -99,6 +100,10 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
         with patch.object(_linear_kernels, 'compatible', return_value=False):
             spectral[0].run(4)
         compare(fast, spectral)
+        matrix = make()
+        with coefficient_path('matrix'):
+            matrix[0].run(4)
+        compare(fast, matrix)
     global_sorted = make()
     with candidate_sort_path('global'):
         global_sorted[0].run(4)
@@ -126,3 +131,6 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
         with patch.object(_linear_kernels, 'compatible', return_value=False):
             spectral[0].run(2)
         compare(fast, spectral)
+        with coefficient_path('matrix'):
+            matrix[0].run(2)
+        compare(fast, matrix)

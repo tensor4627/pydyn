@@ -42,6 +42,8 @@
 
 ## Testing
 
+- Benchmark reference switches must use plain callables that do not retain arguments; recording mocks can keep historical device arrays alive and distort memory/allocation timings.
+
 - Real HotPP integration checks run as standalone scripts under
   `tests/gpu_checks/`: the shared pytest fixtures mock Torch. Compare identical
   weights and retain an independent ASE-neighbor/FP64 reference for E/F/virial.
@@ -116,6 +118,8 @@
   replace integration substeps for speed. Honor the current CuPy stream.
 
 - Diagonal NPT affine flow may bypass the eigensolve only for built-in normal-only barostat configurations and supported FP64 arrays. Derive this from component semantics, never a tolerance on current rates. Preserve the spectral fallback for shear/custom configurations, the zero-rate limit, MTK correction, stream ordering and owned outputs; compare full trajectories and deposited-history restarts at existing tolerances.
+
+- Direct normal-only NPT coefficients are per-call temporaries. Preserve normal-rate summation order, the active-axis MTK denominator and inactive-axis correction, source unit/division order, and owned outputs. Retain matrix preparation for unsupported storage/configuration and compare against both matrix and spectral references.
 
 - Dynamics drivers, velocity and canonical-spin momentum initializers, and
   ensemble/operator implementations live under `pydyn.dynamics`.

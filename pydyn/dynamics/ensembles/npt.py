@@ -58,6 +58,11 @@ class BoxOp(Operator):
         d_box/dt = box_p / W · box
         """
         barostat = state.get_extension("mttk_barostat", required=True)
+        updated = _linear_kernels.direct_evolve(self.config, barostat, state.box,
+            dt, state.box, n=state.N, mode='box')
+        if updated is not None:
+            state.box = updated
+            return
         rate_tensor = self.config.rate_tensor(
             barostat.box_p / barostat.W
         )
@@ -86,6 +91,11 @@ class PositionOp(Operator):
         dr/dt = p/m + box_p / W · r
         """
         barostat = state.get_extension("mttk_barostat", required=True)
+        updated = _linear_kernels.direct_evolve(self.config, barostat, state.r,
+            dt, state.box, n=state.N, mode='position', source=state.p, masses=state.m)
+        if updated is not None:
+            state.r = updated
+            return
         rate_tensor = self.config.rate_tensor(
             barostat.box_p / barostat.W
         )
@@ -171,6 +181,12 @@ class MomentumOp(Operator):
         results = self.force_evaluator.compute(state, context, properties=[FORCES])
         forces = results[FORCES]
         barostat = state.get_extension("mttk_barostat", required=True)
+        updated = _linear_kernels.direct_evolve(self.config, barostat, state.p,
+            dt, state.box, n=state.N, mode='momentum', source=forces,
+            force_scale=Constants.e_to_mv2)
+        if updated is not None:
+            state.p = updated
+            return
         rates = barostat.box_p / barostat.W
         rate_tensor = self.config.rate_tensor(rates)
         active_normals = self.config.active_normal_components
