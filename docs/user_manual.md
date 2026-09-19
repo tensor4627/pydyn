@@ -760,3 +760,15 @@ Use explicit workspace/output paths, keeping runs under ignored `workspace/<task
 Repository agent workflows live in `agents/skills`: start native MD with
 `pydyn-sampling`, model/export/analysis with `pygas-workflow`, and GPUMD deployment
 with `gpumd-gpu-sampling-wsl`. Their scripts and templates use the bundled namespace.
+
+### Paired sampling-neighbor short benchmark
+
+Run `python -m tools.benchmark_sampling_pairs --help` from a source checkout on a GPU compute node. The tool compares the current candidate-pairs path with the frozen pre-optimization filtered path in independent processes; it does not add a production neighbor-mode option. Supply your structure, NEP library/potential, saved CV artifact and a JSON object of `SamplingConfig` fields. Atom order is taken from the structure and checked against `atomic_numbers` when provided. The engineering alternative is `--gan-repeat 3 --umbrella 2.0 0.2` instead of `--structure` and `--cv-model`; it requires a Ga/N potential, static mode and one CV, and does not reproduce a production workload.
+
+```bash
+python -m tools.benchmark_sampling_pairs --structure structure.xyz --model nep.txt --library build/nep/libpydyn_nep.so --cv-model bias.pt --sampling-config sampling.json --temperature 300 --dt 0.001 --ensemble npt --t-tau 0.1 --p-tau 1.0 --pressure 0 --skin 0.3 --output benchmarks/pairs-comparison
+```
+
+Times and damping constants are in ps, pressure in GPa, temperature in K, and skin/cutoff in angstrom. For a static one-CV model, `sampling.json` can contain `{"mode":"static","cv_size":1,"neighbor_rc":3.0,"max_neighbors":64,"log_interval":100}`; scientific settings must match the actual model. For MetaD/WTMetaD supply `deposit_interval` and enough `history_capacity` for warmup plus measurement; OPES capacities and model parameters must match the artifact. Velocities are generated deterministically from `--seed` and the requested temperature, with COM momentum removed; structure velocities are not used.
+
+Defaults are 20 warmup steps, 200 measured steps and five paired repetitions. The output directory must be new. Sampling file output is disabled unless `--write-logs` is supplied; then the configured log interval applies. Full-step acceptance uses uninstrumented block wall time. Separate diagnostic runs report inclusive/exclusive wall stages, actual candidate-CSR calls, per-step p95 and probe overhead. Diagnostic p95 includes synchronization overhead. Memory fields distinguish sampled device usage, CuPy pools and Torch allocations; they are not an exact per-process total peak. Raw results, identities and background GPU load stay under the ignored output directory. This tool compares PyDyn paths, not standalone GPUMD full-step performance.

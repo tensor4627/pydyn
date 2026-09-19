@@ -732,3 +732,15 @@ MTTK NPT。MetaD/WTMetaD 必须显式给出 deposit_interval；OPES 的 pace 等
 显式指定 workspace/output，将运行产物放在忽略的 `workspace/<task>/`。
 仓库 agent 技能位于 `agents/skills`：原生 MD 使用 `pydyn-sampling`，模型/导出/分析
 使用 `pygas-workflow`，GPUMD 部署使用 `gpumd-gpu-sampling-wsl`；脚本和模板已使用内置命名空间。
+
+### 采样邻居配对短测
+
+在 GPU 计算节点、源码仓库根目录运行 `python -m tools.benchmark_sampling_pairs --help`。工具在独立进程中比较当前候选图直出 pairs 与冻结的旧过滤路径，不增加生产邻居模式选项。显式提供结构、NEP 势和动态库、CV 产物以及包含 `SamplingConfig` 字段的 JSON 文件。元素顺序由结构确定，若配置包含 `atomic_numbers` 则必须一致。工程替代夹具可用 `--gan-repeat 3 --umbrella 2.0 0.2` 代替 `--structure` 和 `--cv-model`，要求支持 Ga/N 的势、static 模式和单个 CV，不能据此复现生产任务性能。
+
+```bash
+python -m tools.benchmark_sampling_pairs --structure structure.xyz --model nep.txt --library build/nep/libpydyn_nep.so --cv-model bias.pt --sampling-config sampling.json --temperature 300 --dt 0.001 --ensemble npt --t-tau 0.1 --p-tau 1.0 --pressure 0 --skin 0.3 --output benchmarks/pairs-comparison
+```
+
+时间及阻尼常数单位为 ps，压力为 GPa，温度为 K，skin/cutoff 为 Å。单 CV 静态模型的 `sampling.json` 示例为 `{"mode":"static","cv_size":1,"neighbor_rc":3.0,"max_neighbors":64,"log_interval":100}`，科学参数必须匹配实际模型。MetaD/WTMetaD 须提供 `deposit_interval` 和足以容纳预热及计时步沉积的 `history_capacity`；OPES 容量及模型参数也须匹配。初始动量按 `--seed` 和指定温度确定性生成并去除质心动量，不使用结构文件中的速度。
+
+默认预热 20 步、计时 200 步、五组配对重复，输出目录须不存在。默认不写采样日志；提供 `--write-logs` 后按配置的日志间隔输出。完整步验收使用无分项探针的区间墙钟时间；另起诊断运行记录包含/扣除子调用的阶段时间、候选 CSR 实际调用数、逐步 p95 和探针开销。诊断 p95 包含同步开销。显存字段区分采样到的设备用量、CuPy 池和 Torch 分配量，并非精确的单进程总峰值。原始报告、身份信息和 GPU 背景负载保存在忽略目录。该工具比较 PyDyn 的新旧路径，不测独立 GPUMD 的完整步性能。
