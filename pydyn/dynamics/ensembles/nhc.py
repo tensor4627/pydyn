@@ -319,6 +319,13 @@ class _NoseHooverChainKernel(Operator):
         """
         dt2 = dt / 2
         dt4 = dt / 4
+        if (type(self) is NoseHooverChainThermostatOp
+                and not {'_twice_kinetic_energy', '_scale_momenta'} & vars(self).keys()):
+            factor = _chain_kernels.atomic_chain_step(
+                state, thermostat, self.tchain, tdof, kT, dt, Constants.mv2_to_e)
+            if factor is not None:
+                self._scale_momenta(state, factor)
+                return
         ke_current = self._twice_kinetic_energy(state)
         if _chain_kernels.compatible(thermostat.eta, thermostat.p_eta,
                                      thermostat.Q, ke_current):

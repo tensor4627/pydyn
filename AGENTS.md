@@ -119,6 +119,8 @@
   for unsupported layouts and numerical regression; do not drop validation or
   replace integration substeps for speed. Honor the current CuPy stream.
 
+- Atomic NHC kinetic preparation may fuse power/division but must retain CuPy power rounding (use pow(p, 2.0) with CuPy default compilation flags, not p*p), the CuPy sum and post-sum unit conversion. Recompute from current momenta for every fourth-order substep; do not substitute carried or analytically rescaled kinetic energy across substeps. Custom thermostat implementations and unsupported storage retain their original dispatch.
+
 - Diagonal NPT affine flow may bypass the eigensolve only for built-in normal-only barostat configurations and supported FP64 arrays. Derive this from component semantics, never a tolerance on current rates. Preserve the spectral fallback for shear/custom configurations, the zero-rate limit, MTK correction, stream ordering and owned outputs; compare full trajectories and deposited-history restarts at existing tolerances.
 
 - Direct normal-only NPT coefficients are per-call temporaries. Preserve normal-rate summation order, the active-axis MTK denominator and inactive-axis correction, source unit/division order, and owned outputs. Retain matrix preparation for unsupported storage/configuration and compare against both matrix and spectral references.

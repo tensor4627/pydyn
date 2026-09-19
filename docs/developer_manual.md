@@ -179,6 +179,8 @@ adding costs. The native complete-step timing uses a different probe setup.
 
 8. **Exact geometry comparison reduces to a status flag.** Checked contiguous FP64 force-cache and sampling snapshots use a parallel block comparison and a per-call status scalar, avoiding a full boolean mask followed by a separate reduction. Floating equality remains numeric: NaN never matches and signed zeros match. Same-dtype integer species retain all bits; PBC, parameter, extension, dtype, shape and device checks stay at their existing boundaries. Unsupported storage retains generic comparison, and every call initializes its own flag on the current stream. `tools/_geometry_reduction_reference.py` retains the former mask reductions for paired validation.
 
+9. **Atomic thermostat preparation fuses elementwise kinetic terms.** Built-in NHC operators with supported contiguous FP64 arrays calculate `pow(p, 2.0)/m` in one elementwise kernel, retain the same CuPy sum, and perform the post-sum energy conversion inside the following chain kernel. Every fourth-order substep recomputes kinetic energy from current momenta; no value is carried between substeps. Chain weights, recurrence, dummy endpoint, scaling, validations and checkpoints remain unchanged. Custom operators, instance overrides and unsupported storage retain the original preparation. `tools/_thermostat_kinetic_reference.py` provides that preparation for paired validation.
+
 Acceptance requires native E/F/full-virial parity at existing tolerances,
 independent ASE `(i,j,S)` neighbor checks, cutoff crossings, empty lists and
 capacity failures, cell/image modes and supported fallbacks, in-place edits,
