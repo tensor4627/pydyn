@@ -93,6 +93,8 @@
   at rebuild; never hide whole-cell motion by rewrapping during safety checks.
   Reuse host cell metadata only after exact device comparison of the current box.
 
+- Cell-bin preparation may fuse checked FP64 winding and bin/ID arithmetic, but retain matrix-product arithmetic, the strict finite and |fractional| < 2**40 guard, floor/subtract/scale/clip order, signed integer images, and current-stream status ownership. Fixed-length histogram counting is allowed only for internally generated, clipped IDs with a proven allocation bound; arbitrary IDs retain generic validation. Fully periodic bounds are constants; mixed/nonperiodic bounds still use coordinate extrema. Unsupported storage or bin ranges retain the generic path. Search, skin and rebuild rules remain independent.
+
 - Exact geometry status reductions use per-call, current-stream-owned flags. Preserve numeric FP64 equality (NaN misses and signed-zero equality), every coordinate/cell/species element, integer widths, generic-storage fallback, and independent PBC/parameter checks. Frozen mask reductions belong only to test/benchmark tooling.
 
 - Native NEP force arrays borrow engine storage; copy them before retaining

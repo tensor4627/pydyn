@@ -7,6 +7,7 @@ import math
 
 import cupy as cp
 import numpy as np
+from . import _cell_prepare
 
 
 _SEARCH = cp.RawKernel(r'''
@@ -70,15 +71,21 @@ def build_candidates(positions, box, box_host, pbc, radius):
     inverse = np.linalg.inv(box_host)
     heights = 1.0 / np.linalg.norm(inverse, axis=0)
     fractional = positions @ cp.asarray(inverse)
-    if not bool(cp.isfinite(fractional).all() & (cp.abs(fractional) < 2**40).all()):
-        raise ValueError("Fractional coordinates must be finite and have magnitude < 2**40")
-    atom_images = cp.where(cp.asarray(pbc), cp.floor(fractional), 0).astype(cp.int64)
+    atom_images = _cell_prepare.windings(fractional, pbc)
+    if atom_images is None:
+        if not bool(cp.isfinite(fractional).all() & (cp.abs(fractional) < 2**40).all()):
+            raise ValueError("Fractional coordinates must be finite and have magnitude < 2**40")
+        atom_images = cp.where(cp.asarray(pbc), cp.floor(fractional), 0).astype(cp.int64)
     wrapped = cp.ascontiguousarray(positions - atom_images @ box)
     fractional -= atom_images
-    lo = cp.asnumpy(cp.min(fractional, axis=0))
-    hi = cp.asnumpy(cp.max(fractional, axis=0))
-    origin = np.where(pbc, 0., lo)
-    span = np.where(pbc, 1., np.maximum(hi - lo, radius / heights))
+    if np.all(pbc):
+        # Periodic bounds are constants; the extrema cannot affect these values.
+        origin, span = np.zeros(3), np.ones(3)
+    else:
+        lo = cp.asnumpy(cp.min(fractional, axis=0))
+        hi = cp.asnumpy(cp.max(fractional, axis=0))
+        origin = np.where(pbc, 0., lo)
+        span = np.where(pbc, 1., np.maximum(hi - lo, radius / heights))
     widths = span * heights
     proposed = np.floor(widths / radius)
     # Coarsen bins to bound memory in vacuum/sparse systems.
@@ -94,12 +101,16 @@ def build_candidates(positions, box, box_host, pbc, radius):
     reach = np.where(pbc, reach, np.minimum(reach, bins - 1))
     if math.prod(2 * int(r) + 1 for r in reach) > 1_000_000:
         raise ValueError("Periodic cell requires too many image bins; reduce cutoff or cell skew")
-    atom_bins = cp.floor((fractional - cp.asarray(origin)) * cp.asarray(bins / span))
-    atom_bins = cp.ascontiguousarray(cp.clip(atom_bins, 0, cp.asarray(bins - 1)), dtype=cp.int32)
-    ids = atom_bins[:, 0].astype(cp.int64) + bins[0] * (
-        atom_bins[:, 1].astype(cp.int64) + bins[1] * atom_bins[:, 2])
+    packed = _cell_prepare.bin_atoms(fractional, origin, bins / span, bins)
+    if packed is None:
+        atom_bins = cp.floor((fractional - cp.asarray(origin)) * cp.asarray(bins / span))
+        atom_bins = cp.ascontiguousarray(cp.clip(atom_bins, 0, cp.asarray(bins - 1)), dtype=cp.int32)
+        ids = atom_bins[:, 0].astype(cp.int64) + bins[0] * (
+            atom_bins[:, 1].astype(cp.int64) + bins[1] * atom_bins[:, 2])
+        bin_counts = cp.bincount(ids, minlength=math.prod(int(b) for b in bins))
+    else:
+        atom_bins, ids, bin_counts = packed
     contents = cp.argsort(ids).astype(cp.int32)
-    bin_counts = cp.bincount(ids, minlength=math.prod(int(b) for b in bins))
     starts = cp.concatenate((cp.zeros(1, dtype=cp.int64), cp.cumsum(bin_counts, dtype=cp.int64)))
     counts = cp.empty(n, dtype=cp.int64)
     empty_i = cp.empty(0, dtype=cp.int32)

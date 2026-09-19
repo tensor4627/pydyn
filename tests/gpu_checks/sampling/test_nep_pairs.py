@@ -26,6 +26,7 @@ from tools._npt_coefficients_reference import coefficient_path
 from tools._geometry_reduction_reference import reduction_path
 from tools._thermostat_kinetic_reference import kinetic_path
 from tools._npt_drive_reference import drive_path
+from tools._cell_prepare_reference import preparation_path
 from tools._sampling_geometry_reference import geometry_path
 from .models import PairMetaD
 
@@ -112,6 +113,10 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
         with drive_path('components'):
             components[0].run(4)
         compare(fast, components)
+    separate_bins = make()
+    with preparation_path('separate'):
+        separate_bins[0].run(4)
+    compare(fast, separate_bins)
     kinetic = make()
     with kinetic_path('separate'):
         kinetic[0].run(4)
@@ -141,6 +146,9 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
         with drive_path('components'):
             components[0].run(2)
         compare(fast, components)
+    with preparation_path('separate'):
+        separate_bins[0].run(2)
+    compare(fast, separate_bins)
     with kinetic_path('separate'):
         kinetic[0].run(2)
     compare(fast, kinetic)
