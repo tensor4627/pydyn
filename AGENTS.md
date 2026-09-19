@@ -78,6 +78,7 @@
   full filtered views or Cartesian offsets solely for pairs; refresh distances
   after geometry changes even when topology is reused. The frozen filtered-pair
   reference belongs to test/benchmark tooling only, never production routing.
+  Empty legacy external CSR graphs use N+1 zero row offsets and capacity one; avoid CuPy bincount on an empty index array.
   Materialize filtered views lazily. Fused snapshot equality remains exact and
   falls back for unsupported storage. Fused neighbor status must retain finite,
   species, displacement and cell checks. Default cell_policy='lammps' uses the

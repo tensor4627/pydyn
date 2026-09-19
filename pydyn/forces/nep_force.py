@@ -200,6 +200,10 @@ class NEPForceModel(ForceModel):
         offsets = cp.ascontiguousarray(offsets, dtype=cp.float64)
         if i.size and bool(cp.any((i<0)|(i>=state.N)|(j<0)|(j>=state.N))):
             raise ValueError("External neighbor indices out of range")
+        # CuPy bincount reduces its input even when minlength is specified.
+        # An empty graph still has N+1 zero row offsets and legal capacity one.
+        if not i.size:
+            return j, cp.zeros(state.N + 1, dtype=cp.int64), offsets, 1
         counts = cp.bincount(i, minlength=state.N)
         capacity = max(1, int(counts.max()))
         rows = cp.concatenate((cp.zeros(1, dtype=cp.int64), cp.cumsum(counts, dtype=cp.int64)))
