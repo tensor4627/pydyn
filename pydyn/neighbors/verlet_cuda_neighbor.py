@@ -9,6 +9,7 @@ import cupy as cp
 import numpy as np
 
 from ._cell_list import build_candidates, smallest_stretch
+from ._candidate_sort import sort_candidate_rows
 from ._image_kernels import image_geometry
 from ._state_checks import scan_state, reduce_status
 from ._lammps_rebuild import corner_motion, single_image_cell, displacement_expired
@@ -209,11 +210,9 @@ class VerletCudaNeighborList:
         i, j, images, maximum, winding = build_candidates(r, h, box, pbc, radius)
         # Canonical topology order is reused until the next rebuild. Consumers
         # can form CSR without sorting the full edge list on every MD step.
-        if i.size:
-            order = cp.lexsort(cp.stack((images[:,2], images[:,1], images[:,0], j, i)))
-            i, j, images = i[order], j[order], images[order]
+        i, j, images, rows = sort_candidate_rows(i, j, images, state.N, maximum)
         self._idx_i, self._idx_j, self._images = i, j, images
-        self._candidate_rows = None
+        self._candidate_rows = rows
         self._reference_r = r.copy()
         self._reference_h = h.copy()
         self._reference_winding = winding

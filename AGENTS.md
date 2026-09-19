@@ -70,6 +70,7 @@
   retain this bound through cutoff crossings and empty rows. Reuse master
   distances and compact masks once. Trusted built-in CSR access must not remove
   validation from arbitrary external providers or exact geometry matching.
+  Candidate count/fill output is contiguous by center. Row-local canonical sorting may mutate only fresh owned search arrays; retain signed int64 image ordering, every edge, global-sort fallback for oversized rows, and CSR boundaries until rebuild. The frozen global sort belongs to test/benchmark tooling only.
   Candidate CSR/images may persist until rebuild; native NEP must apply its own
   radial/angular cutoffs to the entire graph, including skin and larger requests.
   Minimum-image sampling pairs filter candidate edges directly at the request

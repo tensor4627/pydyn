@@ -20,6 +20,7 @@ from pydyn.neighbors import SharedNeighborList
 from pydyn.neighbors.cuda_neighbor import CudaNeighborList
 from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator, save_checkpoint, load_checkpoint
 from tools._sampling_pairs_reference import pair_path
+from tools._neighbor_sort_reference import candidate_sort_path
 from tools._sampling_geometry_reference import geometry_path
 from .models import PairMetaD
 
@@ -97,6 +98,10 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
         with patch.object(_linear_kernels, 'compatible', return_value=False):
             spectral[0].run(4)
         compare(fast, spectral)
+    global_sorted = make()
+    with candidate_sort_path('global'):
+        global_sorted[0].run(4)
+    compare(fast, global_sorted)
     assert fast[2].evaluation_count == 5
     assert fast[1].runtime.state['saved_cv_nums'].item() == 2
     path = save_checkpoint(fast[0], fast[1], tmp_path / 'pairs.json', physical_id='user-nep-pairs-regression')
@@ -106,6 +111,9 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
     with geometry_path('separate'):
         resumed[0].run(2)
     compare(fast, resumed)
+    with candidate_sort_path('global'):
+        global_sorted[0].run(2)
+    compare(fast, global_sorted)
     if ensemble == 'npt':
         with patch.object(_linear_kernels, 'compatible', return_value=False):
             spectral[0].run(2)
