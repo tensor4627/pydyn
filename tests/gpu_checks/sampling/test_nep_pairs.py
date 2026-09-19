@@ -23,6 +23,7 @@ from tools._sampling_pairs_reference import pair_path
 from tools._neighbor_sort_reference import candidate_sort_path
 from tools._sampling_outputs_reference import output_path
 from tools._npt_coefficients_reference import coefficient_path
+from tools._geometry_reduction_reference import reduction_path
 from tools._sampling_geometry_reference import geometry_path
 from .models import PairMetaD
 
@@ -104,6 +105,10 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
         with coefficient_path('matrix'):
             matrix[0].run(4)
         compare(fast, matrix)
+    mask = make()
+    with reduction_path('mask'):
+        mask[0].run(4)
+    compare(fast, mask)
     global_sorted = make()
     with candidate_sort_path('global'):
         global_sorted[0].run(4)
@@ -121,6 +126,9 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
     with geometry_path('separate'):
         resumed[0].run(2)
     compare(fast, resumed)
+    with reduction_path('mask'):
+        mask[0].run(2)
+    compare(fast, mask)
     with output_path('serial'):
         serial_outputs[0].run(2)
     compare(fast, serial_outputs)

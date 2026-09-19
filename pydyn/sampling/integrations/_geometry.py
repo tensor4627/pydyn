@@ -1,13 +1,7 @@
 """Exact lifecycle guard for the CuPy sampling bridge."""
 import cupy as cp
 
-_equal = cp.ElementwiseKernel(
-    'raw float64 r, raw float64 old_r, raw float64 box, raw float64 old_box, int64 n',
-    'bool same', r'''
-    same = true;
-    if (i < n) same = r[i] == old_r[i];
-    if (i < 9) same &= box[i] == old_box[i];
-    ''', 'pydyn_sampling_geometry_equal')
+from pydyn._geometry_equal import contiguous_geometry_equal
 
 
 def geometry_matches(state, snapshot):
@@ -25,6 +19,6 @@ def geometry_matches(state, snapshot):
             and state.r.shape == snapshot[0].shape
             and state.r.ndim == 2 and state.r.shape[1] == 3
             and state.box.shape == snapshot[1].shape == (3, 3)):
-        return bool(_equal(*arrays, state.r.size, size=max(state.r.size, 9)).all())
+        return contiguous_geometry_equal(*arrays)
     return (bool(cp.array_equal(state.r, snapshot[0]))
             and bool(cp.array_equal(state.box, snapshot[1])))

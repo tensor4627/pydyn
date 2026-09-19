@@ -92,6 +92,8 @@
   at rebuild; never hide whole-cell motion by rewrapping during safety checks.
   Reuse host cell metadata only after exact device comparison of the current box.
 
+- Exact geometry status reductions use per-call, current-stream-owned flags. Preserve numeric FP64 equality (NaN misses and signed-zero equality), every coordinate/cell/species element, integer widths, generic-storage fallback, and independent PBC/parameter checks. Frozen mask reductions belong only to test/benchmark tooling.
+
 - Native NEP force arrays borrow engine storage; copy them before retaining
   historical results. Result invalidation must also clear its fixed-cell
   metadata binding. The backend uses the legacy default CUDA stream only.

@@ -1,13 +1,7 @@
 """Fused exact geometry equality; unsupported storage retains generic matching."""
 import cupy as cp
 
-_equal = cp.ElementwiseKernel(
-    'raw float64 r, raw float64 old_r, raw Z z, raw Z old_z, '
-    'raw float64 box, raw float64 old_box', 'bool same', r'''
-    same = z[i] == old_z[i];
-    for (int k=0; k<3; ++k) same &= r[3*i+k] == old_r[3*i+k];
-    if (i==0) for (int k=0; k<9; ++k) same &= box[k] == old_box[k];
-    ''', 'pydyn_exact_geometry_equal')
+from pydyn._geometry_equal import contiguous_geometry_equal
 
 
 def geometry_equal(old, state):
@@ -32,5 +26,5 @@ def geometry_equal(old, state):
         if (name != 'atomic_number' and left.dtype != cp.float64
                 or name == 'atomic_number' and left.dtype.kind not in 'iu'):
             return None
-    return bool(_equal(state.r, old['r'], state.atomic_number, old['atomic_number'],
-                       state.box, old['box'], size=state.N).all())
+    return contiguous_geometry_equal(state.r, old['r'], state.box, old['box'],
+                                     state.atomic_number, old['atomic_number'])
