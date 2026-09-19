@@ -209,9 +209,15 @@ class PyGASForceModel(ForcePlugin):
             virial_order = torch.tensor([0, 3, 4, 6, 1, 5, 7, 8, 2], device=device)
             self._virial_order = virial_order
             self._virial_order_stream = stream
+        from ._outputs import grouped_outputs
+        virial = values["virial"][virial_order].reshape(3, 3)
+        shared = grouped_outputs((values["bias"], values["forces"], virial))
+        if shared is not None:
+            self.results = dict(zip((POTENTIAL_ENERGY, FORCES, VIRIAL), shared))
+            return
         self.results = {POTENTIAL_ENERGY: torch_to_cupy(values["bias"]),
                         FORCES: torch_to_cupy(values["forces"]),
-                        VIRIAL: torch_to_cupy(values["virial"][virial_order].reshape(3, 3))}
+                        VIRIAL: torch_to_cupy(virial)}
 
     def _evaluate(self, state, step):
         inputs = self._inputs(state)

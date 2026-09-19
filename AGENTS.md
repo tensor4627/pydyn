@@ -30,6 +30,8 @@
   invokes them in an isolated subprocess. Imported upstream tests also require
   real Torch and run separately under `pydyn/sampling/upstream_tests`.
 
+- Grouped Torch/CuPy output handoff must retain separate DLPack-owned storage and the existing bias/force aliases and owned reordered virial. Only exact supported tensors on the current shared device use the grouped route. Establish a producer-to-consumer event dependency after all outputs are ready when streams differ; equal streams need none. Unsupported tensors keep generic conversion. Never replace capsules with unmanaged pointers or infer stream readiness from a step number.
+
 ## Repository hygiene and documentation
 
 - Keep only portable project skills in the repository; personal environment setup skills and machine-specific paths stay outside the project.
