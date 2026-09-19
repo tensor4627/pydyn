@@ -65,6 +65,12 @@
   retain this bound through cutoff crossings and empty rows. Reuse master
   distances and compact masks once. Trusted built-in CSR access must not remove
   validation from arbitrary external providers or exact geometry matching.
+  Candidate CSR/images may persist until rebuild; native NEP must apply its own
+  radial/angular cutoffs to the entire graph, including skin and larger requests.
+  Materialize filtered views lazily. Fused snapshot equality remains exact and
+  falls back for unsupported storage. Fused neighbor status must retain finite,
+  species, displacement and cell checks; changed cells retain deformation bounds.
+  Reuse host cell metadata only after exact device comparison of the current box.
 
 - Native NEP force arrays borrow engine storage; copy them before retaining
   historical results. Result invalidation must also clear its fixed-cell

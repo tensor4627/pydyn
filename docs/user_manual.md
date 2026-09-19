@@ -146,16 +146,20 @@ sampling integration and its examples are developed separately on `sampling`.
 The service builds one full candidate list at the largest requested cutoff plus
 skin. It refreshes geometry once per distinct configuration, filters on GPU for
 each cutoff/full-or-half request, and reuses identical views and CSR conversions.
-Filtering reuses master distances and compacts each mask once. NEP reads CSR
-directly, avoiding a repeated query and per-step capacity download.
+Filtering reuses master distances and compacts each mask once. Rebuild the NEP
+library to enable direct candidate CSR consumption: integer periodic images and
+rows persist until rebuilding, and NEP applies its original physical cutoffs.
+NEP-only queries avoid per-step filtered CSR and Cartesian-offset construction;
+other consumers' views are generated on demand. Older libraries still work.
 Verlet safety checks govern rebuilding; "once" does not mean once for the whole
 trajectory. Cell deformation, wrapping, PBC, atom count/order and species remain
 part of correctness checks. Returned arrays are read-only by contract. Use one
 service per trajectory and bind before running; incompatible sampling geometry
 or capacity still raises an error rather than silently dropping neighbors.
 
-The current PyDyn Verlet implementation still reads the small box/PBC on the
-host for validation and deformation bounds, once per geometry refresh. The NEP
+PyDyn Verlet reads the small box on the host only when it changes, for validation
+and deformation bounds; device-resident PBC still needs a host read. Exact GPU
+cache comparison and fused neighbor safety checks still detect in-place edits. The NEP
 external interface itself needs no host box. Filtering, snapshots and native
 layout conversion also cost time, so sharing is not automatically faster than
 GPUMD. Widely separated cutoffs increase candidate memory; measure the actual

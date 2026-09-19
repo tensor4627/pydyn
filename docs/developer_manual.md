@@ -71,6 +71,15 @@ overflow is rejected. Floating-point accumulation order can differ from GPUMD.
 The Python candidate cutoff has a small outward FP32 guard; native filtering
 retains the model cutoff. Keep separate periodic images, including self images.
 
+The optional `pydyn_nep_compute_candidates` ABI replaces Cartesian offsets with
+int64 image triples and a device FP64 row-major cell. Exact built-in Verlet lists
+and shared views use this route when available; older libraries and arbitrary
+providers retain the filtered-offset route. Candidate CSR rows and integer images
+persist until topology rebuild. The native packer computes current image offsets
+with the same non-FMA FP64 arithmetic, then applies the original FP32 type-dependent
+radial/angular cutoffs. It must filter the entire candidate graph (including skin
+and larger shared requests); candidate capacity remains a safe allocation bound.
+
 `SharedNeighborList.bind` gathers every explicit `NeighborRequest` before
 attaching views and rejects unsupported or already-running components. A
 trajectory-local master Verlet graph uses max cutoff plus skin. Exact geometry
@@ -89,6 +98,9 @@ identical geometry. Box changes revalidate cell constraints without requiring a
 topology rebuild. Host box validation/transfer remains. Unknown providers retain
 independent checks; a method name or user-provided trust flag is insufficient.
 
+Filtered geometry is materialized lazily: a NEP-only candidate query never builds
+Cartesian offsets, selection masks or filtered CSR. Other consumers still get
+their requested exact-cutoff views from the same validated graph.
 The built-in NEP shared path obtains CSR in one service query; arbitrary external
 providers retain bounds/type validation. Sorted centers provide row boundaries
 directly by GPU search. CSR capacity is the master candidate maximum recorded at
@@ -97,8 +109,15 @@ no per-step capacity scalar download is required. Empty rows and neighbors
 crossing a cutoff during Verlet reuse must preserve this bound. Exact geometry
 matching remains at consumer boundaries to detect unannounced in-place edits.
 
-The external NEP call never needs a host box; the current PyDyn Verlet service
-still downloads box/PBC for validation and deformation bounds. Do not describe
+Geometry-only snapshots fuse exact FP64 coordinates, integer species and cell
+comparison into one scan/reduction, retaining exact parameter/PBC/type checks.
+Unsupported layouts use the general comparator; no approximate matching or
+mutation-token assumption is allowed. Neighbor validation separately fuses
+finite geometry, species, unchanged-cell displacement and cell-change flags into
+one scan/status read. Changed cells retain the affine deformation safety bound.
+The external NEP call never needs a host box; the PyDyn Verlet service downloads
+the box only when changed, for validation and deformation bounds. Host PBC is
+read directly; device PBC still requires a download. Do not describe
 the complete route as free of CPU transfers or synchronization. Search sharing
 does not imply faster total MD: filtering, snapshots, CSR/SoA conversion and
 explicit-image kernels must also be timed. Opaque backends need a real external

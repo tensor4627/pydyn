@@ -66,6 +66,7 @@ class SharedNeighborList:
         self.skin, self.initial_capacity = skin, initial_capacity
         self._master = None
         self._snapshot = None
+        self._all = None
         self._packets = {}
         self._csr = {}
         self._pairs = {}
@@ -114,20 +115,27 @@ class SharedNeighborList:
         if self._master is not None:
             self._master.invalidate(reason)
 
-    def _find(self, state, name):
+    def _prepare(self, state):
         if self._snapshot is None or not self._snapshot.matches(state, None, GEOMETRY_FIELDS, (), ()):
             self._snapshot = None
+            self._all = None
             self._packets.clear()
             self._csr.clear()
             self._pairs.clear()
             if self._master is None:
                 self._master = VerletCudaNeighborList(state.N, self.initial_capacity,
                     self.cutoff, skin=self.skin, list_type="full")
-            i, j, offsets = self._master.find_neighbor(state, with_distances=True)
-            self._all = i, j, offsets, self._master.last_image_shifts
-            self._distance2 = self._master.last_distance2
+            self._current_r, self._current_h = self._master.prepare_candidates(state)
             self._snapshot = InputSnapshot(state, None, GEOMETRY_FIELDS, (), ())
             self.geometry_count += 1
+
+    def _find(self, state, name):
+        self._prepare(state)
+        if self._all is None:
+            i, j, offsets = self._master._filter_candidates(
+                self._current_r, self._current_h, self.cutoff, "full", True)
+            self._all = i, j, offsets, self._master.last_image_shifts
+            self._distance2 = self._master.last_distance2
         request = self._requests[name]
         key = request.cutoff, request.list_type
         if key not in self._packets:
@@ -182,6 +190,17 @@ class NeighborView:
             capacity = max(1, self.service._master.candidate_max_neighbors)
             self.service._csr[key] = (j, rows, cp.ascontiguousarray(offsets), capacity)
         return self.service._csr[key]
+
+    def find_candidate_csr(self, state):
+        """Borrow unfiltered master CSR, integer images and the current GPU cell.
+
+        Consumers must apply their own physical cutoffs. The graph can include
+        other requests' larger cutoffs as well as the Verlet skin.
+        """
+        if self.list_type != "full":
+            raise ValueError("Candidate CSR requires a full-list request")
+        self.service._prepare(state)
+        return (*self.service._master.candidate_csr(), self.service._current_h)
 
     def find_minimum_pairs(self, state):
         """Borrow sorted int64 pairs after current-cell/image/capacity checks.

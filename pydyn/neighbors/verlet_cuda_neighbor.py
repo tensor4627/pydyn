@@ -10,6 +10,7 @@ import numpy as np
 
 from ._cell_list import build_candidates, smallest_stretch
 from ._image_kernels import image_geometry
+from ._state_checks import scan_state, reduce_status
 
 
 class VerletCudaNeighborList:
@@ -69,6 +70,9 @@ class VerletCudaNeighborList:
         self.last_rebuild_reason = None
         self.rebuild_reasons = {}
         self.last_image_shifts = None
+        self._checked_box_gpu = None
+        self._checked_box = None
+        self._candidate_rows = None
 
     @property
     def cutoff(self):
@@ -102,17 +106,34 @@ class VerletCudaNeighborList:
             raise ValueError("Positions and cell must have floating dtype")
         if state.atomic_number.dtype.kind not in "iu":
             raise ValueError("Atomic numbers must have integer dtype")
-        if not bool(cp.isfinite(state.r).all() & cp.isfinite(state.box).all()):
-            raise ValueError("Geometry must be finite")
-        pbc = np.asarray(cp.asnumpy(cp.asarray(state.pbc)), dtype=bool)
-        if pbc.shape != (3,):
-            raise ValueError("state.pbc must have shape (3,)")
-        box = np.asarray(cp.asnumpy(state.box), dtype=np.float64)
-        det = np.linalg.det(box)
-        if not np.isfinite(det) or det <= 0 or np.linalg.cond(box) > 1e12:
-            raise ValueError("Cell must be finite, right-handed and well-conditioned")
         r = cp.ascontiguousarray(state.r, dtype=cp.float64)
         h = cp.ascontiguousarray(state.box, dtype=cp.float64)
+        have_cell = self._checked_box_gpu is not None and self._checked_box_gpu.device.id == r.device.id
+        have_ref = (self._reference_r is not None and self.N == state.N and self._device == r.device.id
+                    and self._reference_numbers.dtype == state.atomic_number.dtype)
+        guard = 64*np.finfo(float).eps*max(self.cutoff+self.skin,
+                    np.abs(self._reference_box).max() if have_ref else 1., 1.)
+        remaining = (self.cutoff + self.skin) - self.cutoff
+        threshold2 = max(0., (remaining-guard)/2)**2
+        flags = scan_state(r, h, self._checked_box_gpu if have_cell else h,
+                           self._reference_r if have_ref else r, state.atomic_number,
+                           self._reference_numbers if have_ref else state.atomic_number,
+                           have_cell, have_ref, threshold2, size=state.N)
+        self._scan_flags = int(reduce_status(flags))
+        self._scan_has_reference = have_ref
+        if self._scan_flags & 1:
+            raise ValueError("Geometry must be finite")
+        pbc = np.asarray(cp.asnumpy(state.pbc) if isinstance(state.pbc, cp.ndarray) else state.pbc, dtype=bool)
+        if pbc.shape != (3,):
+            raise ValueError("state.pbc must have shape (3,)")
+        if self._scan_flags & 8:
+            box = cp.asnumpy(h)
+            det = np.linalg.det(box)
+            if not np.isfinite(det) or det <= 0 or np.linalg.cond(box) > 1e12:
+                raise ValueError("Cell must be finite, right-handed and well-conditioned")
+            self._checked_box_gpu, self._checked_box = h.copy(), box
+        else:
+            box = self._checked_box
         return r, h, box, pbc
 
     def _reason(self, state, r, box, pbc, step):
@@ -124,7 +145,7 @@ class VerletCudaNeighborList:
             return "atom_count"
         if not np.array_equal(pbc, self._reference_pbc):
             return "pbc"
-        if not bool(cp.array_equal(state.atomic_number, self._reference_numbers)):
+        if not self._scan_has_reference or self._scan_flags & 2:
             return "species"
         changed_box = not np.array_equal(box, self._reference_box)
         if changed_box and self.cell_policy == "rebuild":
@@ -148,6 +169,8 @@ class VerletCudaNeighborList:
         guard = 64 * np.finfo(float).eps * max(self.cutoff + self.skin, np.abs(box).max(), 1.)
         if remaining <= guard:
             expired = True
+        elif not changed_box:
+            expired = bool(self._scan_flags & 4)
         else:
             dr = r - reference
             expired = bool(cp.any(cp.sum(dr * dr, axis=1) >= ((remaining - guard) / 2) ** 2))
@@ -170,6 +193,7 @@ class VerletCudaNeighborList:
             order = cp.lexsort(cp.stack((images[:,2], images[:,1], images[:,0], j, i)))
             i, j, images = i[order], j[order], images[order]
         self._idx_i, self._idx_j, self._images = i, j, images
+        self._candidate_rows = None
         self._reference_r = r.copy()
         self._reference_box, self._reference_pbc = box.copy(), pbc.copy()
         self._reference_numbers = state.atomic_number.copy()
@@ -195,6 +219,11 @@ class VerletCudaNeighborList:
             raise ValueError("View cutoff must be positive and <= master cutoff")
         if view_type not in ("full", "half"):
             raise ValueError("list_type must be 'full' or 'half'")
+        r, h = self.prepare_candidates(state, step=step)
+        return self._filter_candidates(r, h, view_cutoff, view_type, with_distances)
+
+    def prepare_candidates(self, state, *, step=None):
+        """Validate/update topology without materializing a filtered edge view."""
         if step is None:
             step = 0 if self._last_step is None else self._last_step + 1
         if isinstance(step, bool) or not isinstance(step, numbers.Integral) or step < 0:
@@ -210,6 +239,17 @@ class VerletCudaNeighborList:
         else:
             self.reuse_count += 1
         self._last_step = int(step)
+        return r, h
+
+    def candidate_csr(self):
+        """Borrow full candidate CSR and integer images, stable until rebuild."""
+        if self._reference_r is None:
+            raise RuntimeError("Prepare the candidate graph before borrowing CSR")
+        if self._candidate_rows is None:
+            self._candidate_rows = cp.searchsorted(self._idx_i, cp.arange(self.N+1, dtype=cp.int32)).astype(cp.int64)
+        return self._idx_j, self._candidate_rows, self._images, max(1, self.candidate_max_neighbors)
+
+    def _filter_candidates(self, r, h, view_cutoff, view_type, with_distances):
         active, x, y, z, distance2 = image_geometry(
             r, h, self._idx_i, self._idx_j, self._images,
             view_cutoff ** 2, view_type == "half", size=self._idx_i.size)

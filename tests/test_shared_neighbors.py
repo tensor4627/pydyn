@@ -46,6 +46,29 @@ def test_invalid_requirements():
     with pytest.raises(ValueError): NeighborRequest(3., "unknown")
 
 
+def test_candidate_csr_is_stable_and_filtered_views_are_lazy():
+    from ase import Atoms
+    atoms = Atoms('Ga3', positions=[[0,0,0], [3.1,0,0], [10,0,0]], cell=[30,30,30], pbc=True)
+    state = State().from_atoms(atoms)
+    service = SharedNeighborList({'nep':3., 'other':4.}, skin=1.)
+    view = service.view('nep')
+    first = view.find_candidate_csr(state)
+    assert service._all is None
+    assert int(first[1][-1]) == 2  # the candidate crosses the physical cutoff later
+    for distance in (3.1, 2.9, 3.05):
+        state.r[1,0] = distance
+        current = view.find_candidate_csr(state)
+        assert all(a is b for a, b in zip(first[:3], current[:3]))
+        assert service._all is None
+        i, j, _ = view.find_neighbor(state)
+        assert i.size == (2 if distance < 3. else 0)
+    assert service.rebuild_count == 1
+    service.invalidate('restart')
+    next_csr = view.find_candidate_csr(state)
+    assert next_csr[1] is not first[1]
+    assert service.rebuild_count == 2
+
+
 def test_binding_is_explicit_and_atomic():
     class Component:
         results = {}

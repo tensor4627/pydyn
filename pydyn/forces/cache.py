@@ -96,6 +96,14 @@ class InputSnapshot:
     def matches(self, state, context, state_fields, context_fields, parameters):
         if self.state_fields != frozenset(state_fields) or self.context_fields != frozenset(context_fields):
             return False
+        if self.state_fields == GEOMETRY_FIELDS and not self.context_fields:
+            old, _, old_parameters = self.values
+            if not exact_equal(old_parameters, parameters) or not exact_equal(old['pbc'], state.pbc):
+                return False
+            from ._geometry_cache import geometry_equal
+            equal = geometry_equal(old, state)
+            if equal is not None:
+                return equal
         return exact_equal(self.values, self._values(state, context, parameters))
 
 
