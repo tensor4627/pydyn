@@ -86,7 +86,17 @@ extern "C" __global__ void pack_rows(
 ''', 'pack_rows')
 
 
-def minimum_pairs(r, h, inv, src, dst, images, rows, cutoff2, capacity):
+_PAD = cp.RawKernel(r'''extern "C" __global__ void pad_pairs(long long* pairs,
+ bool* mask,const long long* count,long long capacity,long long n) {
+ long long i=(long long)blockIdx.x*blockDim.x+threadIdx.x;
+ if(i>=capacity)return;
+ bool active=i<count[0];mask[i]=active;
+ // Distributed self-pairs avoid concentrating zero-gradient padding at atom 0.
+ if(!active){pairs[2*i]=i%n;pairs[2*i+1]=i%n;}
+}''','pad_pairs')
+
+
+def minimum_pairs(r, h, inv, src, dst, images, rows, cutoff2, capacity, *, masked=False):
     """Return owned pairs or None for unsupported storage/missing CSR rows.
 
     Caller validates current geometry and owns canonical candidate CSR. Only
@@ -109,6 +119,15 @@ def minimum_pairs(r, h, inv, src, dst, images, rows, cutoff2, capacity):
     _SELECT(*launch, (np.int32(n),np.int64(edges),rows,src,dst,images,r,h,inv,
                      np.float64(cutoff2),np.int64(capacity),selected,output_rows,buffer))
     cp.cumsum(output_rows, out=output_rows)
+    if masked:
+        if int(buffer[-1]):
+            raise ValueError('Neighbor images, duplicates or capacity violate the minimum-image contract')
+        pairs = cp.empty((n*capacity, 2), dtype=cp.int64)
+        _PACK(*launch, (np.int32(n),rows,output_rows,dst,selected,pairs))
+        count = output_rows[-1].copy()
+        mask = cp.empty(n*capacity,dtype=cp.bool_)
+        _PAD(((n*capacity+255)//256,),(256,),(pairs,mask,count,np.int64(n*capacity),np.int64(n)))
+        return pairs, mask, count
     total, invalid = buffer[-2:].get().tolist()
     if invalid:
         raise ValueError('Neighbor images, duplicates or capacity violate the minimum-image contract')

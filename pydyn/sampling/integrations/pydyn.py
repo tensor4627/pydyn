@@ -176,13 +176,20 @@ class PyGASForceModel(ForcePlugin):
         cp.cuda.get_current_stream().synchronize()
         with cp.cuda.Stream.null:
             if checked:
-                pairs = self.neighbor_list.find_minimum_pairs(state)
+                pairs = (self.neighbor_list.find_masked_pairs(state)
+                         if getattr(self.runtime, 'neighbor_protocol', 'pairs_v1') == 'masked_pairs_v1'
+                         else self.neighbor_list.find_minimum_pairs(state))
             else:
                 idx_i, idx_j, offsets = self.neighbor_list.find_neighbor(state)
         cp.cuda.Stream.null.synchronize()
         if checked:
             self._checked_inputs = True
+            if getattr(self.runtime, 'neighbor_protocol', 'pairs_v1') == 'masked_pairs_v1':
+                return (cupy_to_torch(state.r), cupy_to_torch(state.box),
+                        *(cupy_to_torch(a) for a in pairs))
             return cupy_to_torch(state.r), cupy_to_torch(state.box), cupy_to_torch(pairs)
+        if getattr(self.runtime, 'neighbor_protocol', 'pairs_v1') == 'masked_pairs_v1':
+            raise ValueError('masked_pairs_v1 requires the checked shared neighbor view')
         edges = torch.stack((cupy_to_torch(idx_i), cupy_to_torch(idx_j)), dim=1).to(torch.int64)
         pos = cupy_to_torch(state.r)
         cell = cupy_to_torch(state.box)
@@ -222,6 +229,9 @@ class PyGASForceModel(ForcePlugin):
     def _evaluate(self, state, step):
         inputs = self._inputs(state)
         evaluate = self.runtime._evaluate_prevalidated if self._checked_inputs else self.runtime.evaluate
+        if getattr(self.runtime, 'neighbor_protocol', 'pairs_v1') == 'masked_pairs_v1':
+            evaluate = (self.runtime._evaluate_masked_prevalidated if self._checked_inputs
+                        else self.runtime.evaluate_masked)
         evaluation = evaluate(*inputs, step=step)
         self._set_results(evaluation.values)
         self._remember_geometry(state)
@@ -282,3 +292,8 @@ class BiasedForceEvaluator:
         self.results = {name: physical[name] + self.bias.results[name] if name in additions
                         else physical[name] for name in requested}
         return self.results
+
+
+_RESIDENT_ORIGINALS = {name: getattr(PyGASForceModel, name) for name in
+    ('before_step', 'after_step', 'geometry_changed', 'compute', '_evaluate',
+     '_inputs', '_check_geometry', '_assert_geometry', '_set_results')}

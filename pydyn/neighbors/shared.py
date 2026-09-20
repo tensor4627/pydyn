@@ -225,6 +225,13 @@ class NeighborView:
         return (*self.service._master.candidate_csr(), self.service._current_h)
 
     def find_minimum_pairs(self, state):
+        return self._minimum_pairs(state)
+
+    def find_masked_pairs(self, state):
+        """Borrow fixed-capacity pairs, validity mask and device scalar count."""
+        return self._minimum_pairs(state, masked=True)
+
+    def _minimum_pairs(self, state, *, masked=False):
         """Borrow sorted int64 pairs after current-cell/image/capacity checks.
 
         Consumers may trust this exact built-in view, not arbitrary objects
@@ -237,8 +244,9 @@ class NeighborView:
         if state.r.dtype != cp.float64 or state.box.dtype != cp.float64:
             raise ValueError('Minimum-image pairs require FP64 geometry')
         self.service._prepare(state)
-        if request in self.service._pairs:
-            return self.service._pairs[request]
+        key = (request, "masked_pairs_v1") if masked else request
+        if key in self.service._pairs:
+            return self.service._pairs[key]
         master = self.service._master
         box, pbc = master.validated_box, master.validated_pbc
         if not pbc.all():
@@ -258,10 +266,12 @@ class NeighborView:
         from ._pair_rows import minimum_pairs
         pairs = minimum_pairs(r, h, cell[1], i, j, images,
                               master._candidate_rows, request.cutoff**2,
-                              request.max_neighbors)
+                              request.max_neighbors, masked=masked)
         if pairs is not None:
-            self.service._pairs[request] = pairs
+            self.service._pairs[key] = pairs
             return pairs
+        if masked:
+            raise ValueError("Masked pairs require canonical contiguous candidate CSR")
         # Unsupported storage or missing canonical CSR rows retain mask compaction.
         active, bad_image = _pair_candidates(r, h, cell[1], i, j, images,
                                              request.cutoff**2, size=i.size)

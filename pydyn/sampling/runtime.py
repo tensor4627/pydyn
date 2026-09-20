@@ -126,6 +126,11 @@ class BiasRuntime:
         self.runner = (_InMemoryRunner(artifact, device) if isinstance(artifact, torch.nn.Module)
                        else ArtifactRunner(artifact, device=device))
         self.device = self.runner.device
+        self.neighbor_protocol = getattr(getattr(self.runner, 'model', None), 'neighbor_protocol', 'pairs_v1')
+        if self.neighbor_protocol not in ('pairs_v1', 'masked_pairs_v1'):
+            raise ValueError('Unknown sampling neighbor protocol')
+        if self.neighbor_protocol == 'masked_pairs_v1' and config.mode != 'static':
+            raise ValueError('masked_pairs_v1 currently requires static sampling')
         self.last_step = -1
         self.revision = 0
         self._owner = object()
@@ -229,7 +234,7 @@ class BiasRuntime:
         """
         return self._evaluate(positions, cell, side_array, step=step, check_inputs=False)
 
-    def _evaluate(self, positions, cell, side_array, *, step, check_inputs):
+    def _evaluate(self, positions, cell, side_array, *, step, check_inputs, pair_mask=None, pair_count=None):
         step = self.last_step + 1 if step is None else step
         if type(step) is not int or step < 0:
             raise ValueError("step must be a nonnegative integer")
@@ -247,11 +252,25 @@ class BiasRuntime:
             raise ValueError("neighbor index out of bounds")
         if side_array.shape[0] > n_atoms * self.config.max_neighbors:
             raise OverflowError("edge capacity exceeded")
-        if check_inputs and side_array.numel() and torch.bincount(side_array[:, 0], minlength=n_atoms).max().item() > self.config.max_neighbors:
-            raise OverflowError("per-atom neighbor capacity exceeded")
         if self._deposits(step) and self.state["saved_cv_nums"].item() >= self.config.history_capacity:
             raise OverflowError("MetaD history capacity exhausted; no hills were discarded")
         inputs = dict(self.state)
+        if self.neighbor_protocol == 'masked_pairs_v1':
+            capacity = n_atoms*self.config.max_neighbors
+            if (side_array.shape != (capacity, 2) or pair_mask is None or pair_count is None
+                    or pair_mask.shape != (capacity,) or pair_mask.dtype != torch.bool
+                    or pair_count.shape != () or pair_count.dtype != torch.int64
+                    or pair_mask.device != positions.device or pair_count.device != positions.device):
+                raise ValueError('Invalid masked_pairs_v1 packet')
+            if check_inputs:
+                expected = torch.arange(capacity, device=positions.device) < pair_count
+                if not bool((pair_count >= 0) & (pair_count <= capacity)) or not torch.equal(expected, pair_mask):
+                    raise ValueError('Masked pair count/prefix mismatch')
+            inputs.update(pair_mask=pair_mask, pair_count=pair_count)
+        elif pair_mask is not None or pair_count is not None:
+            raise ValueError('Legacy model does not accept masked pairs')
+        if check_inputs and side_array.numel() and torch.bincount(side_array[:, 0] if pair_mask is None else side_array[pair_mask, 0], minlength=n_atoms).max().item() > self.config.max_neighbors:
+            raise OverflowError("per-atom neighbor capacity exceeded")
         inputs.update(positions=positions.contiguous(), cell=cell.contiguous(), side_array=side_array.contiguous())
         if self.config.mode == "opes":
             inputs["opes_step"] = torch.tensor(step, dtype=torch.int64, device=positions.device)
@@ -276,6 +295,14 @@ class BiasRuntime:
         if self.config.mode == "opes":
             self._validate_state({key: values[key] for key in OPES_STATE_NAMES})
         return BiasEvaluation(self._owner, self.revision, step, values)
+
+    def evaluate_masked(self, positions, cell, pairs, mask, count, *, step=None):
+        return self._evaluate(positions, cell, pairs, step=step, check_inputs=True,
+                              pair_mask=mask, pair_count=count)
+
+    def _evaluate_masked_prevalidated(self, positions, cell, pairs, mask, count, *, step=None):
+        return self._evaluate(positions, cell, pairs, step=step, check_inputs=False,
+                              pair_mask=mask, pair_count=count)
 
     def commit(self, evaluation: BiasEvaluation):
         if evaluation.owner is not self._owner or evaluation.revision != self.revision:
@@ -303,9 +330,12 @@ class BiasRuntime:
     def state_dict(self):
         return {"schema": "pygas-runtime-v1", "fingerprint": self.fingerprint,
                 "last_step": self.last_step, "revision": self.revision,
+                "neighbor_protocol": self.neighbor_protocol,
                 "state": _clone(self.state, "cpu"), "current": _clone(self.current, "cpu")}
 
     def load_state_dict(self, payload):
+        if payload.get("neighbor_protocol", "pairs_v1") != self.neighbor_protocol:
+            raise ValueError("checkpoint neighbor protocol mismatch")
         if payload.get("schema") != "pygas-runtime-v1" or payload.get("fingerprint") != self.fingerprint:
             raise ValueError("runtime checkpoint/model/configuration mismatch")
         state = _clone(payload["state"], self.device)
