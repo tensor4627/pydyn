@@ -45,7 +45,7 @@
 ## Testing
 
 - Benchmark reference switches must use plain callables that do not retain arguments; recording mocks can keep historical device arrays alive and distort memory/allocation timings.
-- Revision benchmarks must verify the imported package root. Reuse untracked compiled extensions across checkouts only after checking their corresponding sources match, and record library hashes. Measure combined gains directly; do not add percentages from separate optimization rounds. Report component gains separately from complete-step measurements; median shifts within between-run variation are not confirmed throughput improvements.
+- Revision benchmarks must verify the imported package root. Restoring source files with older timestamps can leave incremental-build binaries stale; use a fresh build directory or force recompilation before recording source/library provenance. Reuse untracked compiled extensions across checkouts only after checking their corresponding sources match, and record library hashes. Measure combined gains directly; do not add percentages from separate optimization rounds. Report component gains separately from complete-step measurements; median shifts within between-run variation are not confirmed throughput improvements.
 
 - Real HotPP integration checks run as standalone scripts under
   `tests/gpu_checks/`: the shared pytest fixtures mock Torch. Compare identical
@@ -171,3 +171,7 @@
 - Fixed-spin `magnetic_moment` means dimensionless normalized magnetization.
   Spin NPT temperature reuses the extension's direction-based estimator and
   zero-denominator handling.
+
+- Native prepared chain loops retain fourth-order times, current-state kinetic recomputation and the exact CuPy sum per atomic substep. Compile kinetic pow/division with CuPy-compatible default FMA flags separately from non-FMA chain recurrences. Validate all current arrays before mutation, own scratch per call/current stream, preserve validation and custom helper overrides, and invalidate plans when helper identities or weights change. Whole barostat loops may use one kernel; do not carry atomic kinetic energy between substeps. Verify actual chain calls and compare against the affine-only baseline using test tooling.
+
+- Native thermostat scale/next-terms fusion must round and publish updated FP64 momenta before pow/division and preserve the separate CuPy sum on every substep; never replace it with scalar kinetic rescaling across substeps. Fused physical-plus-kinetic virial addition precedes component extraction with the original rounding; defer only built-in pure component extraction, preserving custom callback order and unsupported-storage fallback. Benchmark cumulative variants against a frozen pre-change source/binary on one GPU.

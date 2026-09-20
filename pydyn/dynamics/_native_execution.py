@@ -52,4 +52,5 @@ def remaining_nodes(sim, executor):
             momentum._apply_forces(state,context,dt,forces)
         else:
             state.p=result
-    return {5:box,6:second_momentum}
+    from ._native_chains import compile_nodes
+    return {5:box,6:second_momentum,**compile_nodes(sim,load_native())}

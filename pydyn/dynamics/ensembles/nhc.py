@@ -562,3 +562,16 @@ class TSPINNoseHooverChainThermostatOp(_NoseHooverChainKernel):
             reference_target_temp=context.target_temp,
             spin_dof=dof,
         )
+
+# Capture original specialization methods when classes are defined, so prepared
+# native dispatch cannot silently bypass later class/instance overrides.
+_NATIVE_CHAIN_METHOD_NAMES = (
+    'apply', '_integrate_step', '_integrate_p_eta_j', '_integrate_p_xi_j',
+    '_twice_kinetic_energy', '_scale_momenta', '_degrees_of_freedom',
+    '_make_extension', '_validate_target_temperature', '_validate_runtime_domain',
+    '_validate_chain_structure',
+)
+_NATIVE_CHAIN_ORIGINALS = {
+    cls: {name: getattr(cls, name, None) for name in _NATIVE_CHAIN_METHOD_NAMES}
+    for cls in (NoseHooverChainThermostatOp, MTTKNPTBarostatOp)
+}

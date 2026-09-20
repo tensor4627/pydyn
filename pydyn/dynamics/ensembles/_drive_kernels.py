@@ -8,7 +8,7 @@ from .barostat import BarostatConfig, CELL_COMPONENTS, COUPLING_COMPONENTS
 _update = cp.RawKernel(r'''extern "C" __global__ void box_drive(
  const double* total, const double* kinetic, const double* gradient,
  const double* volume, double* p, int active, int coupled, long long n,
- double dt, int dynamic, double tx, double ty, double tz,
+ double dt, int dynamic, int physical, double tx, double ty, double tz,
  double txy, double txz, double tyz) {
  const int rows[6]={0,1,2,0,0,1}, cols[6]={0,1,2,1,2,2};
  const double target[6]={tx,ty,tz,txy,txz,tyz};
@@ -20,7 +20,9 @@ _update = cp.RawKernel(r'''extern "C" __global__ void box_drive(
  if(normals) correction /= (double)(normals*n);
  for(int k=0;k<6;++k) if(active & (1<<k)) {
    int a=3*rows[k]+cols[k], b=3*cols[k]+rows[k];
-   double d=k<3 ? total[a] : 0.5*(total[a]+total[b]);
+   double va = physical ? total[a] + kinetic[a] : total[a];
+   double vb = physical ? total[b] + kinetic[b] : total[b];
+   double d=k<3 ? va : 0.5*(va+vb);
    double external=dynamic ? volume[0]*target[k] :
        (k<3 ? gradient[a] : 0.5*(gradient[a]+gradient[b]));
    d -= external;
@@ -40,15 +42,25 @@ _update = cp.RawKernel(r'''extern "C" __global__ void box_drive(
 }''', 'box_drive', options=('--fmad=false',))
 
 
+_COMPONENT_VALUES = BarostatConfig.component_values
+_COUPLED_VALUES = BarostatConfig.coupled_values
+
+
+def builtin_components(config):
+    return (type(config) is BarostatConfig
+            and getattr(config.component_values, '__func__', None) is _COMPONENT_VALUES
+            and getattr(config.coupled_values, '__func__', None) is _COUPLED_VALUES)
+
+
 def update(config, total, kinetic, box_p, n, dt, *, gradient=None, volume=None,
-           target=None):
+           target=None, physical=False):
     """Return False without writes for unsupported configuration or storage.
 
-    Total virial, kinetic virial and external work/volume use existing callers'
-    arithmetic. This kernel only replaces component arithmetic and packing.
+    With physical=True the first tensor is physical virial. Its elementwise
+    addition to kinetic virial precedes component extraction, without FMA.
+    The default accepts an already-added total for reference callers.
     """
-    if (type(config) is not BarostatConfig or n < 1
-            or {'component_values','coupled_values'} & vars(config).keys()
+    if (not builtin_components(config) or n < 1
             or config.components != tuple(c for c in CELL_COMPONENTS if c in config.components)
             or not config.components or config.couple not in COUPLING_COMPONENTS):
         return False
@@ -77,5 +89,5 @@ def update(config, total, kinetic, box_p, n, dt, *, gradient=None, volume=None,
     coupling=sum(1<<CELL_COMPONENTS.index(c) for c in coupled)
     _update((1,),(1,), (total,kinetic,total if dynamic else gradient,
         volume if dynamic else total,box_p,np.int32(active),np.int32(coupling),
-        np.int64(n),np.float64(dt),np.int32(dynamic),*(np.float64(x) for x in values)))
+        np.int64(n),np.float64(dt),np.int32(dynamic),np.int32(physical),*(np.float64(x) for x in values)))
     return True

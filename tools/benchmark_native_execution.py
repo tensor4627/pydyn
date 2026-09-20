@@ -1,6 +1,6 @@
 """One fresh-process NPT + sampling benchmark; use a GPU compute node.
 
-Alternate generic/cupy/native in five independent runs per route.
+Alternate generic/cupy/affine/native in five independent runs per route.
 
 Run as python -m tools.benchmark_native_execution --help. Timings are wall times,
 not claims of kernel-only CUDA duration. Scientific inputs are explicit.
@@ -32,7 +32,7 @@ def parse_args(argv=None):
     p.add_argument('--warmup', type=int, default=20)
     p.add_argument('--steps', type=int, default=200)
     p.add_argument('--write-logs', action='store_true', help='Sampling logs at config.log_interval; default no output')
-    p.add_argument('--execution', choices=('generic','cupy','native'), default='native')
+    p.add_argument('--execution', choices=('generic','cupy','affine','native'), default='native')
     p.add_argument('--profile', action='store_true', help='Separate Python call census; never use this timing for acceptance')
     p.add_argument('--diagnostic', action='store_true', help='Synchronized inclusive/exclusive diagnostics, separate from throughput')
     p.add_argument('--result', type=Path, help='Output JSON; default OUTPUT/result.json')
@@ -112,14 +112,17 @@ def worker(a):
         preparation=None
         if mode != 'generic':
             from tools._native_execution_reference import native_path
-            with native_path(mode=='native'):
+            from tools._native_chains_reference import chain_path
+            with native_path(mode in ('affine','native')), chain_path(mode=='native'):
                 preparation=sim.prepare()
             selected=any('Native CUDA' in item for item in preparation['optimized'])
-            if selected != (mode=='native'):
+            if selected != (mode in ('affine','native')):
                 raise RuntimeError('Requested execution route unavailable: '+str(preparation))
         sim.run(a.warmup)
         synchronize()
         native_executor=getattr(sim._execution_plan,'native_executor',None)
+        chain_executors=getattr(sim._execution_plan,'chain_executors',())
+        before_chains=sum(e.call_count for e in chain_executors)
         before_launches=native_executor.launch_count if native_executor is not None else 0
         before_calls, before_builds = physical.evaluation_count, service.rebuild_count
         torch.cuda.reset_peak_memory_stats()
@@ -182,6 +185,7 @@ def worker(a):
             synchronize()
             elapsed = time.perf_counter() - start
         result = {
+            'native_chain_calls':sum(e.call_count for e in chain_executors)-before_chains,
             'native_launches':native_executor.launch_count-before_launches if native_executor is not None else 0,
             'python_profile':python_profile, 'execution':mode, 'preparation':preparation, 'path': 'candidate', 'diagnostic': a.diagnostic, 'ms_per_step': elapsed * 1000 / a.steps,
             'steps': a.steps, 'warmup': a.warmup, 'atoms': len(atoms),
@@ -194,12 +198,15 @@ def worker(a):
             'diagnostic_memory': memory if a.diagnostic else None,
             'memory_note': 'Diagnostic peak polling disabled; zero fields are not measured peaks. CuPy retained pool includes warmup; Torch allocated peak includes live initial state. Excludes native NEP allocations; do not sum as total GPU peak.',
             'sampling_config': raw, 'nep_cutoff': physical.neighbor_cutoff,
-            'device': torch.cuda.get_device_name(), 'torch': torch.__version__, 'cupy': cp.__version__,
+            'device': torch.cuda.get_device_name(),
+            'device_uuid': str(torch.cuda.get_device_properties(0).uuid), 'torch': torch.__version__, 'cupy': cp.__version__,
             'sampling_fingerprint': bias.runtime.fingerprint,
             'diagnostic_step_p95_ms': float(np.percentile(durations, 95)) * 1000 if durations else None,
             'probes': dict(probe.rows),
         }
-        if mode=='native' and result['native_launches'] != 3*a.steps:
+        if mode=='native' and result['native_chain_calls'] != 4*a.steps:
+            raise RuntimeError('Native chain executor unavailable or fell back')
+        if mode in ('affine','native') and result['native_launches'] != 3*a.steps:
             raise RuntimeError('Native executor unexpectedly fell back: '+str(result['native_launches']))
         if a.diagnostic:
             candidates = probe.rows['native_candidates']['calls']
@@ -221,7 +228,8 @@ def provenance(args):
     root=Path(__file__).resolve().parents[1]
     paths=[getattr(args,name) for name in ('structure','model','library','sampling_config','cv_model')]
     paths += [Path(__file__),root/'tools/benchmark_sampling_pairs.py']
-    paths += list((root/'pydyn/dynamics').glob('*.py'))
+    paths += list((root/'pydyn/dynamics').rglob('*.py'))
+    paths += [root/'tools/_native_chains_reference.py', root/'tools/_native_execution_reference.py']
     paths += list((root/'pydyn/dynamics/native').glob('*'))
     paths += list((root/'pydyn/dynamics').glob('*.so'))
     paths += list((root/'pydyn/neighbors').glob('*.so'))

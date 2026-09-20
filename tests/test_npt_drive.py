@@ -12,10 +12,11 @@ CONFIGS=[(('x',),'none'),(('y',),'none'),(('z',),'none'),(('x','z'),'none'),
          (('x','y','z','xy','xz','yz'),'none')]
 
 
+@pytest.mark.parametrize('physical',[False,True])
 @pytest.mark.parametrize('components,couple',CONFIGS)
 @pytest.mark.parametrize('mode',['static','dynamic'])
 @pytest.mark.parametrize('dt',[0.,.001,-.001])
-def test_drive_is_exact_component_reference(components,couple,mode,dt):
+def test_drive_is_exact_component_reference(components,couple,mode,dt,physical):
     config=BarostatConfig(components,couple,p_tau=1.)
     with cp.cuda.Stream(non_blocking=True) as stream:
         rng=np.random.default_rng(617)
@@ -27,7 +28,7 @@ def test_drive_is_exact_component_reference(components,couple,mode,dt):
         volume=cp.asarray(123.7)
         target={c:float(v) for c,v in zip(components,rng.normal(size=len(components)))}
         # Retained CuPy component arithmetic, using separate owned temporaries.
-        drives=config.component_values(total.copy())
+        drives=config.component_values(total+kinetic if physical else total.copy())
         external=config.component_values(gradient)
         for c in components:drives[c]-=external[c] if mode=='static' else volume*target[c]
         normals=config.active_normal_components
@@ -38,7 +39,7 @@ def test_drive_is_exact_component_reference(components,couple,mode,dt):
         drives=config.coupled_values(drives)
         expected+=dt*cp.asarray([drives[c] for c in components])
         options={'gradient':gradient} if mode=='static' else {'volume':volume,'target':target}
-        assert kernels.update(config,total,kinetic,p,17,dt,**options)
+        assert kernels.update(config,total,kinetic,p,17,dt,physical=physical,**options)
         cp.testing.assert_array_equal(p,expected)
         for a,b in zip([total,kinetic,gradient],original):cp.testing.assert_array_equal(a,b)
         stream.synchronize()
@@ -87,3 +88,14 @@ def test_drive_reference_trajectory_with_external_work_and_schedule(mode):
         for name in fields:
             cp.testing.assert_allclose(getattr(fast.state.get_extension(descriptor),name),
                 getattr(reference.state.get_extension(descriptor),name),rtol=1e-11,atol=1e-11)
+
+
+def test_class_component_override_retains_fallback(monkeypatch):
+    original = BarostatConfig.component_values
+    monkeypatch.setattr(BarostatConfig, 'component_values', lambda self, value: original(self, value))
+    config = BarostatConfig.iso(1.)
+    assert not kernels.builtin_components(config)
+    p = cp.ones(3)
+    assert not kernels.update(config, cp.eye(3), cp.eye(3), p, 3, .001,
+                              gradient=cp.eye(3), physical=True)
+    cp.testing.assert_array_equal(p, cp.ones(3))

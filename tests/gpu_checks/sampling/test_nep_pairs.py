@@ -109,6 +109,10 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
     if ensemble == 'npt' and load_native() is not None:
         assert any('Native CUDA' in item for item in report['optimized'])
     prepared[0].run(4)
+    if ensemble == 'npt' and hasattr(load_native(), 'ChainExecutor'):
+        executors = prepared[0]._execution_plan.chain_executors
+        assert len(executors) == 4
+        assert all(executor.call_count == 4 for executor in executors)
     compare(fast, prepared)
     from tools._native_execution_reference import native_path
     cupy_prepared = make()

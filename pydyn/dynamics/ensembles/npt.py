@@ -128,24 +128,34 @@ class BoxMomentumOp(Operator):
         """
         results = self.force_evaluator.compute(state, context, properties=[VIRIAL])
         kinetic_virial = state.kinetic_virial
-        total_virial = results[VIRIAL] + kinetic_virial
-        drives = self.config.component_values(total_virial)
+        physical_input = _drive_kernels.builtin_components(self.config)
+        if physical_input:
+            drive_input = results[VIRIAL]
+        else:
+            # Preserve custom component callbacks and their original ordering.
+            drive_input = results[VIRIAL] + kinetic_virial
+            drives = self.config.component_values(drive_input)
         barostat = state.get_extension("mttk_barostat", required=True)
         work = barostat.static_external_work()
         if context.target_stress_is_static and work is not None:
             gradient_tensor = external_work_gradient_tensor(work, state.box)
-            if _drive_kernels.update(self.config, total_virial, kinetic_virial,
-                    barostat.box_p, state.N, dt, gradient=gradient_tensor):
+            if _drive_kernels.update(self.config, drive_input, kinetic_virial,
+                    barostat.box_p, state.N, dt, gradient=gradient_tensor,
+                    physical=physical_input):
                 return
+            if physical_input:
+                drives = self.config.component_values(drive_input + kinetic_virial)
             external_gradient = self.config.component_values(gradient_tensor)
             for component in self.config.components:
                 drives[component] -= external_gradient[component]
         else:
             volume = state.volume
-            if _drive_kernels.update(self.config, total_virial, kinetic_virial,
+            if _drive_kernels.update(self.config, drive_input, kinetic_virial,
                     barostat.box_p, state.N, dt, volume=volume,
-                    target=context.target_stress):
+                    target=context.target_stress, physical=physical_input):
                 return
+            if physical_input:
+                drives = self.config.component_values(drive_input + kinetic_virial)
             for component in self.config.components:
                 drives[component] -= volume * context.target_stress[component]
 

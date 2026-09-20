@@ -58,7 +58,9 @@ public:
         return out;
     }
 };
+void bind_chains(py::module_&);
 PYBIND11_MODULE(_native_npt,m) {
+    bind_chains(m);
     py::class_<Executor>(m,"Executor")
       .def(py::init<int64_t,const std::vector<int>&,double,double>())
       .def_property_readonly("launch_count", &Executor::launch_count)

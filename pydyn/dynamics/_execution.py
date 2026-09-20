@@ -74,13 +74,15 @@ def trusted_evaluator(evaluator):
 
 
 def signature(sim):
+    from .ensembles.nhc import _NATIVE_CHAIN_METHOD_NAMES, FOURTH_ORDER_COEFFS
     ops = sim.ensemble.op_list
-    return (id(sim.ensemble), id(function(sim.ensemble.step)), sim.dt,
+    return (id(sim.ensemble), id(function(sim.ensemble.step)), sim.dt, tuple(FOURTH_ORDER_COEFFS),
             id(function(sim.context.resolve)),
             plan_signature(ops), tuple((id(function(op.apply)), id(function(getattr(op, '_apply_forces', None))),
                 evaluator_key(getattr(op, 'force_evaluator', None)),
+                tuple(id(function(getattr(op,name,None))) for name in _NATIVE_CHAIN_METHOD_NAMES),
                 tuple((k, configuration(getattr(op, k, None))) for k in
-                      ('config', 't_tau', 'tchain', 'tloop', 'pchain', 'ploop')))
+                      ('config', 't_tau', 'tchain', 'tloop', 'pchain', 'ploop', 'thermostat_descriptor')))
                 for op, _ in ops),
             tuple(callback_key(h) for h in sim.hooks),
             tuple(callback_key(u) for u in sim.updaters),
@@ -99,6 +101,9 @@ def trusted_hook(hook):
 
 def trusted_operator(op):
     from .ensembles import npt, nhc, base
+    if type(op) in nhc._NATIVE_CHAIN_ORIGINALS:
+        if any(function(getattr(op,name,None)) is not original for name,original in nhc._NATIVE_CHAIN_ORIGINALS[type(op)].items()):
+            return False
     return type(op) in (npt.BoxMomentumOp, npt.MomentumOp, npt.PositionOp, npt.BoxOp,
                        nhc.MTTKNPTBarostatOp, nhc.NoseHooverChainThermostatOp,
                        base.PositionOp, base.MomentumOp) and 'apply' not in vars(op)
@@ -165,6 +170,9 @@ class ExecutionPlan:
         fused = compile_fragment(sim)
         self.native_executor = getattr(fused, "native_executor", None)
         native_nodes = getattr(fused, "native_nodes", {})
+        self.chain_executors = tuple(node.chain_executor for node in native_nodes.values() if hasattr(node,"chain_executor"))
+        if self.chain_executors:
+            self.optimized.append("Native complete NPT thermostat/barostat chain loops")
         if native_nodes:
             self.optimized.append("Native CUDA NPT affine executor (momentum/position, box, momentum)")
         elif fused is not None:
