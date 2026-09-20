@@ -8,3 +8,4 @@ struct FlowConfig {
 };
 void launch_flow(const FlowConfig&, int, const double*, const double*, const double*,
                  const double*, const double*, const double*, double*, double*, cudaStream_t);
+void launch_parameters(double*,double*,double*,double,double,double,const double*,cudaStream_t);

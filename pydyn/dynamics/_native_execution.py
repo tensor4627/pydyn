@@ -54,3 +54,22 @@ def remaining_nodes(sim, executor):
             state.p=result
     from ._native_chains import compile_nodes
     return {5:box,6:second_momentum,**compile_nodes(sim,load_native())}
+
+
+class ResidentAffine:
+    """Same native arithmetic, writing only backend-owned state arrays."""
+    def __init__(self, executor):
+        self.executor = executor
+
+    @property
+    def launch_count(self):
+        return self.executor.launch_count
+
+    def flow(self, state, chain, forces):
+        return self.executor.flow_into(state, chain, forces)
+
+    def box(self, state, chain):
+        return self.executor.box_into(state, chain)
+
+    def momentum(self, state, chain, forces):
+        return self.executor.momentum_into(state, chain, forces)

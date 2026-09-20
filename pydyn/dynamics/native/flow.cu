@@ -49,3 +49,14 @@ void launch_flow(const FlowConfig& cfg, int mode, const double* x, const double*
     auto error = cudaGetLastError();
     if (error != cudaSuccess) throw std::runtime_error(std::string("Native NPT launch: ")+cudaGetErrorString(error));
 }
+
+struct RuntimeParameters {double t[6];};
+__global__ void resident_parameters(double* first,double* second,double* stress,double dof,double kt,double units,RuntimeParameters p) {
+    first[0]=second[0]=dof;first[1]=second[1]=kt;first[2]=second[2]=units;
+    for(int i=0;i<6;++i)stress[i]=p.t[i];
+}
+void launch_parameters(double* a,double* b,double* stress,double dof,double kt,double units,const double* values,cudaStream_t stream) {
+    RuntimeParameters p;for(int i=0;i<6;++i)p.t[i]=values[i];
+    resident_parameters<<<1,1,0,stream>>>(a,b,stress,dof,kt,units,p);
+    auto status=cudaGetLastError();if(status!=cudaSuccess)throw std::runtime_error(cudaGetErrorString(status));
+}

@@ -151,6 +151,9 @@ def compile_executor(nodes, validate):
 
 class ExecutionPlan:
     def __init__(self, sim, *, backend="auto"):
+        self.resident_state = None
+        self.resident_execution = None
+        self.execution_type = "fallback"
         self.backend = "auto"
         self.captured = []
         self.buffer_bytes = 0
@@ -171,15 +174,18 @@ class ExecutionPlan:
             return
         planned = compile_force_plan(sim.ensemble.op_list)
         from ._npt_fusion import compile_fragment
-        fused = compile_fragment(sim)
+        fused = compile_fragment(sim, resident=True) if backend == "device" else compile_fragment(sim)
         self.native_executor = getattr(fused, "native_executor", None)
         native_nodes = getattr(fused, "native_nodes", {})
-        if backend == "device":
+        if backend == "device" and self.native_executor is not None:
+            from ._resident_state import ResidentState
+            self.resident_state = ResidentState(sim.state)
+            self.execution_type = "hybrid"
             from ._device_execution import compile_nodes
             replacements, self.device_executors = compile_nodes(sim, native_nodes)
             native_nodes.update(replacements)
             self.captured = [e.label for e in self.device_executors]
-            self.buffer_bytes = sum(e.buffer_bytes for e in self.device_executors)
+            self.buffer_bytes = self.resident_state.buffer_bytes + sum(e.buffer_bytes for e in self.device_executors)
             self.backend = "device" if self.captured else "auto"
             if not self.captured:
                 self.fallbacks.append("Device graphs require supported built-in native NPT chains")
@@ -227,6 +233,12 @@ class ExecutionPlan:
     def validate(self):
         if signature(self.sim) != self.expected:
             raise RuntimeError('Prepared simulation structure/layout changed; call prepare() again')
+        if self.resident_state is not None:
+            if self.sim.state is not self.resident_state.state:
+                raise RuntimeError("Prepared state object changed; call prepare() again")
+            self.resident_state.rebind()
+        if self.resident_execution is not None:
+            self.resident_execution.validate()
 
     def execute(self, state, context, dt):
         if self.generic:

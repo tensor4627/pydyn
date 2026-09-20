@@ -34,7 +34,7 @@ public:
     }
     uint64_t launch_count() const { return launches; }
     py::object run(const py::object& state, const py::object& chain,
-                   const py::object& force, int mode) {
+                   const py::object& force, int mode, bool inplace=false) {
         int device;
         auto status=cudaGetDevice(&device);
         if(status!=cudaSuccess) throw std::runtime_error(cudaGetErrorString(status));
@@ -48,8 +48,8 @@ public:
             || !valid(box,cell,device) || !valid(bp,components,device)
             || !valid(w,components,device) || (mode!=0 && !valid(force,atoms,device)))
             return py::none();
-        py::object out=empty(mode==0?cell:atoms,dtype);
-        py::object out_r=mode==1?empty(atoms,dtype):py::none();
+        py::object out=inplace?(mode==0?box:p):empty(mode==0?cell:atoms,dtype);
+        py::object out_r=mode==1?(inplace?r:empty(atoms,dtype)):py::none();
         auto stream=reinterpret_cast<cudaStream_t>(py::cast<uintptr_t>(cp.attr("cuda").attr("get_current_stream")().attr("ptr")));
         launch_flow(cfg,mode,ptr(mode==0?box:p),ptr(r),mode==0?nullptr:ptr(force),
                     ptr(mass),ptr(bp),ptr(w),ptr(out),mode==1?ptr(out_r):nullptr,stream);
@@ -59,11 +59,18 @@ public:
     }
 };
 void bind_chains(py::module_&);
+void bind_capture_blas(py::module_&);
+void bind_device_graph(py::module_&);
 PYBIND11_MODULE(_native_npt,m) {
     bind_chains(m);
+    bind_capture_blas(m);
+    bind_device_graph(m);
     py::class_<Executor>(m,"Executor")
       .def(py::init<int64_t,const std::vector<int>&,double,double>())
       .def_property_readonly("launch_count", &Executor::launch_count)
+      .def("flow_into",[](Executor& e,py::object s,py::object b,py::object f){return e.run(s,b,f,1,true);})
+      .def("box_into",[](Executor& e,py::object s,py::object b){return e.run(s,b,py::none(),0,true);})
+      .def("momentum_into",[](Executor& e,py::object s,py::object b,py::object f){return e.run(s,b,f,2,true);})
       .def("flow",[](Executor& e,py::object s,py::object b,py::object f){return e.run(s,b,f,1);})
       .def("box",[](Executor& e,py::object s,py::object b){return e.run(s,b,py::none(),0);})
       .def("momentum",[](Executor& e,py::object s,py::object b,py::object f){return e.run(s,b,f,2);});

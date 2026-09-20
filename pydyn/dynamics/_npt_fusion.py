@@ -66,7 +66,7 @@ _MOMENTUM_FORCES=npt.MomentumOp._apply_forces
 _SCALES=(.5,.5,.5,.5,1.,1.,.5,.5,.5,.5)
 
 
-def compile_fragment(sim):
+def compile_fragment(sim, *, resident=False):
     from ._execution import trusted_hook, trusted_evaluator, function
     if type(sim.ensemble) is not npt.MTTKNPT:return None
     ops=sim.ensemble.op_list
@@ -94,6 +94,9 @@ def compile_fragment(sim):
             and function(ops[6][0]._apply_forces) is _MOMENTUM_FORCES
             and trusted_evaluator(ops[6][0].force_evaluator)):
         native=prepare_native(sim,config)
+        if native is not None and resident:
+            from ._native_execution import ResidentAffine
+            native=ResidentAffine(native)
     position_dt=sim.dt
     axes=tuple(np.int32(config.components.index(a) if a in config.components else -1)
                for a in ('x','y','z'))

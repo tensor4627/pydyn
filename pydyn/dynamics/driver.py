@@ -213,17 +213,41 @@ class Simulation:
         if backend not in ("auto", "device"):
             raise ValueError("backend must be auto or device")
         start = time.perf_counter()
+        previous = self._execution_plan
+        if previous is not None and getattr(previous, 'resident_state', None) is not None:
+            native = getattr(previous, 'resident_execution', None)
+            if native is not None and not self._failed:
+                try:
+                    previous.validate()
+                except RuntimeError:
+                    pass  # Structural edits may be cleared/reprepared, never replayed.
+                else:
+                    try:
+                        native.publish_boundary()
+                    except BaseException as error:
+                        self._hook_error(error)
+                        raise
+            previous.resident_state.close()
         self._execution_plan = None
         if not optimize:
             return {'optimized': [], 'fallbacks': [], 'backend': 'generic', 'captured': [],
+                    'execution_type': 'fallback', 'native_fragments': [], 'python_boundaries': [], 'readback_boundaries': [],
                     'buffer_bytes': 0, 'prepare_seconds': time.perf_counter()-start}
         self.initialize()
         from ._execution import ExecutionPlan
         plan = ExecutionPlan(self, backend=backend)
         self._execution_plan = plan
         return {'optimized': list(plan.optimized), 'fallbacks': list(plan.fallbacks),
-                'backend': plan.backend, 'captured': list(plan.captured),
+                'backend': plan.backend, 'execution_type': getattr(plan, 'execution_type', 'fallback'),
+                'native_fragments': (['NPT integration','shared neighbors','NEP candidate CSR','static umbrella','commit']
+                                     if getattr(plan,'resident_execution',None) is not None else list(plan.captured)),
+                'python_boundaries': (['public run/step','observers and output events']
+                                      if getattr(plan,'resident_execution',None) is not None else ['per-step Python dispatch']),
+                'readback_boundaries': (['neighbor validity/rebuild/allocation','NEP allocation status','sampling output and commit validation']
+                                        if getattr(plan,'resident_execution',None) is not None else ['existing provider checks']),
+                'captured': list(plan.captured),
                 'buffer_bytes': plan.buffer_bytes,
+                'buffer_bytes_scope': 'Resident CuPy storage and captured CuPy pools only; excludes Torch graph pools, candidate buffers, NEP allocations and driver graph metadata. Use allocation traces for peak memory.',
                 'prepare_seconds': time.perf_counter()-start}
 
     def step(self) -> None:
@@ -233,7 +257,11 @@ class Simulation:
         if self._execution_plan is not None and not self._prepared_run_depth:
             self._execution_plan.validate()
         try:
-            self._step()
+            native = getattr(self._execution_plan, "resident_execution", None)
+            if native is not None:
+                native.run(1)
+            else:
+                self._step()
         except BaseException as error:
             self._hook_error(error)
             raise
@@ -328,8 +356,18 @@ class Simulation:
         self._prepared_run_depth += 1
         try:
             try:
-                for _ in range(nsteps):
-                    self.step()
+                native = getattr(self._execution_plan, "resident_execution", None)
+                if native is not None:
+                    if self._failed:
+                        raise RuntimeError("Failed hooked simulation requires a fresh checkpoint restore")
+                    try:
+                        native.run(nsteps)
+                    except BaseException as error:
+                        self._hook_error(error)
+                        raise
+                else:
+                    for _ in range(nsteps):
+                        self.step()
             except BaseException:
                 if end_run is not None:
                     try:
