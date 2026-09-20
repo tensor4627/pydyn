@@ -148,6 +148,7 @@ def load_checkpoint(sim, bias, path, *, physical_id):
         restored.register_extension(_EXTENSIONS[name](**_gpu(values)), name=name)
     bias._check_geometry(restored)
     bias.runtime.load_state_dict(sampling)
+    sim._execution_plan = None
     sim.state, sim.step_count, sim.time = restored, md["step"], md["time"]
     bias._restore_p = restored.p.copy()
     return sim

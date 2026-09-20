@@ -7,6 +7,7 @@ with configurable ensembles, initializers, and observers.
 
 from typing import List, Optional, Any
 import inspect
+import time
 
 from ..forces.cache import normalize_fields
 
@@ -90,12 +91,18 @@ class Simulation:
         self._failed = False
 
         self._initialized: bool = False
+        self._execution_plan = None
+        self._prepared_run_depth = 0
 
     def _call_hooks(self, method, *args):
         for hook in self.hooks:
             callback = getattr(hook, method, None)
             if callback is not None:
                 callback(*args)
+                if self._execution_plan is not None:
+                    from ._execution import trusted_hook
+                    if not trusted_hook(hook):
+                        self._execution_plan.validate()
 
     def _hook_error(self, error):
         if self.hooks and not self._failed:
@@ -189,10 +196,29 @@ class Simulation:
 
         self._initialized = True
 
+    def prepare(self, optimize=True):
+        """Explicitly prepare instance-local dispatch without advancing dynamics.
+
+        Structural edits require another prepare(). Runtime arrays remain inputs;
+        optimized execution retains exact provider checks and lifecycle ordering.
+        """
+        start = time.perf_counter()
+        self._execution_plan = None
+        if not optimize:
+            return {'optimized': [], 'fallbacks': [], 'prepare_seconds': time.perf_counter()-start}
+        self.initialize()
+        from ._execution import ExecutionPlan
+        plan = ExecutionPlan(self)
+        self._execution_plan = plan
+        return {'optimized': list(plan.optimized), 'fallbacks': list(plan.fallbacks),
+                'prepare_seconds': time.perf_counter()-start}
+
     def step(self) -> None:
         """Advance one full timestep, then commit hooks before observation."""
         if self._failed:
             raise RuntimeError("Failed hooked simulation requires a fresh checkpoint restore")
+        if self._execution_plan is not None and not self._prepared_run_depth:
+            self._execution_plan.validate()
         try:
             self._step()
         except BaseException as error:
@@ -213,7 +239,9 @@ class Simulation:
 
         conditions = self._resolve_conditions()
         self._call_hooks("before_step", self)
-        if self.hooks:
+        if self._execution_plan is not None:
+            self._execution_plan.execute(self.state, conditions, self.dt)
+        elif self.hooks:
             self.ensemble.step(self.state, conditions, self.dt, hooks=self.hooks)
         else:
             self.ensemble.step(self.state, conditions, self.dt)
@@ -231,9 +259,16 @@ class Simulation:
                     pass  # Preserve the original updater error.
                 raise
             self.invalidate_caches(changed)
+            if self._execution_plan is not None:
+                self._execution_plan.validate()
 
         self._call_hooks("after_step", self)
-        notify_observers(self.observers, self)
+        if self._execution_plan is None:
+            notify_observers(self.observers, self)
+        else:
+            for observer in self.observers:
+                observer(self)
+                self._execution_plan.validate()
 
     def invalidate_caches(self, fields=None):
         """Notify caches after external writes; None denotes unknown changes."""
@@ -265,23 +300,31 @@ class Simulation:
         Args:
             nsteps: Number of timesteps to simulate. / 要模拟的时间步数。
         """
+        if self._execution_plan is not None:
+            self._execution_plan.validate()
         begin_run = getattr(self.ensemble, "begin_run", None)
         end_run = getattr(self.ensemble, "end_run", None)
         if begin_run is not None:
             begin_run()
+            if self._execution_plan is not None:
+                self._execution_plan.validate()
+        self._prepared_run_depth += 1
         try:
-            for _ in range(nsteps):
-                self.step()
-        except BaseException:
-            if end_run is not None:
-                try:
+            try:
+                for _ in range(nsteps):
+                    self.step()
+            except BaseException:
+                if end_run is not None:
+                    try:
+                        end_run()
+                    except Exception:
+                        pass  # Preserve the integration error after flushing checks.
+                raise
+            else:
+                if end_run is not None:
                     end_run()
-                except Exception:
-                    pass  # Preserve the integration error after flushing checks.
-            raise
-        else:
-            if end_run is not None:
-                end_run()
+        finally:
+            self._prepared_run_depth -= 1
 
     def finalize(self) -> None:
         """Finalize the simulation.
