@@ -27,6 +27,7 @@ include = ["pydyn*"]
 pydyn-sampling = "pydyn.sampling.entrypoints.cli:main"
 
 [tool.setuptools.package-data]
+"pydyn.dynamics" = ["native/CMakeLists.txt", "native/*.h", "native/*.cpp", "native/*.cu"]
 "pydyn.sampling" = ["upstream.json", "integration_origin.json", "upstream_docs/*.md", "upstream_docs/manual/*.md", "agents/skills/*/SKILL.md", "agents/skills/*/agents/*.yaml", "agents/skills/*/scripts/*.py", "agents/skills/*/assets/*.py", "agents/skills/*/references/*.md"]
 "pydyn.sampling.tools" = ["cv_bias_gui/*.html"]
 

@@ -104,9 +104,18 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
         separate[0].run(4)
     compare(fast, old); compare(fast, strict); compare(fast, separate)
     prepared = make()
-    prepared[0].prepare()
+    report = prepared[0].prepare()
+    from pydyn.dynamics._native_execution import load_native
+    if ensemble == 'npt' and load_native() is not None:
+        assert any('Native CUDA' in item for item in report['optimized'])
     prepared[0].run(4)
     compare(fast, prepared)
+    from tools._native_execution_reference import native_path
+    cupy_prepared = make()
+    with native_path(False):
+        cupy_prepared[0].prepare()
+    cupy_prepared[0].run(4)
+    compare(fast, cupy_prepared)
     from tools._prepared_runtime_reference import runtime_path
     interpreted = make()
     with runtime_path('reference'):
@@ -202,6 +211,8 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
         mask_pairs[0].run(2)
     compare(fast, mask_pairs)
     prepared[0].run(2)
+    cupy_prepared[0].run(2)
+    compare(fast, cupy_prepared)
     interpreted[0].run(2)
     compare(fast, interpreted)
     planned[0].run(2)

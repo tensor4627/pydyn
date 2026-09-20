@@ -129,6 +129,8 @@
 - Generated prepared call sequences bind only internally generated numeric names, never user source text. Preserve request context entry/exit, exception unwinding, opaque validation and callback order; empty requests need no context manager. Bound request-method changes invalidate plans. Keep a bounded interpreted fallback and frozen interpreter/fragment references in tooling. Precompute only static kernel arguments; retain current-array and returned-force checks before launch.
 - Prepared NPT momentum/position fusion is restricted to the exact built-in normal-only sequence and supported FP64 storage/providers/hooks. Preserve ordered arithmetic, original time coefficients, units, MTK correction, current stream and owned outputs. Fallback after obtaining a force packet must consume that packet without a second force evaluation. Compare generic, plan-only and fused complete steps independently; keep fusion-disable switches in tooling.
 
+- Native prepared affine executors validate current arrays before allocation/launch, own outputs, preserve separate geometry publication and request scopes, and use the current CuPy stream. Fuse coefficient preparation only with identical ordered FP64 arithmetic and disabled FMA. Missing optional binaries retain CuPy; installed broken binaries raise. Keep actual launch counters separate from checkpoint/scientific state and benchmark native selection against the preceding CuPy route.
+
 - Fused chain kernels preserve fourth-order weights, subloops, dummy endpoints,
   operator order and device-owned checkpoint state. Keep the reference recurrence
   for unsupported layouts and numerical regression; do not drop validation or

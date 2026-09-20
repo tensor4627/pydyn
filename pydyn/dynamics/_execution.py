@@ -163,13 +163,19 @@ class ExecutionPlan:
         planned = compile_force_plan(sim.ensemble.op_list)
         from ._npt_fusion import compile_fragment
         fused = compile_fragment(sim)
+        self.native_executor = getattr(fused, "native_executor", None)
+        native_nodes = getattr(fused, "native_nodes", {})
+        if native_nodes:
+            self.optimized.append("Native CUDA NPT affine executor (momentum/position, box, momentum)")
+        elif fused is not None:
+            self.fallbacks.append("Native NPT extension unavailable or fragment unsupported: CuPy fusion retained")
         index = 0
         while index < len(planned):
             op, scale = sim.ensemble.op_list[index]
             changed = getattr(op, 'modifies', None)
             geometry = frozenset({'r', 'box'} if changed is None else {'r', 'box'}.intersection(changed))
             count = 1
-            apply = op.apply
+            apply = native_nodes.get(index, op.apply)
             if fused is not None and index == 3:
                 apply = fused
                 geometry = frozenset({'r'})

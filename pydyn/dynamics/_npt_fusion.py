@@ -88,6 +88,12 @@ def compile_fragment(sim):
     chain=SimpleNamespace(box_p=cp.zeros_like(barostat.box_p),W=cp.ones_like(barostat.W))
     flow(config,dummy,chain,cp.zeros((2,3)),.001,.002)
     cp.cuda.get_current_stream().synchronize()
+    from ._native_execution import prepare_native, remaining_nodes
+    native=None
+    if (ops[5][0].config is config and ops[6][0].config is config
+            and function(ops[6][0]._apply_forces) is _MOMENTUM_FORCES
+            and trusted_evaluator(ops[6][0].force_evaluator)):
+        native=prepare_native(sim,config)
     position_dt=sim.dt
     axes=tuple(np.int32(config.components.index(a) if a in config.components else -1)
                for a in ('x','y','z'))
@@ -99,6 +105,14 @@ def compile_fragment(sim):
         chain=state.get_extension('mttk_barostat',required=True)
         result=momentum.force_evaluator.compute(state,context,properties=[FORCES])
         forces=result[FORCES]
+        if native is not None:
+            output=native.flow(state,chain,forces)
+            if output is not None:
+                state.p,state.r=output
+                return
+            momentum._apply_forces(state,context,dtp,forces)
+            position.apply(state,context,position_dt)
+            return
         # One complete current-storage check, including the returned force.
         # Static axis/count/time argument construction belongs to preparation.
         arrays=(state.r,state.p,state.m,state.box,chain.box_p,chain.W,forces)
@@ -119,4 +133,6 @@ def compile_fragment(sim):
                                       half_dt,full_dt,coefficients))
         state.p,state.r=_FLOW(state.p,state.r,forces,state.m,coefficients,
                              dtp,position_dt,Constants.e_to_mv2)
+    apply.native_executor=native
+    apply.native_nodes=remaining_nodes(sim,native) if native is not None else {}
     return apply
