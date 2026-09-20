@@ -881,3 +881,7 @@ Use `audit_contracts` from the same module package for ABI boundaries and the C+
 loader. Store reports under workspace; short engineering tests do not establish
 production stability, scientific convergence or a speedup. AOTI export retains
 upstream OPES buffer-reuse safeguards and never weakens loading checks.
+
+### Experimental device execution segments
+
+Device preparation captures complete built-in NPT thermostat substeps on a private nonblocking stream using unrelated FP64 scratch. Captured native launches read live DOF, temperature and unit parameters from a device buffer; the original CuPy reduction and substep arithmetic remain unchanged. A per-executor private memory pool retains reduction temporaries for the graph lifetime. Public arrays are validated and copied into stable private storage before replay, then written back with the original in-place ownership semantics. Stream changes wait on the last-use event before reusing scratch. Layout rejection occurs before writes; replay failures propagate without reference retries. Graphs and buffers never enter checkpoints. Existing single-launch affine and barostat fragments, physical providers, geometry notifications and sampling validation remain independent. This first milestone does not implement the proposed masked sampling protocol or remove host validation boundaries.

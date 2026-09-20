@@ -759,3 +759,5 @@ python -m tools.benchmark_sampling_pairs --structure structure.xyz --model nep.t
 时间及阻尼常数单位为 ps，压力为 GPa，温度为 K，skin/cutoff 为 Å。单 CV 静态模型的 `sampling.json` 示例为 `{"mode":"static","cv_size":1,"neighbor_rc":3.0,"max_neighbors":64,"log_interval":100}`，科学参数必须匹配实际模型。MetaD/WTMetaD 须提供 `deposit_interval` 和足以容纳预热及计时步沉积的 `history_capacity`；OPES 容量及模型参数也须匹配。初始动量按 `--seed` 和指定温度确定性生成并去除质心动量，不使用结构文件中的速度。
 
 默认预热 20 步、计时 200 步、五组配对重复，输出目录须不存在。默认不写采样日志；提供 `--write-logs` 后按配置的日志间隔输出。完整步验收使用无分项探针的区间墙钟时间；另起诊断运行记录包含/扣除子调用的阶段时间、候选 CSR 实际调用数、逐步 p95 和探针开销。诊断 p95 包含同步开销。显存字段区分采样到的设备用量、CuPy 池和 Torch 分配量，并非精确的单进程总峰值。原始报告、身份信息和 GPU 背景负载保存在忽略目录。该工具比较 PyDyn 的新旧路径，不测独立 GPUMD 的完整步性能。
+
+`Simulation.prepare(backend="device")` 显式启用实验性的 CUDA Graph 恒温链片段，仅匹配受支持的内置法向 NPT。默认 `backend="auto"` 保持现有准备路径，`prepare(False)` 清除计划。报告包含实际 `backend`、捕获片段 `captured`、拥有的缓冲区 `buffer_bytes`（不含驱动图元数据）和准备耗时。不支持的序列保留原路径并报告原因；checkpoint 不保存图，恢复后需重新准备。实验模式不保证完整步吞吐提升。
