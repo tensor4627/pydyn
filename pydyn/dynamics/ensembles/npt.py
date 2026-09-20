@@ -185,7 +185,10 @@ class MomentumOp(Operator):
         dp/dt = F - (box_p + Tr(box_p)*I/3N)/W · p
         """
         results = self.force_evaluator.compute(state, context, properties=[FORCES])
-        forces = results[FORCES]
+        self._apply_forces(state, context, dt, results[FORCES])
+
+    def _apply_forces(self, state, context, dt, forces):
+        """Apply a previously requested force packet without evaluating it again."""
         barostat = state.get_extension("mttk_barostat", required=True)
         updated = _linear_kernels.direct_evolve(self.config, barostat, state.p,
             dt, state.box, n=state.N, mode='momentum', source=forces,

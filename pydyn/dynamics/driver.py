@@ -238,6 +238,10 @@ class Simulation:
             self.initialize()
 
         conditions = self._resolve_conditions()
+        if self._execution_plan is not None:
+            from ._execution import custom_conditions
+            if custom_conditions(self.context):
+                self._execution_plan.validate()
         self._call_hooks("before_step", self)
         if self._execution_plan is not None:
             self._execution_plan.execute(self.state, conditions, self.dt)

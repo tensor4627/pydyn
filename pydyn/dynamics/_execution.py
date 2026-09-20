@@ -42,11 +42,42 @@ def callback_key(obj):
             ('apply', 'update', '__call__', 'before_step', 'after_step', 'geometry_changed')))
 
 
+def evaluator_key(evaluator):
+    if evaluator is None:
+        return None
+    registry = getattr(evaluator, 'registry', None)
+    routes = None if registry is None else (
+        id(registry), id(registry.default_model),
+        tuple((k, id(v), id(function(v.compute))) for k, v in sorted(registry._providers.items())),
+        id(function(getattr(registry.default_model, 'compute', None))))
+    return (id(evaluator), id(function(evaluator.compute)), routes,
+            id(getattr(evaluator, 'bias', None)),
+            evaluator_key(evaluator.base) if hasattr(evaluator, 'base') else None)
+
+
+def trusted_evaluator(evaluator):
+    if evaluator is None:
+        return True
+    import sys
+    from ..forces.evaluator import ForceEvaluator
+    module = sys.modules.get('pydyn.sampling.integrations.pydyn')
+    if module is not None and type(evaluator) is module.BiasedForceEvaluator:
+        return 'compute' not in vars(evaluator) and trusted_hook(evaluator.bias) and trusted_evaluator(evaluator.base)
+    if type(evaluator) is not ForceEvaluator or 'compute' in vars(evaluator):
+        return False
+    registry = evaluator.registry
+    providers = [registry.default_model, *registry._providers.values()]
+    classes = tuple(getattr(sys.modules.get('pydyn.forces.'+m), name, None) for m, name in
+                    [('nep_force','NEPForceModel'),('emt_force','EMTForceModel')])
+    return all(p is None or (type(p) in classes and 'compute' not in vars(p)) for p in providers)
+
+
 def signature(sim):
     ops = sim.ensemble.op_list
     return (id(sim.ensemble), id(function(sim.ensemble.step)), sim.dt,
             id(function(sim.context.resolve)),
-            plan_signature(ops), tuple((id(function(op.apply)),
+            plan_signature(ops), tuple((id(function(op.apply)), id(function(getattr(op, '_apply_forces', None))),
+                evaluator_key(getattr(op, 'force_evaluator', None)),
                 tuple((k, configuration(getattr(op, k, None))) for k in
                       ('config', 't_tau', 'tchain', 'tloop', 'pchain', 'ploop')))
                 for op, _ in ops),
@@ -101,7 +132,7 @@ class ExecutionPlan:
             callbacks = tuple(getattr(h, 'geometry_changed') for h in sim.hooks
                               if geometry and callable(getattr(h, 'geometry_changed', None)))
             self.nodes.append((apply, scale, planned[index].requests, geometry, callbacks,
-                               not trusted_operator(op)))
+                               not trusted_operator(op) or not trusted_evaluator(getattr(op, 'force_evaluator', None))))
             if not trusted_operator(op):
                 self.fallbacks.append(type(op).__name__ + ': opaque Python operator')
             index += count
@@ -135,3 +166,16 @@ class ExecutionPlan:
         for constraint in context.constraints:
             constraint.apply(state, context)
             self.validate()
+
+
+def custom_conditions(context):
+    from ..context import SimulationContext, TargetStress
+    from ..schedules import Constant, LinearRamp
+    if type(context) is not SimulationContext or 'resolve' in vars(context):
+        return True
+    target = context.target_stress
+    if target is None:
+        return False
+    if type(target) is not TargetStress or 'resolve' in vars(target):
+        return True
+    return any(type(s.source) not in (Constant, LinearRamp) for s in target._schedules.values())

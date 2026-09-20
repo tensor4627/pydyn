@@ -84,3 +84,46 @@ def test_run_checks_structure_once_without_callbacks():
     sim._execution_plan.validate=counted
     sim.run(3);assert len(calls)==1
     sim.step();assert len(calls)==2
+
+
+def test_custom_context_mutation_is_barrier():
+    sim=make();sim.prepare()
+    original=sim.context.resolve
+    def resolve(**kw):
+        sim.ensemble.op_list.append((PositionOp(),1.))
+        return original(**kw)
+    sim.context.resolve=resolve
+    sim.prepare()
+    with pytest.raises(RuntimeError,match='prepare'):sim.run(1)
+    assert sim.step_count==0
+
+
+def test_constraint_change_is_structural():
+    sim=make();sim.prepare()
+    sim.context.constraints.append(SimpleNamespace(apply=lambda *a:None))
+    with pytest.raises(RuntimeError,match='prepare'):sim.run(1)
+
+
+def test_force_route_change_invalidates():
+    from pydyn.forces.evaluator import ForceEvaluator
+    from pydyn.dynamics.ensembles.base import MomentumOp
+    from tests.test_force_cache import CountingForceModel
+    evaluator=ForceEvaluator.from_model(CountingForceModel())
+    sim=make([(MomentumOp(evaluator),.5),(PositionOp(),1.)]);sim.prepare()
+    evaluator.registry.default_model=CountingForceModel()
+    with pytest.raises(RuntimeError,match='prepare'):sim.run(1)
+    assert sim.step_count==0
+
+
+def test_unknown_force_provider_mutation_is_barrier():
+    from pydyn.forces.evaluator import ForceEvaluator
+    from pydyn.dynamics.ensembles.base import MomentumOp
+    from tests.test_force_cache import CountingForceModel
+    class Mutating(CountingForceModel):
+        def compute(self,*args,**kw):
+            result=super().compute(*args,**kw)
+            sim.dt=.02
+            return result
+    sim=make([(MomentumOp(ForceEvaluator.from_model(Mutating())),.5),(PositionOp(),1.)]);sim.prepare()
+    with pytest.raises(RuntimeError,match='prepare'):sim.run(1)
+    cp.testing.assert_array_equal(sim.state.r,0)
