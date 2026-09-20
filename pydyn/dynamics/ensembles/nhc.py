@@ -410,7 +410,7 @@ class _NoseHooverChainKernel(Operator):
         Q = arrays["Q"]
         if not bool(cp.all(Q > 0)):
             raise ValueError("Thermostat chain masses must be strictly positive")
-        kT_tau2 = Constants.kB * context.target_temp * self.t_tau**2
+        kT_tau2 = Constants.kB * (getattr(context, "reference_target_temp", None) or context.target_temp) * self.t_tau**2
         expected_Q = cp.zeros(self.tchain + 1, dtype=Q.dtype)
         expected_Q[0] = dof * kT_tau2
         expected_Q[1:self.tchain] = kT_tau2
@@ -488,7 +488,8 @@ class NoseHooverChainThermostatOp(_NoseHooverChainKernel):
             p_eta=p_eta,
             t_tau=self.t_tau,
             tchain=self.tchain,
-            reference_target_temp=context.target_temp,
+            reference_target_temp=(getattr(context, "reference_target_temp", None)
+                                   if getattr(context, "reference_target_temp", None) is not None else context.target_temp),
             particle_dof=dof,
         )
 

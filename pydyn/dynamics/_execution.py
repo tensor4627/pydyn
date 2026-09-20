@@ -226,6 +226,20 @@ class ExecutionPlan:
             self.optimized.append('Generated fixed operator call sequence')
         else:
             self.fallbacks.append('Large operator/request sequence: interpreted dispatch retained')
+        if self.resident_state is not None and len(self.device_executors) == 2:
+            from ._resident_execution import compile_resident
+            self.resident_execution, reason = compile_resident(sim, self)
+            if self.resident_execution is not None:
+                from ..observers import Observer
+                self.execution_type = ('hybrid' if any(type(o).__module__ != 'pydyn.observers'
+                    or '__call__' in vars(o) for o in sim.observers) else 'resident')
+                self.captured.extend(['Resident kinetic virial and pressure drive (two stages)',
+                                      'Resident NEP energy/virial reduction', 'LibTorch masked umbrella forward/forces/full virial'])
+                self.buffer_bytes += self.resident_execution.buffer_bytes
+                self.optimized.append('Native resident NPT/NEP/static-umbrella run loop')
+                self.fallbacks = []
+            else:
+                self.fallbacks.append(reason)
         self.optimized.insert(0, 'Prepared force requests and operator dispatch')
         if fused is None:
             self.fallbacks.append('NPT fusion unavailable for this sequence/configuration/hooks/storage')
