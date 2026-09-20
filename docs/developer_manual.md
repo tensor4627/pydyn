@@ -1,5 +1,14 @@
 # PyDyn Developer Manual
 
+## Prepared dynamics execution
+
+`Simulation.prepare()` builds an instance-owned plan through `pydyn.dynamics._execution`; `compile_force_plan` still only expands property requests and never certifies cache validity. Prepared nodes bind operator dispatch, existing request scopes and geometry notifications. Public run entry, direct step entry and opaque callback boundaries validate structural signatures; unsupported ensemble overrides invoke their original step method. Scalar targets and array contents remain live inputs. No persistent pointers or compiled plan state enter checkpoints.
+
+Normal-only built-in MTTK NPT may lower the first adjacent momentum/position pair into `pydyn.dynamics._npt_fusion`. One coefficient kernel and one flow kernel preserve the original half/full time coefficients, unit conversions, ordered MTK correction and FP64 arithmetic with FMA contraction disabled. Outputs own their storage. Force layout fallback uses `MomentumOp._apply_forces` with the packet already obtained, avoiding another force evaluation. Other force providers and unknown hooks remain barriers. Warmup uses scratch states only. Dynamic neighbor preparation, provider snapshots, chain evolution and bias commit remain independent.
+
+Validate prepared/generic trajectories and deposited-history cross-mode restoration at existing tolerances. Benchmark generic, prepared dispatch only and fused preparation with fresh identical initial states; disable fusion only through tooling patches. Record preparation cost separately from uninstrumented complete-step measurements and do not infer throughput gains from an isolated fragment or a median shift within dispersion. This first implementation remains explicit and experimental.
+
+
 English | [中文](developer_manual_zh.md)
 
 This manual describes the architecture and extension conventions for PyDyn.

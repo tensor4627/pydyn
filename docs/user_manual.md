@@ -1,5 +1,16 @@
 # PyDyn User Manual
 
+## Explicit preparation (experimental)
+
+Python assembly remains unchanged. After constructing a `Simulation`, call `report = sim.prepare()` before `sim.run(nsteps)` to prepare instance-local operator dispatch and supported normal-only MTTK NPT momentum/position fusion. Existing simulations remain on the generic path unless preparation is requested. `sim.prepare(optimize=False)` clears the plan.
+
+Preparation initializes an uninitialized simulation using its normal initializers and initialization callbacks. Beyond that initialization it does not advance time, change physical state or commit bias history. Kernel warmup uses unrelated temporary arrays. The returned dictionary contains `prepare_seconds`, `optimized` and `fallbacks`; fallback entries describe unsupported fragments, not failed physics checks. Preparation cost may outweigh savings for short runs.
+
+Prepared execution freezes operator order, time coefficients, timestep, provider routing, callback identities, specialization configuration and state array layouts. After changing these, call `prepare()` again; stale plans raise before continuing. Coordinates, momenta, cell, forces and supported thermodynamic target values remain runtime inputs, including exact validation of in-place geometry changes. Public `run()` validates structure at entry; standalone `step()` validates each call; opaque callback boundaries are checked again. Prefer `run(nsteps)` when measuring prepared throughput.
+
+Custom operators, ensemble overrides, shear barostats and unsupported arrays keep generic execution where needed. The first fused fragment requires built-in NEP/EMT providers (optionally wrapped by the built-in sampling bridge); arbitrary Python force providers remain checked barriers. Existing safety checks and sampling commit order are retained. Plans are not serialized: restore a checkpoint into a fresh simulation, then call `prepare()` again. This is an opt-in experimental execution mode, not a general Python JIT or a promise of native performance.
+
+
 English | [中文](user_manual_zh.md)
 
 An optional [accelerated HotPP NVE example](../examples/hotpp_optimized_nve.py)

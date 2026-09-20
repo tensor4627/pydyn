@@ -125,6 +125,9 @@
 
 ## Dynamics package boundaries
 
+- Prepared execution is explicit and instance-local. Freeze operator structure, routing, specialization and layouts; validate at public run/direct-step entry and after opaque callbacks. Runtime arrays and thermodynamic values stay live; never use a plan as evidence of geometry/cache validity. Preserve generic ensemble overrides, force request scopes, notification/commit order, and checkpoint restoration without plans. Preparation warmup must use independent scratch, never trial steps on a real trajectory.
+- Prepared NPT momentum/position fusion is restricted to the exact built-in normal-only sequence and supported FP64 storage/providers/hooks. Preserve ordered arithmetic, original time coefficients, units, MTK correction, current stream and owned outputs. Fallback after obtaining a force packet must consume that packet without a second force evaluation. Compare generic, plan-only and fused complete steps independently; keep fusion-disable switches in tooling.
+
 - Fused chain kernels preserve fourth-order weights, subloops, dummy endpoints,
   operator order and device-owned checkpoint state. Keep the reference recurrence
   for unsupported layouts and numerical regression; do not drop validation or

@@ -103,6 +103,17 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
     with geometry_path('separate'):
         separate[0].run(4)
     compare(fast, old); compare(fast, strict); compare(fast, separate)
+    prepared = make()
+    prepared[0].prepare()
+    prepared[0].run(4)
+    compare(fast, prepared)
+    planned = make()
+    from pydyn.dynamics import _npt_fusion
+    with patch.object(_npt_fusion, 'compile_fragment', new=lambda sim: None):
+        planned[0].prepare()
+    planned[0].run(4)
+    compare(fast, planned)
+
     if ensemble == 'npt':
         from pydyn.dynamics.ensembles import _linear_kernels
         spectral = make()
@@ -184,6 +195,20 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
     with compaction_path('mask'):
         mask_pairs[0].run(2)
     compare(fast, mask_pairs)
+    prepared[0].run(2)
+    planned[0].run(2)
+    compare(fast, prepared); compare(fast, planned)
+    prepared_resumed = make()
+    load_checkpoint(prepared_resumed[0], prepared_resumed[1], path, physical_id='user-nep-pairs-regression')
+    assert prepared_resumed[0]._execution_plan is None
+    prepared_resumed[0].prepare(); prepared_resumed[0].run(2)
+    compare(fast, prepared_resumed)
+    prepared_path = tmp_path / 'prepared-checkpoint'
+    save_checkpoint(prepared[0], prepared[1], prepared_path, physical_id='user-nep-pairs-regression')
+    generic_resumed = make()
+    load_checkpoint(generic_resumed[0], generic_resumed[1], prepared_path, physical_id='user-nep-pairs-regression')
+    generic_resumed[0].run(1); prepared[0].run(1)
+    compare(prepared, generic_resumed)
     pairs_resumed = make()
     load_checkpoint(pairs_resumed[0], pairs_resumed[1], path, physical_id='user-nep-pairs-regression')
     with compaction_path('mask'):
