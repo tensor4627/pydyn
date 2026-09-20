@@ -107,6 +107,12 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
     prepared[0].prepare()
     prepared[0].run(4)
     compare(fast, prepared)
+    from tools._prepared_runtime_reference import runtime_path
+    interpreted = make()
+    with runtime_path('reference'):
+        interpreted[0].prepare()
+    interpreted[0].run(4)
+    compare(fast, interpreted)
     planned = make()
     from pydyn.dynamics import _npt_fusion
     with patch.object(_npt_fusion, 'compile_fragment', new=lambda sim: None):
@@ -196,6 +202,8 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
         mask_pairs[0].run(2)
     compare(fast, mask_pairs)
     prepared[0].run(2)
+    interpreted[0].run(2)
+    compare(fast, interpreted)
     planned[0].run(2)
     compare(fast, prepared); compare(fast, planned)
     prepared_resumed = make()

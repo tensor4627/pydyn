@@ -50,7 +50,8 @@ def evaluator_key(evaluator):
         id(registry), id(registry.default_model),
         tuple((k, id(v), id(function(v.compute))) for k, v in sorted(registry._providers.items())),
         id(function(getattr(registry.default_model, 'compute', None))))
-    return (id(evaluator), id(function(evaluator.compute)), routes,
+    return (id(evaluator), id(function(evaluator.compute)),
+            id(function(getattr(evaluator, 'planned_requests', None))), routes,
             id(getattr(evaluator, 'bias', None)),
             evaluator_key(evaluator.base) if hasattr(evaluator, 'base') else None)
 
@@ -103,12 +104,57 @@ def trusted_operator(op):
                        base.PositionOp, base.MomentumOp) and 'apply' not in vars(op)
 
 
+def compile_executor(nodes, validate):
+    """Bind a bounded straight-line call sequence; user text never enters code.
+
+    Nested with statements preserve request lifetime/unwinding. Empty requests
+    need no context manager. Opaque boundaries still invoke full validation.
+    """
+    if len(nodes) > 128 or sum(len(node[2]) for node in nodes) > 128:
+        return None
+    namespace = {'validate': validate}
+    lines = ['def execute(state, context, dt):']
+    for index, (apply, scale, requests, geometry, callbacks, opaque) in enumerate(nodes):
+        namespace[f'apply_{index}'] = apply
+        namespace[f'scale_{index}'] = scale
+        scopes = []
+        for request_index, (evaluator, properties) in enumerate(requests.items()):
+            name = f'request_{index}_{request_index}'
+            namespace[name] = evaluator.planned_requests
+            namespace[name+'_properties'] = properties
+            scopes.append(f'{name}(state, {name}_properties)')
+        indent = '    '
+        if scopes:
+            lines.append(indent + 'with ' + ', '.join(scopes) + ':')
+            indent += '    '
+        lines.append(indent + f'apply_{index}(state, context, dt * scale_{index})')
+        if opaque:
+            lines.append('    validate()')
+        namespace[f'geometry_{index}'] = geometry
+        for callback_index, callback in enumerate(callbacks):
+            name = f'callback_{index}_{callback_index}'
+            namespace[name] = callback
+            lines.append(f'    {name}(state, context, geometry_{index})')
+            if not trusted_hook(getattr(callback, '__self__', None)):
+                lines.append('    validate()')
+    lines += ['    for constraint in context.constraints:',
+              '        constraint.apply(state, context)', '        validate()']
+    source = '\n'.join(lines) + '\n'
+    exec(compile(source, '<pydyn prepared execution>', 'exec'), namespace)
+    return namespace['execute']
+
+
 class ExecutionPlan:
     def __init__(self, sim):
         self.sim = sim
         self.expected = signature(sim)
         self.generic = function(sim.ensemble.step) is not Ensemble.step
         self.nodes = []
+        self.hook_calls = {
+            name: tuple((getattr(h, name), not trusted_hook(h)) for h in sim.hooks
+                        if callable(getattr(h, name, None)))
+            for name in ('before_step', 'after_step')
+        }
         self.optimized = []
         self.fallbacks = []
         if self.generic:
@@ -136,6 +182,12 @@ class ExecutionPlan:
             if not trusted_operator(op):
                 self.fallbacks.append(type(op).__name__ + ': opaque Python operator')
             index += count
+        compiled = compile_executor(self.nodes, self.validate)
+        if compiled is not None:
+            self.execute = compiled
+            self.optimized.append('Generated fixed operator call sequence')
+        else:
+            self.fallbacks.append('Large operator/request sequence: interpreted dispatch retained')
         self.optimized.insert(0, 'Prepared force requests and operator dispatch')
         if fused is None:
             self.fallbacks.append('NPT fusion unavailable for this sequence/configuration/hooks/storage')

@@ -95,6 +95,14 @@ class Simulation:
         self._prepared_run_depth = 0
 
     def _call_hooks(self, method, *args):
+        plan = self._execution_plan
+        bound = getattr(plan, 'hook_calls', None)
+        if bound is not None and method in bound:
+            for callback, checked in bound[method]:
+                callback(*args)
+                if checked:
+                    plan.validate()
+            return
         for hook in self.hooks:
             callback = getattr(hook, method, None)
             if callback is not None:

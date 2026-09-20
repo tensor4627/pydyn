@@ -44,8 +44,9 @@ def supported(config, state, barostat, forces=None):
     specs=[(state.r,(n,3)),(state.p,(n,3)),(state.m,(n,)),(state.box,(3,3)),
            (barostat.box_p,(count,)),(barostat.W,(count,))]
     if forces is not None:specs.append((forces,(n,3)))
+    device=cp.cuda.runtime.getDevice()
     return n>0 and all(type(a) is cp.ndarray and a.dtype==cp.float64 and a.shape==shape
-        and a.flags.c_contiguous and a.device.id==cp.cuda.runtime.getDevice() for a,shape in specs)
+        and a.flags.c_contiguous and a.device.id==device for a,shape in specs)
 
 
 def flow(config,state,barostat,forces,dtp,dtr):
@@ -88,15 +89,34 @@ def compile_fragment(sim):
     flow(config,dummy,chain,cp.zeros((2,3)),.001,.002)
     cp.cuda.get_current_stream().synchronize()
     position_dt=sim.dt
+    axes=tuple(np.int32(config.components.index(a) if a in config.components else -1)
+               for a in ('x','y','z'))
+    count=np.int32(len(config.components)); n=np.int64(sim.state.N)
+    half_dt=np.float64(sim.dt*.5); full_dt=np.float64(sim.dt)
+    shapes=((sim.state.N,3),(sim.state.N,3),(sim.state.N,), (3,3),
+            (len(config.components),),(len(config.components),),(sim.state.N,3))
     def apply(state,context,dtp):
         chain=state.get_extension('mttk_barostat',required=True)
-        if not supported(config,state,chain):
-            momentum.apply(state,context,dtp);position.apply(state,context,position_dt)
-            return
         result=momentum.force_evaluator.compute(state,context,properties=[FORCES])
-        outputs=flow(config,state,chain,result[FORCES],dtp,position_dt)
-        if outputs is None:
-            momentum._apply_forces(state,context,dtp,result[FORCES]);position.apply(state,context,position_dt)
+        forces=result[FORCES]
+        # One complete current-storage check, including the returned force.
+        # Static axis/count/time argument construction belongs to preparation.
+        arrays=(state.r,state.p,state.m,state.box,chain.box_p,chain.W,forces)
+        device=cp.cuda.runtime.getDevice()
+        compatible=state.N == n
+        for array, shape in zip(arrays, shapes):
+            if (type(array) is not cp.ndarray or array.dtype != cp.float64
+                    or array.shape != shape or not array.flags.c_contiguous
+                    or array.device.id != device):
+                compatible=False
+                break
+        if not compatible:
+            momentum._apply_forces(state,context,dtp,forces)
+            position.apply(state,context,position_dt)
             return
-        state.p,state.r=outputs
+        coefficients=cp.empty(12,dtype=cp.float64)
+        _COEFFICIENTS((1,),(32,),(chain.box_p,chain.W,*axes,count,n,
+                                      half_dt,full_dt,coefficients))
+        state.p,state.r=_FLOW(state.p,state.r,forces,state.m,coefficients,
+                             dtp,position_dt,Constants.e_to_mv2)
     return apply
