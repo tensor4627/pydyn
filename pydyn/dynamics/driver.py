@@ -204,21 +204,26 @@ class Simulation:
 
         self._initialized = True
 
-    def prepare(self, optimize=True):
+    def prepare(self, optimize=True, *, backend="auto"):
         """Explicitly prepare instance-local dispatch without advancing dynamics.
 
         Structural edits require another prepare(). Runtime arrays remain inputs;
         optimized execution retains exact provider checks and lifecycle ordering.
         """
+        if backend not in ("auto", "device"):
+            raise ValueError("backend must be auto or device")
         start = time.perf_counter()
         self._execution_plan = None
         if not optimize:
-            return {'optimized': [], 'fallbacks': [], 'prepare_seconds': time.perf_counter()-start}
+            return {'optimized': [], 'fallbacks': [], 'backend': 'generic', 'captured': [],
+                    'buffer_bytes': 0, 'prepare_seconds': time.perf_counter()-start}
         self.initialize()
         from ._execution import ExecutionPlan
-        plan = ExecutionPlan(self)
+        plan = ExecutionPlan(self, backend=backend)
         self._execution_plan = plan
         return {'optimized': list(plan.optimized), 'fallbacks': list(plan.fallbacks),
+                'backend': plan.backend, 'captured': list(plan.captured),
+                'buffer_bytes': plan.buffer_bytes,
                 'prepare_seconds': time.perf_counter()-start}
 
     def step(self) -> None:

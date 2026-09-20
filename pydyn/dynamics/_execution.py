@@ -150,7 +150,11 @@ def compile_executor(nodes, validate):
 
 
 class ExecutionPlan:
-    def __init__(self, sim):
+    def __init__(self, sim, *, backend="auto"):
+        self.backend = "auto"
+        self.captured = []
+        self.buffer_bytes = 0
+        self.device_executors = []
         self.sim = sim
         self.expected = signature(sim)
         self.generic = function(sim.ensemble.step) is not Ensemble.step
@@ -170,6 +174,20 @@ class ExecutionPlan:
         fused = compile_fragment(sim)
         self.native_executor = getattr(fused, "native_executor", None)
         native_nodes = getattr(fused, "native_nodes", {})
+        if backend == "device":
+            from ._device_execution import compile_nodes
+            replacements, self.device_executors = compile_nodes(sim, native_nodes)
+            native_nodes.update(replacements)
+            self.captured = [e.label for e in self.device_executors]
+            self.buffer_bytes = sum(e.buffer_bytes for e in self.device_executors)
+            self.backend = "device" if self.captured else "auto"
+            if not self.captured:
+                self.fallbacks.append("Device graphs require supported built-in native NPT chains")
+            self.optimized.extend(self.captured)
+            if self.captured:
+                self.fallbacks.extend((
+                    "Affine/barostat fragments retain existing single-launch native kernels",
+                    "Force, neighbor, sampling and validation boundaries retain existing dispatch"))
         self.chain_executors = tuple(node.chain_executor for node in native_nodes.values() if hasattr(node,"chain_executor"))
         if self.chain_executors:
             self.optimized.append("Native complete NPT thermostat/barostat chain loops")

@@ -18,6 +18,17 @@ extern "C" __global__ void chain_step(double* q, double* p, const double* mass,
     factor[0] = scale;
     for (int j=0; j<n; ++j) kick(p, mass, j, ke, dof, kt, dt);
 }
+extern "C" __global__ void chain_step_device(double* q, double* p, const double* mass,
+    const double* kinetic, double* factor, int n, const double* parameters, double dt) {
+    double dof=parameters[0], kt=parameters[1], kinetic_scale=parameters[2];
+    double ke = kinetic[0] * kinetic_scale;
+    for (int j=n-1; j>=0; --j) kick(p, mass, j, ke, dof, kt, dt);
+    for (int j=0; j<=n; ++j) q[j] += dt * p[j] / mass[j];
+    double scale = exp(-dt * p[0] / mass[0]);
+    ke *= scale * scale;
+    factor[0] = scale;
+    for (int j=0; j<n; ++j) kick(p, mass, j, ke, dof, kt, dt);
+}
 __device__ void barostat_substep(double* q, double* p, const double* mass,
     double* box_p, const double* w, int n, int count, double dof, double kt, double dt) {
     double ke = 0.0;
@@ -53,5 +64,11 @@ void launch_chain(double* q,double* p,const double* mass,const double* kinetic,d
 }
 void launch_scale(double* p,const double* factor,int64_t size,cudaStream_t stream) {
  scale_atomic<<<(size+255)/256,256,0,stream>>>(p,factor,size);
+ check_chain_launch();
+}
+
+void launch_chain_device(double* q,double* p,const double* mass,const double* kinetic,double* factor,
+ int n,const double* parameters,double dt,cudaStream_t stream) {
+ chain_step_device<<<1,1,0,stream>>>(q,p,mass,kinetic,factor,n,parameters,dt);
  check_chain_launch();
 }

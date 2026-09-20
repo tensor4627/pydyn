@@ -42,7 +42,18 @@ def inputs():
     if not all(paths):
         pytest.skip('set PYDYN_PAIRS_MODEL/LIBRARY/STRUCTURE for user-model validation')
     model, library, structure = paths
-    return model, library, read(structure, index=0)
+    import gc
+    # Each case retains many independent full-size trajectories. Device memory
+    # does not trigger Python GC, so collect previous trajectory cycles before
+    # starting another ensemble/backend case, and release unused allocator pools.
+    def release():
+        cp.cuda.runtime.deviceSynchronize()
+        gc.collect()
+        cp.get_default_memory_pool().free_all_blocks()
+        torch.cuda.empty_cache()
+    release()
+    yield model, library, read(structure, index=0)
+    release()
 
 
 def test_user_nep_packets_match_native(inputs):
@@ -63,7 +74,8 @@ def test_user_nep_packets_match_native(inputs):
 
 
 @pytest.mark.parametrize('ensemble', ['nve', 'nvt', 'npt'])
-def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_path):
+@pytest.mark.parametrize('backend', ['auto', 'device'])
+def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_path, backend):
     model, library, atoms = inputs
     config = SamplingConfig('metad', tuple(map(int, atoms.numbers)), 1, 3., 128,
                             history_capacity=16, deposit_interval=2)
@@ -104,7 +116,7 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
         separate[0].run(4)
     compare(fast, old); compare(fast, strict); compare(fast, separate)
     prepared = make()
-    report = prepared[0].prepare()
+    report = prepared[0].prepare(backend=backend)
     from pydyn.dynamics._native_execution import load_native
     if ensemble == 'npt' and load_native() is not None:
         assert any('Native CUDA' in item for item in report['optimized'])
@@ -224,7 +236,7 @@ def test_user_nep_pairs_trajectory_and_deposited_restart(inputs, ensemble, tmp_p
     prepared_resumed = make()
     load_checkpoint(prepared_resumed[0], prepared_resumed[1], path, physical_id='user-nep-pairs-regression')
     assert prepared_resumed[0]._execution_plan is None
-    prepared_resumed[0].prepare(); prepared_resumed[0].run(2)
+    prepared_resumed[0].prepare(backend=backend); prepared_resumed[0].run(2)
     compare(fast, prepared_resumed)
     prepared_path = tmp_path / 'prepared-checkpoint'
     save_checkpoint(prepared[0], prepared[1], prepared_path, physical_id='user-nep-pairs-regression')

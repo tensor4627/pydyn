@@ -188,7 +188,15 @@ from unittest.mock import patch
 def runtime_path(path):
     from pydyn.dynamics import _execution
     if path == 'reference':
-        with patch.object(_execution, 'ExecutionPlan', new=ExecutionPlan):
+        def reference_plan(sim, *, backend="auto"):
+            if backend != "auto":
+                raise ValueError("Frozen interpreter does not support device graphs")
+            plan = ExecutionPlan(sim)
+            plan.backend = "auto"
+            plan.captured = []
+            plan.buffer_bytes = 0
+            return plan
+        with patch.object(_execution, 'ExecutionPlan', new=reference_plan):
             yield
     elif path == 'generated':
         yield

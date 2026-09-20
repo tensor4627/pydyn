@@ -1,6 +1,6 @@
 """One fresh-process NPT + sampling benchmark; use a GPU compute node.
 
-Alternate generic/cupy/affine/native in five independent runs per route.
+Alternate generic/cupy/affine/native/device in five independent runs per route.
 
 Run as python -m tools.benchmark_native_execution --help. Timings are wall times,
 not claims of kernel-only CUDA duration. Scientific inputs are explicit.
@@ -32,7 +32,7 @@ def parse_args(argv=None):
     p.add_argument('--warmup', type=int, default=20)
     p.add_argument('--steps', type=int, default=200)
     p.add_argument('--write-logs', action='store_true', help='Sampling logs at config.log_interval; default no output')
-    p.add_argument('--execution', choices=('generic','cupy','affine','native'), default='native')
+    p.add_argument('--execution', choices=('generic','cupy','affine','native','device'), default='native')
     p.add_argument('--profile', action='store_true', help='Separate Python call census; never use this timing for acceptance')
     p.add_argument('--diagnostic', action='store_true', help='Synchronized inclusive/exclusive diagnostics, separate from throughput')
     p.add_argument('--result', type=Path, help='Output JSON; default OUTPUT/result.json')
@@ -113,10 +113,12 @@ def worker(a):
         if mode != 'generic':
             from tools._native_execution_reference import native_path
             from tools._native_chains_reference import chain_path
-            with native_path(mode in ('affine','native')), chain_path(mode=='native'):
-                preparation=sim.prepare()
+            with native_path(mode in ('affine','native','device')), chain_path(mode in ('native','device')):
+                preparation=sim.prepare(backend="device" if mode == "device" else "auto")
+            if mode == 'device' and preparation['backend'] != 'device':
+                raise RuntimeError('Requested device graphs unavailable: '+str(preparation))
             selected=any('Native CUDA' in item for item in preparation['optimized'])
-            if selected != (mode in ('affine','native')):
+            if selected != (mode in ('affine','native','device')):
                 raise RuntimeError('Requested execution route unavailable: '+str(preparation))
         sim.run(a.warmup)
         synchronize()
@@ -204,9 +206,9 @@ def worker(a):
             'diagnostic_step_p95_ms': float(np.percentile(durations, 95)) * 1000 if durations else None,
             'probes': dict(probe.rows),
         }
-        if mode=='native' and result['native_chain_calls'] != 4*a.steps:
+        if mode in ('native','device') and result['native_chain_calls'] != 4*a.steps:
             raise RuntimeError('Native chain executor unavailable or fell back')
-        if mode in ('affine','native') and result['native_launches'] != 3*a.steps:
+        if mode in ('affine','native','device') and result['native_launches'] != 3*a.steps:
             raise RuntimeError('Native executor unexpectedly fell back: '+str(result['native_launches']))
         if a.diagnostic:
             candidates = probe.rows['native_candidates']['calls']

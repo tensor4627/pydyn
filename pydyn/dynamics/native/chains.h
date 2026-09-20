@@ -12,3 +12,5 @@ void launch_chain(double*,double*,const double*,const double*,double*,int,double
 void launch_barostat(double*,double*,const double*,double*,const double*,int,int,double,double,const double*,int,cudaStream_t);
 
 void launch_scale_terms(double*,const double*,const double*,double*,int64_t,cudaStream_t);
+
+void launch_chain_device(double*,double*,const double*,const double*,double*,int,const double*,double,cudaStream_t);
