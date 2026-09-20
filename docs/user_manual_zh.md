@@ -760,4 +760,14 @@ python -m tools.benchmark_sampling_pairs --structure structure.xyz --model nep.t
 
 默认预热 20 步、计时 200 步、五组配对重复，输出目录须不存在。默认不写采样日志；提供 `--write-logs` 后按配置的日志间隔输出。完整步验收使用无分项探针的区间墙钟时间；另起诊断运行记录包含/扣除子调用的阶段时间、候选 CSR 实际调用数、逐步 p95 和探针开销。诊断 p95 包含同步开销。显存字段区分采样到的设备用量、CuPy 池和 Torch 分配量，并非精确的单进程总峰值。原始报告、身份信息和 GPU 背景负载保存在忽略目录。该工具比较 PyDyn 的新旧路径，不测独立 GPUMD 的完整步性能。
 
-`Simulation.prepare(backend="device")` 显式启用实验性的 CUDA Graph 恒温链片段，仅匹配受支持的内置法向 NPT。默认 `backend="auto"` 保持现有准备路径，`prepare(False)` 清除计划。报告包含实际 `backend`、捕获片段 `captured`、拥有的缓冲区 `buffer_bytes`（不含驱动图元数据）和准备耗时。不支持的序列保留原路径并报告原因；checkpoint 不保存图，恢复后需重新准备。实验模式不保证完整步吞吐提升。
+`Simulation.prepare(backend="device")` 显式启用实验性常驻后端；默认 `backend="auto"` 保持原准备路径。可选 `_native_device` 扩展链接当前 Python Torch 环境的 LibTorch：构建 `pydyn/dynamics/native` 时设置 `-DPYDYN_WITH_TORCH=ON`、当前 `Python_EXECUTABLE` 和目标 `CUDA_ARCHES`，并重建提供候选 ABI v1 的 NEP 桥接库。缺少可选扩展会报告回退，已安装但不兼容的二进制明确报错。准备报告区分 `resident`、`hybrid` 和 `fallback`，列出原生片段、Python/回读边界、缓冲区及准备成本。
+
+首版原生循环支持标准法向 MTTK NPT、连续 FP64 状态、全三维 PBC、共享邻居及既有 LAMMPS、deformation 或 rebuild 变盒策略，以及 PyDyn 的 `MaskedMeanDistanceUmbrella` TorchScript 产物。可用 `python -m tools.export_masked_umbrella --center 2 --stiffness 0.2 --output umbrella-masked.pt` 导出，参数应替换为实际模型参数。新增协议为显式声明的 `masked_pairs_v1`，旧采样 ABI 不变，不自动解释或迁移旧产物。原生循环当前限定于已核验的 CuPy 13.6 BLAS/LU 配置；不支持的模型、晶胞、提供者和自定义算子保留有明确原因的 Python 路径。MetaD/WTMetaD/OPES 沿用原有历史实现。
+
+设备模式下 `sim.state` 身份不变，数组是后端存储的实时视图；历史须使用 `.copy()` 或 `State.copy()` 保存。准备、重新准备及 `prepare(False)` 可能重新绑定数组，此前保存的裸数组引用不保证代表当前状态。公开返回、回调和 checkpoint 边界通过流依赖暴露有效状态，支持此时的原位数值修改。同布局替换数组在下次进入时导入并重新绑定；正常连续运行不逐步导入状态。形状、dtype、设备、种类、PBC、算子结构或冻结的模型配置变化要求重新准备。不支持其他线程或流并发修改。历史结果与 checkpoint 仍独立持有存储。
+
+常量和线性温压调度在原生循环内解析。温度斜坡保持时间零参考温度对应的链质量，各子步使用当前目标温度。已识别的内置 observer 按间隔返回 Python，未知 observer 保留逐步 Python 边界；日志及回调保持先提交再观察的顺序。片段失败后锁定轨迹，不重放参考步骤。`prepare(False)` 发布并分离状态后清除计划。checkpoint 不保存图、指针或工作区，须用同一模型产物恢复并重新准备。该模式保持显式实验定位，吞吐收益以完整步实测为准。
+
+报告中的 `buffer_bytes` 仅统计常驻 CuPy 存储及 CuPy 捕获池，不含 Torch 图池、候选图、NEP 或驱动分配；峰值显存须独立测量。
+
+原生循环短测工具 `tools.benchmark_native_execution` 支持 `--stepwise` 和 `--observer-interval N`，分别测量逐步公开入口与内置标量历史 observer 的交接成本。固定容量屏蔽可能增加模型计算及显存，即使减少提交也不保证提高吞吐。

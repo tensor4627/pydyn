@@ -230,9 +230,9 @@ class ExecutionPlan:
             from ._resident_execution import compile_resident
             self.resident_execution, reason = compile_resident(sim, self)
             if self.resident_execution is not None:
-                from ..observers import Observer
-                self.execution_type = ('hybrid' if any(type(o).__module__ != 'pydyn.observers'
-                    or '__call__' in vars(o) for o in sim.observers) else 'resident')
+                from ._resident_execution import observer_interval
+                self.execution_type = ('hybrid' if any(observer_interval(o) is None
+                    for o in sim.observers) else 'resident')
                 self.captured.extend(['Resident kinetic virial and pressure drive (two stages)',
                                       'Resident NEP energy/virial reduction', 'LibTorch masked umbrella forward/forces/full virial'])
                 self.buffer_bytes += self.resident_execution.buffer_bytes

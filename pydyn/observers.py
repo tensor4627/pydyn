@@ -241,3 +241,7 @@ class CheckpointWriter(Observer):
         atoms = sim.state.to_atoms()
         _ensure_parent(self.filename)
         write(self.filename, atoms, format=self.file_format, append=False)
+
+
+# Original implementations eligible for native execution.
+_RESIDENT_INTERVAL_CALL = Observer.__call__

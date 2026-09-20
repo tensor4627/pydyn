@@ -208,3 +208,7 @@ class SimulationContext:
     def particle_dof(self, state: StateLike) -> int:
         """Return particle thermal degrees of freedom after constraints."""
         return particle_dof(state, self.constraints)
+
+
+# Original implementations eligible for native execution.
+_RESIDENT_RESOLVERS = (SimulationContext.resolve, TargetStress.resolve)

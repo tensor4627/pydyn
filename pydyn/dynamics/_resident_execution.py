@@ -29,14 +29,40 @@ class CapturedSegment:
             self.graph.end()
 
 
+def observer_interval(observer):
+    from .. import observers as builtins
+    from ._execution import function
+    known = (builtins.TableLogger, builtins.ConsoleLogger, builtins.HistoryRecorder,
+             builtins.StateValidator, builtins.TrajectoryWriter, builtins.CheckpointWriter)
+    if (type(observer) in known and '__call__' not in vars(observer)
+            and function(observer.__call__) is builtins._RESIDENT_INTERVAL_CALL):
+        return observer.interval
+    return None
+
+
+def runtime_methods(sim):
+    from ._execution import function
+    from ..schedules import as_schedule
+    sources=[as_schedule(sim.context.target_temp)]
+    sources.extend(v.source for v in sim.context.target_stress._schedules.values())
+    return (function(sim.context.resolve),function(sim.context.target_stress.resolve),
+            tuple(function(s.value_at) for s in sources),
+            tuple((function(c.apply),c.removed_dof) for c in sim.context.constraints))
+
+
 def native_support(sim):
     from ._execution import trusted_evaluator, trusted_hook
     if type(sim.ensemble.force_evaluator).__module__ != "pydyn.sampling.integrations.pydyn":
         return "Native loop requires the built-in NEP + sampling evaluator"
     from ..state import State
-    from ..context import SimulationContext
+    from ..context import SimulationContext, TargetStress, _RESIDENT_RESOLVERS
+    from ._execution import function
     if type(sim.state) is not State or type(sim.context) is not SimulationContext or 'resolve' in vars(sim.context):
         return 'Custom state/context execution retains Python boundaries'
+    if (type(sim.context.target_stress) is not TargetStress
+            or function(sim.context.resolve) is not _RESIDENT_RESOLVERS[0]
+            or function(sim.context.target_stress.resolve) is not _RESIDENT_RESOLVERS[1]):
+        return 'Overridden context/stress resolution retains Python execution'
     from ..sampling.integrations.pydyn import BiasedForceEvaluator
     from ..forces.nep_force import NEPForceModel
     from ..neighbors.shared import NeighborView, SharedNeighborList
@@ -58,20 +84,24 @@ def native_support(sim):
     from ._execution import function
     if any(function(getattr(bias,k)) is not v for k,v in bias_methods.items()):
         return 'Overridden sampling methods retain Python execution'
-    from ..constraints import RemoveCOMMomentum
+    from ..constraints import RemoveCOMMomentum, _RESIDENT_COM_APPLY
     if (sim.hooks != [bias] or not trusted_hook(bias) or sim.updaters
-            or any(type(c) is not RemoveCOMMomentum or 'apply' in vars(c) for c in sim.context.constraints)):
+            or any(type(c) is not RemoveCOMMomentum or function(c.apply) is not _RESIDENT_COM_APPLY for c in sim.context.constraints)):
         return 'Custom hooks/updaters/constraints retain Python execution'
     if getattr(bias.runtime.runner.model,'original_name',None) != 'MaskedMeanDistanceUmbrella':
         return 'Unknown masked model retains Python execution'
     if (bias.runtime.neighbor_protocol != 'masked_pairs_v1' or bias.runtime.config.mode != 'static'
             or bias.runtime.config.cv_size != 1):
         return 'Native static umbrella requires an explicit masked_pairs_v1 artifact'
-    from ..schedules import Constant, LinearRamp, as_schedule
+    from ..schedules import Constant, LinearRamp, as_schedule, _RESIDENT_SCHEDULE_VALUES
     if type(as_schedule(sim.context.target_temp)) not in (Constant, LinearRamp):
         return 'Custom temperature schedule retains Python execution'
     if any(type(v.source) not in (Constant, LinearRamp) for v in sim.context.target_stress._schedules.values()):
         return 'Custom pressure schedule retains Python execution'
+    sources=[as_schedule(sim.context.target_temp)]
+    sources.extend(v.source for v in sim.context.target_stress._schedules.values())
+    if any(function(s.value_at) is not _RESIDENT_SCHEDULE_VALUES[type(s)] for s in sources):
+        return 'Overridden schedules retain Python execution'
     physical = evaluator.base.registry.default_model
     if type(physical) is not NEPForceModel or len(evaluator._providers) != 1:
         return 'Native loop requires one NEP provider'
@@ -239,7 +269,7 @@ class ResidentExecution:
         from ..forces.nep_force import _RESIDENT_ORIGINALS as nep_methods
         from ..sampling.integrations.pydyn import _RESIDENT_ORIGINALS as bias_methods
         from ._execution import function
-        return (self.sim.context.target_temp,repr(self.sim.context.target_stress._schedules),
+        return (runtime_methods(self.sim),self.sim.context.target_temp,repr(self.sim.context.target_stress._schedules),
                 tuple(id(function(getattr(p,k))) for k in nep_methods),
                 tuple(id(function(getattr(b,k))) for k in bias_methods),
                 (s._master.delay,s._master.every,s._master.check,s._master.safety_check) if s._master is not None else None,
@@ -268,15 +298,11 @@ class ResidentExecution:
         nsteps = index(nsteps)
         if nsteps <= 0:
             return
-        from .. import observers as builtins
-        known = (builtins.TableLogger, builtins.ConsoleLogger, builtins.HistoryRecorder,
-                 builtins.StateValidator, builtins.TrajectoryWriter, builtins.CheckpointWriter)
         stop = self.sim.step_count + nsteps
         while self.sim.step_count < stop:
             remaining = stop-self.sim.step_count
             for observer in self.sim.observers:
-                interval = (observer.interval if type(observer) in known
-                            and '__call__' not in vars(observer) else 1)
+                interval = observer_interval(observer) or 1
                 remaining = min(remaining, interval-self.sim.step_count % interval)
             runtime = self.bias.runtime
             if runtime.log_dir is not None:
@@ -286,8 +312,8 @@ class ResidentExecution:
             if runtime.log_dir is not None and self.sim.step_count % runtime.config.log_interval == 0:
                 runtime._write_logs(runtime.current)
             for observer in self.sim.observers:
-                if (type(observer) not in known or '__call__' in vars(observer)
-                        or self.sim.step_count % observer.interval == 0):
+                interval = observer_interval(observer)
+                if interval is None or self.sim.step_count % interval == 0:
                     observer(self.sim)
                     self.plan.validate()
                     self.publish_boundary()

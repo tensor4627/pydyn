@@ -33,6 +33,8 @@ def parse_args(argv=None):
     p.add_argument('--steps', type=int, default=200)
     p.add_argument('--write-logs', action='store_true', help='Sampling logs at config.log_interval; default no output')
     p.add_argument('--execution', choices=('generic','cupy','affine','native','device'), default='native')
+    p.add_argument('--stepwise', action='store_true', help='Time repeated public step() entries')
+    p.add_argument('--observer-interval', type=int, default=0, help='Built-in scalar history callback frequency; zero disables')
     p.add_argument('--profile', action='store_true', help='Separate Python call census; never use this timing for acceptance')
     p.add_argument('--diagnostic', action='store_true', help='Synchronized inclusive/exclusive diagnostics, separate from throughput')
     p.add_argument('--result', type=Path, help='Output JSON; default OUTPUT/result.json')
@@ -101,6 +103,9 @@ def worker(a):
     context = SimulationContext(target_temp=a.temperature, constraints=[],
         target_stress=TargetStress.constant(dict.fromkeys(('x', 'y', 'z'), a.pressure), unit='GPa'))
     sim = Simulation(state, context, a.dt, [], ensemble, hooks=[bias])
+    if a.observer_interval:
+        from pydyn.observers import HistoryRecorder
+        sim.observers.append(HistoryRecorder({"time":lambda s:s.time},interval=a.observer_interval))
     synchronize = cp.cuda.runtime.deviceSynchronize
     memory = {'device_peak_observed_bytes': 0, 'cupy_pool_peak_observed_used_bytes': 0}
     # A synchronization-only boundary for both languages; allocator polling is excluded.
@@ -126,7 +131,15 @@ def worker(a):
         chain_executors=getattr(sim._execution_plan,'chain_executors',())
         before_chains=sum(e.call_count for e in chain_executors)
         before_launches=native_executor.launch_count if native_executor is not None else 0
-        before_calls, before_builds = physical.evaluation_count, service.rebuild_count
+        resident=getattr(sim._execution_plan,'resident_execution',None)
+        neighbors=resident.neighbors if resident is not None else service
+        before_calls, before_builds = physical.evaluation_count, neighbors.rebuild_count
+        before_native_steps=resident.program.step_count if resident is not None else 0
+        if resident is not None:
+            import os
+            resident.program.trace(bool(os.getenv("PYDYN_CUDA_TRACE")))
+        if resident is not None and a.diagnostic:
+            resident.program.diagnostics(True)
         torch.cuda.reset_peak_memory_stats()
         targets = [
             (physical, '_candidates', 'native_candidates'), (physical, '_external', 'native_filtered_csr'),
@@ -163,6 +176,12 @@ def worker(a):
             synchronize();elapsed=time.perf_counter()-start;profiler.disable()
             python_profile=[{'file':e.code.co_filename,'name':e.code.co_name,'calls':e.callcount}
                             for e in profiler.getstats() if not isinstance(e.code,str)]
+        elif a.diagnostic and resident is not None:
+            start=time.perf_counter()
+            for _ in range(a.steps):
+                synchronize();step_start=time.perf_counter();sim.step();synchronize()
+                durations.append(time.perf_counter()-step_start)
+            elapsed=time.perf_counter()-start
         elif a.diagnostic:
             with probe.patch(targets):
                 if sim._execution_plan is not None:
@@ -183,7 +202,11 @@ def worker(a):
         else:
             # No per-step probes, dispatch wrappers, or extra synchronization.
             start = time.perf_counter()
-            sim.run(a.steps)
+            if a.stepwise:
+                for _ in range(a.steps):
+                    sim.step()
+            else:
+                sim.run(a.steps)
             synchronize()
             elapsed = time.perf_counter() - start
         result = {
@@ -191,10 +214,14 @@ def worker(a):
             'native_launches':native_executor.launch_count-before_launches if native_executor is not None else 0,
             'python_profile':python_profile, 'execution':mode, 'preparation':preparation, 'path': 'candidate', 'diagnostic': a.diagnostic, 'ms_per_step': elapsed * 1000 / a.steps,
             'steps': a.steps, 'warmup': a.warmup, 'atoms': len(atoms),
+            'stepwise':a.stepwise, 'observer_interval':a.observer_interval,
             'evaluations': physical.evaluation_count - before_calls,
-            'rebuilds': service.rebuild_count - before_builds,
-            'candidate_edges_final': service._master.candidate_edge_count,
-            'sampling_edges_final': service._pairs[bias.neighbor_request()].shape[0],
+            'rebuilds': neighbors.rebuild_count - before_builds,
+            'candidate_edges_final': (resident.neighbors.candidates()[1].numel() if resident is not None else service._master.candidate_edge_count),
+            'sampling_edges_final': (resident.neighbors.packet()[2].item() if resident is not None else
+                                     int(bias.neighbor_list.find_masked_pairs(state)[2]) if bias.runtime.neighbor_protocol=='masked_pairs_v1' else service._pairs[bias.neighbor_request()].shape[0]),
+            'native_completed_steps': (resident.program.step_count-before_native_steps if resident is not None else 0),
+            'native_diagnostic_ms': (resident.program.diagnostic_times() if resident is not None and a.diagnostic else None),
             'cupy_pool_reserved_bytes_end': cp.get_default_memory_pool().total_bytes(),
             'torch_peak_allocated_bytes': torch.cuda.max_memory_allocated(),
             'diagnostic_memory': memory if a.diagnostic else None,
@@ -206,11 +233,15 @@ def worker(a):
             'diagnostic_step_p95_ms': float(np.percentile(durations, 95)) * 1000 if durations else None,
             'probes': dict(probe.rows),
         }
-        if mode in ('native','device') and result['native_chain_calls'] != 4*a.steps:
+        if resident is None and mode in ('native','device') and result['native_chain_calls'] != 4*a.steps:
             raise RuntimeError('Native chain executor unavailable or fell back')
-        if mode in ('affine','native','device') and result['native_launches'] != 3*a.steps:
+        if resident is None and mode in ('affine','native','device') and result['native_launches'] != 3*a.steps:
             raise RuntimeError('Native executor unexpectedly fell back: '+str(result['native_launches']))
-        if a.diagnostic:
+        if resident is not None:
+            result["dispatch_verified"]=result["evaluations"]==a.steps and result["native_completed_steps"]==a.steps
+            if not result["dispatch_verified"]:
+                raise RuntimeError("Resident candidate execution counter mismatch")
+        elif a.diagnostic:
             candidates = probe.rows['native_candidates']['calls']
             fallback = probe.rows['native_filtered_csr']['calls']
             result['dispatch_verified'] = candidates == result['evaluations'] and candidates > 0 and fallback == 0
