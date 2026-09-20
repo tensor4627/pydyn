@@ -332,3 +332,8 @@ class NEPForceModel(ForceModel):
         if publish:
             self.state = InputSnapshot(state, None, self.cache_state_fields,
                                        self.cache_context_fields, self.cache_parameter_key())
+
+
+# Private native-loop selection must never bypass overridden provider methods.
+_RESIDENT_ORIGINALS = {name: getattr(NEPForceModel, name) for name in
+                       ('compute', '_evaluate', '_compute_external', 'neighbor_request', 'cache_parameter_key')}

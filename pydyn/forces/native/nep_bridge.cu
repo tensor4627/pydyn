@@ -63,6 +63,8 @@ void compute_external(Engine& e, const double* positions, const int* neighbors,
 }
 }
 extern "C" {
+// Versioned pointer contract for the optional resident host executor.
+int pydyn_nep_candidates_abi_version() { return 1; }
 const char* pydyn_nep_error() { return last_error.c_str(); }
 void* pydyn_nep_create(const char* path, int n) {
   try { return new Engine(path, n); }
