@@ -63,3 +63,5 @@ Auxiliary scripts keep purpose-specific names such as `convert.py`.
 
 Shared input files live under `assets/` so examples do not duplicate model
 weights or material structures.
+
+`dynamics/operator-compiler/run.py` demonstrates freely composed pointwise operators, prints generated CUDA regions, and compares fused execution against independent kernels. Run on a GPU with `python examples/dynamics/operator-compiler/run.py --steps 10`; no private model is needed. The damping operator is a composition example, not an equilibrium thermostat.

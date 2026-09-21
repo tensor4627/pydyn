@@ -84,10 +84,11 @@ def trusted_evaluator(evaluator):
 
 def signature(sim):
     from .ensembles.nhc import _NATIVE_CHAIN_METHOD_NAMES, FOURTH_ORDER_COEFFS
+    from .compiler.planner import configuration_key
     ops = sim.ensemble.op_list
     return (id(sim.ensemble), id(function(sim.ensemble.step)), sim.dt, tuple(FOURTH_ORDER_COEFFS),
             id(function(sim.context.resolve)),
-            plan_signature(ops), tuple((id(function(op.apply)), id(function(getattr(op, '_apply_forces', None))),
+            plan_signature(ops), tuple((configuration_key(op), id(function(op.apply)), id(function(getattr(op, '_apply_forces', None))),
                 evaluator_key(getattr(op, 'force_evaluator', None)),
                 tuple(id(function(getattr(op,name,None))) for name in _NATIVE_CHAIN_METHOD_NAMES),
                 tuple((k, configuration(getattr(op, k, None))) for k in
@@ -178,6 +179,8 @@ class ExecutionPlan:
         }
         self.optimized = []
         self.fallbacks = []
+        self.operator_compilation = []
+        self.compiler_regions = {}
         if self.generic:
             self.fallbacks.append('Custom ensemble.step: original execution retained')
             return
@@ -210,6 +213,8 @@ class ExecutionPlan:
             self.optimized.append("Native CUDA NPT affine executor (momentum/position, box, momentum)")
         elif fused is not None:
             self.fallbacks.append("Native NPT extension unavailable or fragment unsupported: CuPy fusion retained")
+        from .compiler.planner import compile_regions
+        self.compiler_regions, self.operator_compilation = compile_regions(sim, planned)
         index = 0
         while index < len(planned):
             op, scale = sim.ensemble.op_list[index]
@@ -222,11 +227,16 @@ class ExecutionPlan:
                 geometry = frozenset({'r'})
                 count = 2
                 self.optimized.append('NPT momentum half-step + position full-step')
+            elif index in self.compiler_regions:
+                apply, count, changed = self.compiler_regions[index]
+                geometry = frozenset({'r', 'box'}.intersection(changed))
+                self.optimized.append(f'IR-generated CUDA region: operators {index}..{index + count - 1}')
             callbacks = tuple(getattr(h, 'geometry_changed') for h in sim.hooks
                               if geometry and callable(getattr(h, 'geometry_changed', None)))
-            self.nodes.append((apply, scale, planned[index].requests, geometry, callbacks,
-                               not trusted_operator(op) or not trusted_evaluator(getattr(op, 'force_evaluator', None))))
-            if not trusted_operator(op):
+            opaque = index not in self.compiler_regions and (
+                not trusted_operator(op) or not trusted_evaluator(getattr(op, 'force_evaluator', None)))
+            self.nodes.append((apply, scale, planned[index].requests, geometry, callbacks, opaque))
+            if not trusted_operator(op) and index not in self.compiler_regions:
                 self.fallbacks.append(type(op).__name__ + ': opaque Python operator')
             index += count
         compiled = compile_executor(self.nodes, self.validate)

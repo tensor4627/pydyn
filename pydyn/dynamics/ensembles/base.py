@@ -214,10 +214,16 @@ class MomentumOp(Operator):
             dt: Timestep duration. / 时间步长。
         """
         results = self.force_evaluator.compute(state, context, properties=[FORCES])
-        forces = results[FORCES]
+        self._apply_forces(state, context, dt, results[FORCES])
+
+    def _apply_forces(self, state, context, dt, forces):
+        """Consume an already evaluated packet; fallback must not evaluate twice."""
         from . import _cupy_kernels as kernels
 
         if kernels.is_cupy_fp64(state.p, forces):
             kernels.momentum_update_fp64(forces, dt * Constants.e_to_mv2, state.p)
         else:
             state.p += dt * forces * Constants.e_to_mv2
+
+# Stable identities for optional preparation-time lowering; overrides stay opaque.
+_POINTWISE_ORIGINALS = (PositionOp.apply, MomentumOp.apply, MomentumOp._apply_forces)

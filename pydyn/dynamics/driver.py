@@ -265,6 +265,7 @@ class Simulation:
                 "fallbacks": [],
                 "backend": "generic",
                 "captured": [],
+                "operator_compilation": [],
                 "execution_type": "fallback",
                 "native_fragments": [],
                 "python_boundaries": [],
@@ -302,6 +303,7 @@ class Simulation:
             "python_boundaries": python_boundaries,
             "readback_boundaries": readback_boundaries,
             "captured": list(plan.captured),
+            "operator_compilation": list(getattr(plan, "operator_compilation", ())),
             "buffer_bytes": plan.buffer_bytes,
             "buffer_bytes_scope": (
                 "Resident CuPy storage and captured CuPy pools only; excludes Torch "
