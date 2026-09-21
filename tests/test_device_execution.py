@@ -2,7 +2,7 @@ from types import SimpleNamespace
 import cupy as cp
 import pytest
 from tests.test_native_chains import native, chain, clone, simulation
-from pydyn.dynamics._device_execution import ThermostatGraph
+from pydyn.dynamics._device_execution import ResidentThermostatGraph
 from pydyn.dynamics.ensembles.nhc import FOURTH_ORDER_COEFFS
 from pydyn.constants import Constants
 
@@ -11,17 +11,16 @@ from pydyn.constants import Constants
 @pytest.mark.parametrize('loops', [1, 2])
 def test_graph_matches_native_with_live_parameters(native, atoms, loops):
     times = [c*.0005/loops for _ in range(loops) for c in FOURTH_ORDER_COEFFS]
-    graph = ThermostatGraph(native, atoms, 3, times)
     reference = native.ChainExecutor(atoms, 3, times)
     state = SimpleNamespace(N=atoms, p=cp.arange(atoms*3,dtype=cp.float64).reshape(atoms,3)*.01, m=cp.ones(atoms)*10)
     c = chain(3)
+    graph = ResidentThermostatGraph(native, state, c, 3, times)
     old, old_c = clone(state), clone(c)
     for temp in (.026, .030, .019):
         cp.get_default_memory_pool().free_all_blocks()
         trash = cp.zeros((100000,), dtype=cp.float64)
         with cp.cuda.Stream(non_blocking=True) as stream:
             cp.cuda.Stream.null.synchronize()
-            state.p = state.p.copy()  # Graph must not bind a public array address.
             alias = state.p
             assert graph.thermostat(state,c,3.*atoms-1,temp,Constants.mv2_to_e)
             assert reference.thermostat(old,old_c,3.*atoms-1,temp,Constants.mv2_to_e)
@@ -33,7 +32,8 @@ def test_graph_matches_native_with_live_parameters(native, atoms, loops):
     assert graph.call_count == 3
     before = state.p.copy()
     state.m = state.m.astype(cp.float32)
-    assert not graph.thermostat(state,c,3.*atoms,.026,1.)
+    with pytest.raises(RuntimeError, match="rebound"):
+        graph.thermostat(state,c,3.*atoms,.026,1.)
     cp.testing.assert_array_equal(state.p,before)
 
 
@@ -80,19 +80,15 @@ def test_graph_failure_never_replays_reference(native, monkeypatch):
     cp.testing.assert_array_equal(sim.state.p,before)
 
 
-def test_alias_rejection_and_async_clear(native):
+def test_resident_graph_async_clear(native):
     import gc
-    from pydyn.dynamics._device_execution import ThermostatGraph
-    graph=ThermostatGraph(native,3,3,[.001])
     state=SimpleNamespace(N=3,p=cp.ones((3,3)),m=cp.ones(3))
-    c=chain(3);c.p_eta=c.eta
-    before=state.p.copy()
-    assert not graph.thermostat(state,c,9.,.026,Constants.mv2_to_e)
-    cp.testing.assert_array_equal(state.p,before)
     c=chain(3)
-    with cp.cuda.Stream(non_blocking=True):
+    graph=ResidentThermostatGraph(native,state,c,3,[.001])
+    with cp.cuda.Stream(non_blocking=True) as stream:
         cp.cuda.Stream.null.synchronize()
         assert graph.thermostat(state,c,9.,.026,Constants.mv2_to_e)
         del graph
         gc.collect()
+        stream.synchronize()
     assert bool(cp.isfinite(state.p).all())
