@@ -1,5 +1,12 @@
 # PyDyn 用户手册
 
+## Python 前端与 Jupyter 示例
+
+入口见 [Python 前端参考](python_frontend_zh.md) 和 [可执行 notebook](../examples/notebooks/md_frontend.ipynb)。默认 Cu＋EMT 小算例无需私有模型，但仍需要 CUDA／CuPy；可选 NEP＋sampling 路径加载原始模型产物。EMT 用于教学，不作为常驻后端性能算例。
+
+通过 `sim.attach(callback, interval=100)` 注册普通函数；函数接收 `callback(sim)`，在完成步 100、200 等执行，位于 updater 和采样提交之后，按注册顺序调用。不自动调用第 0 步，间隔跨多次 `run()` 累计。请在 `prepare()` 前注册；修改注册表、间隔或回调身份后重新准备。显式间隔让常驻后端运行到下一回调再交给 Python；旧未知 observer 仍保留逐步调用。保存历史使用 `.copy()`／`State.copy()`，外部数值修改后通知缓存。
+
+
 ## 显式运行前准备（实验功能）
 
 Python 组装方式不变。创建 `Simulation` 后，在 `sim.run(nsteps)` 前调用 `report = sim.prepare()`，即可准备实例内算子执行计划及支持的法向 MTTK NPT 动量/位置融合。未调用准备接口时保持通用路径；`sim.prepare(optimize=False)` 清除计划。
@@ -762,14 +769,42 @@ python -m tools.benchmark_sampling_pairs --structure structure.xyz --model nep.t
 
 `Simulation.prepare(backend="device")` 显式启用实验性常驻后端；默认 `backend="auto"` 保持原准备路径。可选 `_native_device` 扩展链接当前 Python Torch 环境的 LibTorch：构建 `pydyn/dynamics/native` 时设置 `-DPYDYN_WITH_TORCH=ON`、当前 `Python_EXECUTABLE` 和目标 `CUDA_ARCHES`，并重建提供候选 ABI v1 的 NEP 桥接库。缺少可选扩展会报告回退，已安装但不兼容的二进制明确报错。准备报告区分 `resident`、`hybrid` 和 `fallback`，列出原生片段、Python/回读边界、缓冲区及准备成本。
 
-首版原生循环支持标准法向 MTTK NPT、连续 FP64 状态、全三维 PBC、共享邻居及既有 LAMMPS、deformation 或 rebuild 变盒策略，以及 PyDyn 的 `MaskedMeanDistanceUmbrella` TorchScript 产物。可用 `python -m tools.export_masked_umbrella --center 2 --stiffness 0.2 --output umbrella-masked.pt` 导出，参数应替换为实际模型参数。新增协议为显式声明的 `masked_pairs_v1`，旧采样 ABI 不变，不自动解释或迁移旧产物。原生循环当前限定于已核验的 CuPy 13.6 BLAS/LU 配置；不支持的模型、晶胞、提供者和自定义算子保留有明确原因的 Python 路径。MetaD/WTMetaD/OPES 沿用原有历史实现。
+原生循环支持标准法向 MTTK NPT、连续 FP64 状态、全三维 PBC、共享邻居，以及 static 模式下原始 pyGAS `pairs_v1` TorchScript 产物，CV 维数由配置指定。直接加载 GPUMD 使用的同一个原始 `.pt`，不需要重新导出、转换成 masked 模型或修改 pyGAS 上游。PyDyn 用 DLPack 持有坐标和晶胞视图，C++ 回读有效边数后建立 pairs 的零复制切片，调用模型原有前向和自动求导，不替换 CV、偏置或 virial 公式。动态模型段不捕获 CUDA Graph。仍限定于已核验的 CuPy 13.6 BLAS/LU 配置；沉积模式、非 TorchScript 编译产物、旧 masked 产物及不支持的配置保留明确的 Python 路径。MD 后端已移除 umbrella 专用内核和模型识别。比较引擎应使用同一原始模型文件和匹配的 LibTorch，分别报告模型执行、输入交接与 MD 耗时。
 
 设备模式下 `sim.state` 身份不变，数组是后端存储的实时视图；历史须使用 `.copy()` 或 `State.copy()` 保存。准备、重新准备及 `prepare(False)` 可能重新绑定数组，此前保存的裸数组引用不保证代表当前状态。公开返回、回调和 checkpoint 边界通过流依赖暴露有效状态，支持此时的原位数值修改。同布局替换数组在下次进入时导入并重新绑定；正常连续运行不逐步导入状态。形状、dtype、设备、种类、PBC、算子结构或冻结的模型配置变化要求重新准备。不支持其他线程或流并发修改。历史结果与 checkpoint 仍独立持有存储。
 
-常量和线性温压调度在原生循环内解析。温度斜坡保持时间零参考温度对应的链质量，各子步使用当前目标温度。已识别的内置 observer 按间隔返回 Python，未知 observer 保留逐步 Python 边界；日志及回调保持先提交再观察的顺序。片段失败后锁定轨迹，不重放参考步骤。`prepare(False)` 发布并分离状态后清除计划。checkpoint 不保存图、指针或工作区，须用同一模型产物恢复并重新准备。该模式保持显式实验定位，吞吐收益以完整步实测为准。
+常量和线性温压调度在原生循环内解析。温度斜坡保持时间零参考温度对应的链质量，各子步使用当前目标温度。`attach` 注册的回调和已识别的内置 observer 按间隔返回 Python，旧未知 observer 保留逐步 Python 边界；日志及回调保持先提交再观察的顺序。片段失败后锁定轨迹，不重放参考步骤。`prepare(False)` 发布并分离状态后清除计划。checkpoint 不保存图、指针或工作区，须用同一模型产物恢复并重新准备。该模式保持显式实验定位，吞吐收益以完整步实测为准。
 
 报告中的 `buffer_bytes` 仅统计常驻 CuPy 存储及 CuPy 捕获池，不含 Torch 图池、候选图、NEP 或驱动分配；峰值显存须独立测量。
 
 原生循环短测工具 `tools.benchmark_native_execution` 支持 `--stepwise` 和 `--observer-interval N`，分别测量逐步公开入口与内置标量历史 observer 的交接成本。固定容量屏蔽可能增加模型计算及显存，即使减少提交也不保证提高吞吐。
 
-对未改动的内置 masked mean-distance umbrella，设备准备报告现在显示 `Active-prefix umbrella CUDA graph`。pairs 仍按容量分配，但数值内核只计算设备端边数指定的有效前缀；无需重新导出模型或迁移 checkpoint 身份。修改过或无法识别的产物保留原模型执行方式。默认 auto 路径、邻居 cutoff、skin、偏置参数及数值容差不变。
+### 可组合的逐原子 CUDA 编译
+
+`Simulation.prepare()` 会根据 `ensemble.op_list` 将受支持的算子转换为 FP64 CUDA 片段。算子顺序和时间系数仍由 `op_list` 决定，不要求指定系综名称或固定积分序列。基础类的原始 `PositionOp` 和受支持的 `MomentumOp` 可参与融合。自定义逐分量计算通过同一份描述生成独立或融合内核：
+
+```python
+from pydyn.dynamics.compiler import PointwiseOp, PointwiseProgram, Store, field, timestep, exp
+
+damping = PointwiseOp(PointwiseProgram((
+    Store("p", field("p") * exp(-0.2 * timestep())),
+)), label="Example damping")
+# 按需要的时间系数把 damping 加入 ensemble.op_list。
+report = sim.prepare()
+for region in report["operator_compilation"]:
+    print(region["operator_indices"], region["kind"], region["reason"])
+```
+
+该阻尼表达式仅演示组合，不代表平衡系综恒温器。`field("r")`、`field("p")` 表示当前笛卡尔分量，`field("m")` 表示其所属原子的质量。Store 按顺序执行，可修改 `r` 或 `p`；表达式支持四则运算、`exp`、`expm1`、`sqrt` 和显式 `fma`，不支持跨原子访问或任意 Python 自动追踪。程序描述不可变；替换程序或修改算子结构后须重新准备。独立执行 `PointwiseOp` 要求当前设备上连续、无存储重叠的 FP64 CuPy 数组。
+
+准备报告给出生成的 CUDA 源码、哈希和分段原因。求力、几何通知、不支持的算子及代码规模上限会形成边界。归约、NEP、原始 pyGAS 模型和 Python 回调保留现有执行路径。这些逐原子片段使用准备后分派器；显式选择设备后端时，受支持的 NPT 组合可转换为下述原生算子程序。覆盖率或内核数量本身不代表完整步加速。`prepare(False)` 清除准备计划。可运行的独立／融合对照见 [operator-compiler/run.py](../examples/dynamics/operator-compiler/run.py)。
+
+### 从算子列表编译原生 NPT 程序
+
+`prepare(backend="device")` 现在可将受支持的法向 MTTK NPT 算子从 `ensemble.op_list` 转为有序原生指令表。标准十个算子全部覆盖：压力链、恒温链、压力驱动、动量、位置和晶胞更新。编译器保留每项时间系数，插入明确的求力及几何通知边界，动量与位置使用独立原生指令，额外合并未确认完整步收益，已清理。链和压力驱动使用捕获的归约及已有数值内核，整步并未合成一个大核。
+
+原生循环按指令表执行，不再依赖固定算子下标。因此，将动量、位置或压力驱动拆成多个子步、修改系数、改变恒温算子的数量，在每项都满足支持条件时仍可原生执行。重排定义的是用户自己的积分方案，编译器不保证其物理适用性。准备后再修改结构须重新准备。`report["operator_compilation"]` 给出原始下标、指令类型和子步长。仅跨越明确保持已知提供者几何输入的算子合并求力请求；实际力结果复用仍检查精确几何。
+
+该执行 IR 支持已识别的内置法向 NPT 原语、连续 FP64 存储、共享邻居 NEP 接口和原始静态 `pairs_v1` pyGAS 产物。未知算子、覆盖方法／配置、剪切、自定义 hook 及不支持的模型模式保留明确回退；自定义 observer 保留 Python 交接。它不是任意 Python/CUDA 自动转换器。checkpoint 保存物理及模型状态，不保存指令表或图指针。默认 `auto` 后端仍走局部准备路径。
+
+转换器本身读取算子元数据，但原始 pyGAS 适配器仍检查内置系综类型：组合列表时应使用受支持的内置 NPT 容器。普通 `Ensemble` 仍在采样初始化阶段被拒绝。
