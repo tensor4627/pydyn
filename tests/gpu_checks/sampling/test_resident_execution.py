@@ -215,3 +215,46 @@ def test_active_umbrella_configuration_change_invalidates_plan(factory):
     with pytest.raises(RuntimeError,match='configuration changed'):
         sim.run(1)
     assert sim.step_count==0
+
+
+def test_attached_callbacks_keep_native_chunks_and_committed_state(factory):
+    reference, resident = factory(), factory()
+    observed = [[], []]
+    for index, (sim, bias, _) in enumerate((reference, resident)):
+        def adjust(driver, bias=bias, seen=observed[index]):
+            assert bias.runtime.last_step == driver.step_count
+            seen.append(('adjust', driver.step_count))
+            driver.state.p *= .999
+        def record(driver, seen=observed[index]):
+            seen.append(('record', driver.step_count))
+        sim.attach(adjust, interval=2)
+        sim.attach(record, interval=3)
+    assert resident[0].prepare(backend='device')['execution_type'] == 'resident'
+    native = resident[0]._execution_plan.resident_execution
+    run_chunk = native._run_chunk
+    chunks = []
+    def counted(steps):
+        chunks.append(steps)
+        run_chunk(steps)
+    native._run_chunk = counted
+    reference[0].run(7)
+    resident[0].run(7)
+    assert chunks == [2, 1, 1, 2, 1]
+    assert observed[0] == observed[1] == [
+        ('adjust', 2), ('record', 3), ('adjust', 4),
+        ('adjust', 6), ('record', 6),
+    ]
+    compare(reference, resident)
+
+
+def test_attached_callback_failure_stops_resident_at_due_step(factory):
+    sim, bias, _ = factory()
+    def fail(driver):
+        raise ValueError('callback failure')
+    sim.attach(fail, interval=3)
+    sim.prepare(backend='device')
+    with pytest.raises(ValueError, match='callback failure'):
+        sim.run(7)
+    assert sim.step_count == bias.runtime.last_step == 3
+    with pytest.raises(RuntimeError, match='Failed'):
+        sim.run(1)

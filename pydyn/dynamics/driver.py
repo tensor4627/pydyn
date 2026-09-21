@@ -11,7 +11,13 @@ import time
 
 from ..forces.cache import normalize_fields
 
-from ..observers import finalize_observers, initialize_observers, notify_observers
+from ..observers import (
+    CallbackObserver,
+    due_observers,
+    finalize_observers,
+    initialize_observers,
+    notify_observers,
+)
 from ..protocols import (
     EnsembleLike,
     InitializerLike,
@@ -93,6 +99,23 @@ class Simulation:
         self._initialized: bool = False
         self._execution_plan = None
         self._prepared_run_depth = 0
+
+    def attach(self, callback: ObserverCallable, interval: int = 1) -> CallbackObserver:
+        """Register ``callback(sim)`` after every N completed steps.
+
+        Callbacks run in registration order, after updaters and sampling commit.
+        They are not called at step zero. Intervals use the total step count,
+        including across multiple run() calls. Register before prepare(), or
+        prepare again after changing callbacks. Existing observers remain valid.
+
+        Returns the CallbackObserver registration, which can be removed from
+        ``sim.observers`` before preparing again.
+        """
+        observer = CallbackObserver(callback, interval=interval)
+        if self._initialized:
+            observer.initialize()
+        self.observers.append(observer)
+        return observer
 
     def _call_hooks(self, method, *args):
         plan = self._execution_plan
@@ -204,23 +227,17 @@ class Simulation:
 
         self._initialized = True
 
-    def prepare(self, optimize=True, *, backend="auto"):
-        """Explicitly prepare instance-local dispatch without advancing dynamics.
-
-        Structural edits require another prepare(). Runtime arrays remain inputs;
-        optimized execution retains exact provider checks and lifecycle ordering.
-        """
-        if backend not in ("auto", "device"):
-            raise ValueError("backend must be auto or device")
-        start = time.perf_counter()
+    def _clear_execution_plan(self):
+        """Publish resident state and release owned execution resources."""
         previous = self._execution_plan
-        if previous is not None and getattr(previous, 'resident_state', None) is not None:
-            native = getattr(previous, 'resident_execution', None)
+        if previous is not None and getattr(previous, "resident_state", None) is not None:
+            native = getattr(previous, "resident_execution", None)
             if native is not None and not self._failed:
                 try:
                     previous.validate()
                 except RuntimeError:
-                    pass  # Structural edits may be cleared/reprepared, never replayed.
+                    # Changed structure can be cleared/reprepared, never replayed.
+                    pass
                 else:
                     try:
                         native.publish_boundary()
@@ -229,26 +246,70 @@ class Simulation:
                         raise
             previous.resident_state.close()
         self._execution_plan = None
+
+    def prepare(self, optimize=True, *, backend="auto"):
+        """Prepare dispatch without advancing dynamics beyond initialization.
+
+        ``auto`` prepares local dispatch/fusion; ``device`` also requests the
+        supported resident backend. The report describes actual coverage.
+        ``optimize=False`` clears the plan while retaining the current state.
+        Structural edits require another prepare(); numerical arrays stay live.
+        """
+        if backend not in ("auto", "device"):
+            raise ValueError("backend must be auto or device")
+        start = time.perf_counter()
+        self._clear_execution_plan()
         if not optimize:
-            return {'optimized': [], 'fallbacks': [], 'backend': 'generic', 'captured': [],
-                    'execution_type': 'fallback', 'native_fragments': [], 'python_boundaries': [], 'readback_boundaries': [],
-                    'buffer_bytes': 0, 'prepare_seconds': time.perf_counter()-start}
+            return {
+                "optimized": [],
+                "fallbacks": [],
+                "backend": "generic",
+                "captured": [],
+                "execution_type": "fallback",
+                "native_fragments": [],
+                "python_boundaries": [],
+                "readback_boundaries": [],
+                "buffer_bytes": 0,
+                "prepare_seconds": time.perf_counter() - start,
+            }
+
         self.initialize()
         from ._execution import ExecutionPlan
+
         plan = ExecutionPlan(self, backend=backend)
         self._execution_plan = plan
-        return {'optimized': list(plan.optimized), 'fallbacks': list(plan.fallbacks),
-                'backend': plan.backend, 'execution_type': getattr(plan, 'execution_type', 'fallback'),
-                'native_fragments': (['NPT integration','shared neighbors','NEP candidate CSR','static umbrella','commit']
-                                     if getattr(plan,'resident_execution',None) is not None else list(plan.captured)),
-                'python_boundaries': (['public run/step','observers and output events']
-                                      if getattr(plan,'resident_execution',None) is not None else ['per-step Python dispatch']),
-                'readback_boundaries': (['neighbor validity/rebuild/allocation','NEP allocation status','sampling output and commit validation']
-                                        if getattr(plan,'resident_execution',None) is not None else ['existing provider checks']),
-                'captured': list(plan.captured),
-                'buffer_bytes': plan.buffer_bytes,
-                'buffer_bytes_scope': 'Resident CuPy storage and captured CuPy pools only; excludes Torch graph pools, candidate buffers, NEP allocations and driver graph metadata. Use allocation traces for peak memory.',
-                'prepare_seconds': time.perf_counter()-start}
+        has_native_loop = getattr(plan, "resident_execution", None) is not None
+        if has_native_loop:
+            native_fragments = [
+                "NPT integration", "shared neighbors", "NEP candidate CSR",
+                "static umbrella", "commit",
+            ]
+            python_boundaries = ["public run/step", "observers and output events"]
+            readback_boundaries = [
+                "neighbor validity/rebuild/allocation", "NEP allocation status",
+                "sampling output and commit validation",
+            ]
+        else:
+            native_fragments = list(plan.captured)
+            python_boundaries = ["per-step Python dispatch"]
+            readback_boundaries = ["existing provider checks"]
+        return {
+            "optimized": list(plan.optimized),
+            "fallbacks": list(plan.fallbacks),
+            "backend": plan.backend,
+            "execution_type": getattr(plan, "execution_type", "fallback"),
+            "native_fragments": native_fragments,
+            "python_boundaries": python_boundaries,
+            "readback_boundaries": readback_boundaries,
+            "captured": list(plan.captured),
+            "buffer_bytes": plan.buffer_bytes,
+            "buffer_bytes_scope": (
+                "Resident CuPy storage and captured CuPy pools only; excludes Torch "
+                "graph pools, candidate buffers, NEP allocations and driver graph "
+                "metadata. Use allocation traces for peak memory."
+            ),
+            "prepare_seconds": time.perf_counter() - start,
+        }
 
     def step(self) -> None:
         """Advance one full timestep, then commit hooks before observation."""
@@ -311,7 +372,7 @@ class Simulation:
         if self._execution_plan is None:
             notify_observers(self.observers, self)
         else:
-            for observer in self.observers:
+            for observer in due_observers(self.observers, self.step_count):
                 observer(self)
                 self._execution_plan.validate()
 

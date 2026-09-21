@@ -42,6 +42,15 @@ def callback_key(obj):
             ('apply', 'update', '__call__', 'before_step', 'after_step', 'geometry_changed')))
 
 
+def observer_key(observer):
+    from ..observers import CallbackObserver, scheduled_interval
+    registration = None
+    if type(observer) is CallbackObserver:
+        registration = (callback_key(observer.callback),
+                        id(function(observer.observe)), observer.interval)
+    return callback_key(observer), scheduled_interval(observer), registration
+
+
 def evaluator_key(evaluator):
     if evaluator is None:
         return None
@@ -86,7 +95,7 @@ def signature(sim):
                 for op, _ in ops),
             tuple(callback_key(h) for h in sim.hooks),
             tuple(callback_key(u) for u in sim.updaters),
-            tuple(callback_key(o) for o in sim.observers),
+            tuple(observer_key(o) for o in sim.observers),
             tuple(callback_key(c) for c in sim.context.constraints), state_layout(sim.state))
 
 

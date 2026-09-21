@@ -30,14 +30,8 @@ class CapturedSegment:
 
 
 def observer_interval(observer):
-    from .. import observers as builtins
-    from ._execution import function
-    known = (builtins.TableLogger, builtins.ConsoleLogger, builtins.HistoryRecorder,
-             builtins.StateValidator, builtins.TrajectoryWriter, builtins.CheckpointWriter)
-    if (type(observer) in known and '__call__' not in vars(observer)
-            and function(observer.__call__) is builtins._RESIDENT_INTERVAL_CALL):
-        return observer.interval
-    return None
+    from ..observers import scheduled_interval
+    return scheduled_interval(observer)
 
 
 def runtime_methods(sim):
@@ -304,6 +298,7 @@ class ResidentExecution:
 
     def run(self,nsteps):
         from operator import index
+        from ..observers import due_observers
         nsteps = index(nsteps)
         if nsteps <= 0:
             return
@@ -320,12 +315,10 @@ class ResidentExecution:
             self._run_chunk(remaining)
             if runtime.log_dir is not None and self.sim.step_count % runtime.config.log_interval == 0:
                 runtime._write_logs(runtime.current)
-            for observer in self.sim.observers:
-                interval = observer_interval(observer)
-                if interval is None or self.sim.step_count % interval == 0:
-                    observer(self.sim)
-                    self.plan.validate()
-                    self.publish_boundary()
+            for observer in due_observers(self.sim.observers, self.sim.step_count):
+                observer(self.sim)
+                self.plan.validate()
+                self.publish_boundary()
 
     def _run_chunk(self,nsteps):
         import torch

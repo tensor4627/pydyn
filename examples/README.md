@@ -1,5 +1,7 @@
 # PyDyn Examples
 
+For Python assembly and periodic callbacks, open the [MD frontend notebook](notebooks/md_frontend.ipynb) and [frontend reference](../docs/python_frontend_zh.md). Run All uses a generated Cu/EMT example; an optional profile accepts original NEP and pyGAS artifacts. Use a GPU kernel with PyDyn installed.
+
 For native NEP + a Python-defined CV umbrella, use
 [`nep_sampling.py`](nep_sampling.py). All scientific settings are explicit;
 the script runs biased NVE and saves a paired MD/sampling checkpoint. See the
