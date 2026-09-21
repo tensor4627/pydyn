@@ -799,3 +799,5 @@ Constant and linear temperature/pressure schedules are resolved inside the nativ
 Reported `buffer_bytes` counts resident CuPy storage and captured CuPy pools only. Torch graph pools, candidate graphs, NEP and driver allocations are excluded; measure peak memory separately.
 
 For native-loop benchmarks, `tools.benchmark_native_execution` additionally accepts `--stepwise` and `--observer-interval N` to measure public-entry and built-in scalar-history handoff costs in separate runs. Fixed-capacity masking can increase model arithmetic and memory despite reducing submissions; resident execution is not a throughput guarantee.
+
+For the unchanged built-in masked mean-distance umbrella, device preparation now reports `Active-prefix umbrella CUDA graph`. It computes only the device-counted valid prefix while retaining fixed-capacity pair storage; no model re-export or checkpoint identity migration is needed. Modified/unrecognized artifacts retain their existing model execution. This specialization does not change default auto execution, neighbor cutoffs, skin, bias parameters or numeric tolerances.

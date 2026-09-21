@@ -241,12 +241,16 @@ class ResidentExecution:
         bridge = [ct.cast(self.physical._candidates,ct.c_void_p).value,
                   ct.cast(self.physical._lib.pydyn_nep_error,ct.c_void_p).value,self.engine.ptr]
         axes = [config.components.index(a) if a in config.components else -1 for a in ('x','y','z')]
+        from ..sampling.masked import native_umbrella_parameters
+        parameters = native_umbrella_parameters(self.bias.runtime.runner.model)
+        self.sampling_implementation = ('Active-prefix umbrella CUDA graph' if parameters is not None
+                                        else 'LibTorch masked umbrella forward/forces/full virial')
         self.program = module.ResidentProgram(self.tensors,self.bias.runtime.state,graphlist,self.neighbors,
             artifact.getvalue(),bridge,axes,sim.dt,Constants.e_to_mv2,Constants.kB*sim.conditions.target_temp,
-            sim.conditions.particle_dof(state),Constants.mv2_to_e,barostat.pressure_dof,op.pchain)
+            sim.conditions.particle_dof(state),Constants.mv2_to_e,barostat.pressure_dof,op.pchain,[] if parameters is None else list(parameters))
         self.program.set_schedules(self.schedules())
         self.model_state={k:v.detach().clone() for k,v in self.bias.runtime.runner.model.state_dict().items()}
-        self.model_graph=str(self.bias.runtime.runner.model.forward.graph)
+        self.model_graph=tuple((n,str(m.forward.graph)) for n,m in self.bias.runtime.runner.model.named_modules())
         self.frozen = self.key()
         self.last_calls = 0
         self.buffer_bytes = sum(a.nbytes for a in self.buffers.values())+sum(x.pool.total_bytes() for x in self.drive_segments+[self.reduction])
@@ -269,7 +273,11 @@ class ResidentExecution:
         from ..forces.nep_force import _RESIDENT_ORIGINALS as nep_methods
         from ..sampling.integrations.pydyn import _RESIDENT_ORIGINALS as bias_methods
         from ._execution import function
-        return (runtime_methods(self.sim),self.sim.context.target_temp,repr(self.sim.context.target_stress._schedules),
+        model=b.runtime.runner.model
+        vectors=getattr(model,'vectors',None)
+        model_configuration=(getattr(model,'center',None),getattr(model,'stiffness',None),
+                             getattr(vectors,'use_internal_dtype',None),getattr(vectors,'internal_dtype',None))
+        return (model_configuration,runtime_methods(self.sim),self.sim.context.target_temp,repr(self.sim.context.target_stress._schedules),
                 tuple(id(function(getattr(p,k))) for k in nep_methods),
                 tuple(id(function(getattr(b,k))) for k in bias_methods),
                 (s._master.delay,s._master.every,s._master.check,s._master.safety_check) if s._master is not None else None,
@@ -285,7 +293,8 @@ class ResidentExecution:
         if cp.cuda.runtime.getDevice()!=self.sim.state.r.device.id:
             raise RuntimeError("Current CUDA device differs from resident state")
         current=self.bias.runtime.runner.model.state_dict()
-        if (str(self.bias.runtime.runner.model.forward.graph)!=self.model_graph or current.keys()!=self.model_state.keys()
+        graphs=tuple((n,str(m.forward.graph)) for n,m in self.bias.runtime.runner.model.named_modules())
+        if (graphs!=self.model_graph or current.keys()!=self.model_state.keys()
                 or any(not torch.equal(current[k],v) for k,v in self.model_state.items())):
             raise RuntimeError('Native sampling model changed; call prepare() again')
         if self.key()!=self.frozen:

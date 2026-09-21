@@ -1,4 +1,5 @@
 #include "torch_runner.h"
+#include "active_umbrella.h"
 #include "native_neighbors.h"
 #include "graph.h"
 #include "flow.h"
@@ -30,6 +31,7 @@ class ResidentProgram {
     std::vector<std::shared_ptr<DeviceGraph>> graphs;
     std::shared_ptr<NativeNeighbors> neighbors;
     std::unique_ptr<ScriptRunner> model;
+    std::unique_ptr<ActiveUmbrella> active_umbrella;
     FlowConfig flow;
     using Nep=int(*)(void*,const double*,const int*,const long long*,const long long*,const double*,int);
     using Error=const char*(*)();
@@ -73,7 +75,7 @@ class ResidentProgram {
         stage("nep_reduce",[&]{graphs[4]->launch(stream);}); // Original CuPy energy/virial reductions.
         auto pairs=neighbors->packet();
         input["side_array"]=pairs[0];input["pair_mask"]=pairs[1];input["pair_count"]=pairs[2];
-        stage("sampling_model",[&]{current=model->evaluate(input);});
+        stage("sampling_model",[&]{current=active_umbrella?active_umbrella->evaluate():model->evaluate(input);});
         stage("sampling_validate",[&]{validate_output();});
         stage("bias_addition",[&]{a.at("force").copy_(a.at("physical_force")+current.at("forces"));
         a.at("virial").copy_(a.at("physical_virial")+current.at("virial").index_select(0,order).view({3,3}));
@@ -89,7 +91,7 @@ public:
     ResidentProgram(Packet arrays,Packet inputs,std::vector<std::shared_ptr<DeviceGraph>> segments,
         std::shared_ptr<NativeNeighbors> neighbor,py::bytes artifact,std::vector<uintptr_t> bridge,
         std::vector<int> axes,double dt,double scale,double temperature,double thermal_dof,double conversion,
-        double pdof,int plen):a(std::move(arrays)),input(std::move(inputs)),graphs(std::move(segments)),neighbors(neighbor),
+        double pdof,int plen,std::vector<double> umbrella):a(std::move(arrays)),input(std::move(inputs)),graphs(std::move(segments)),neighbors(neighbor),
         kt(temperature),dof(thermal_dof),units(conversion),pressure_dof(pdof),chain_length(plen) {
         if(bridge.size()!=3 || axes.size()!=3 || (graphs.size()!=5 && graphs.size()!=6))throw std::invalid_argument("Invalid resident program packet");
         flow.n=a.at("r").size(0);flow.dt=dt;flow.half_dt=dt*.5;flow.force_scale=scale;flow.count=0;
@@ -100,11 +102,17 @@ public:
             nvtx_library=dlopen("libnvToolsExt.so.1",RTLD_NOW|RTLD_LOCAL);
             if(nvtx_library){push=reinterpret_cast<int(*)(const char*)>(dlsym(nvtx_library,"nvtxRangePushA"));pop=reinterpret_cast<int(*)()>(dlsym(nvtx_library,"nvtxRangePop"));}
         }
-        model=std::make_unique<ScriptRunner>(artifact,a.at("r").device().index());
+
         order=torch::tensor({0,3,4,6,1,5,7,8,2},a.at("r").options().dtype(torch::kInt64));
         input["positions"]=a.at("r");input["cell"]=a.at("h");
         auto packet=neighbors->packet();input["side_array"]=packet[0];input["pair_mask"]=packet[1];input["pair_count"]=packet[2];
-        {py::gil_scoped_release no_gil;model->prepare_capture(input);}
+        if(!umbrella.empty()) {
+            if(umbrella.size()!=2)throw std::invalid_argument("Invalid umbrella specialization");
+            active_umbrella=std::make_unique<ActiveUmbrella>(a.at("r"),a.at("h"),packet[0],packet[2],umbrella[0],umbrella[1]);
+        } else {
+            model=std::make_unique<ScriptRunner>(artifact,a.at("r").device().index());
+            py::gil_scoped_release no_gil;model->prepare_capture(input);
+        }
     }
     ~ResidentProgram(){if(nvtx_library)dlclose(nvtx_library);}
     void trace(bool enabled){tracing=enabled;if(enabled && (!push || !pop))throw std::runtime_error("NVTX tracing library unavailable");}
@@ -163,7 +171,7 @@ public:
 void bind_resident_program(py::module_& m) {
     py::class_<ResidentProgram>(m,"ResidentProgram")
       .def(py::init<std::map<std::string,torch::Tensor>,std::map<std::string,torch::Tensor>,std::vector<std::shared_ptr<DeviceGraph>>,
-         std::shared_ptr<NativeNeighbors>,py::bytes,std::vector<uintptr_t>,std::vector<int>,double,double,double,double,double,double,int>())
+         std::shared_ptr<NativeNeighbors>,py::bytes,std::vector<uintptr_t>,std::vector<int>,double,double,double,double,double,double,int,std::vector<double>>())
       .def("run",&ResidentProgram::run,py::call_guard<py::gil_scoped_release>())
       .def("refresh",&ResidentProgram::refresh,py::call_guard<py::gil_scoped_release>())
       .def("trace",&ResidentProgram::trace)

@@ -57,6 +57,7 @@ def test_resident_native_loop_and_segmented_calls(factory):
     initial=b[0].state.copy();revision=b[1].runtime.revision
     report=b[0].prepare(backend='device')
     assert report['execution_type']=='resident',report
+    assert 'Active-prefix umbrella CUDA graph' in report['captured']
     cp.testing.assert_array_equal(initial.p,b[0].state.p)
     assert b[1].runtime.revision==revision
     # A native run must not accidentally use the Python step loop.
@@ -202,6 +203,15 @@ def test_schedule_implementation_change_invalidates_native_plan(factory,monkeypa
     sim.prepare(backend='device')
     original=Constant.value_at
     monkeypatch.setattr(Constant,'value_at',lambda self,**kw:original(self,**kw))
+    with pytest.raises(RuntimeError,match='configuration changed'):
+        sim.run(1)
+    assert sim.step_count==0
+
+
+def test_active_umbrella_configuration_change_invalidates_plan(factory):
+    sim,bias,_=factory()
+    sim.prepare(backend='device')
+    bias.runtime.runner.model.vectors.use_internal_dtype=True
     with pytest.raises(RuntimeError,match='configuration changed'):
         sim.run(1)
     assert sim.step_count==0

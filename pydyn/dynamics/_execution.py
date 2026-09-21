@@ -234,7 +234,7 @@ class ExecutionPlan:
                 self.execution_type = ('hybrid' if any(observer_interval(o) is None
                     for o in sim.observers) else 'resident')
                 self.captured.extend(['Resident kinetic virial and pressure drive (two stages)',
-                                      'Resident NEP energy/virial reduction', 'LibTorch masked umbrella forward/forces/full virial'])
+                                      'Resident NEP energy/virial reduction', self.resident_execution.sampling_implementation])
                 self.buffer_bytes += self.resident_execution.buffer_bytes
                 self.optimized.append('Native resident NPT/NEP/static-umbrella run loop')
                 self.fallbacks = []

@@ -771,3 +771,5 @@ python -m tools.benchmark_sampling_pairs --structure structure.xyz --model nep.t
 报告中的 `buffer_bytes` 仅统计常驻 CuPy 存储及 CuPy 捕获池，不含 Torch 图池、候选图、NEP 或驱动分配；峰值显存须独立测量。
 
 原生循环短测工具 `tools.benchmark_native_execution` 支持 `--stepwise` 和 `--observer-interval N`，分别测量逐步公开入口与内置标量历史 observer 的交接成本。固定容量屏蔽可能增加模型计算及显存，即使减少提交也不保证提高吞吐。
+
+对未改动的内置 masked mean-distance umbrella，设备准备报告现在显示 `Active-prefix umbrella CUDA graph`。pairs 仍按容量分配，但数值内核只计算设备端边数指定的有效前缀；无需重新导出模型或迁移 checkpoint 身份。修改过或无法识别的产物保留原模型执行方式。默认 auto 路径、邻居 cutoff、skin、偏置参数及数值容差不变。
