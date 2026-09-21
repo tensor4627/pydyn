@@ -46,36 +46,3 @@ class MaskedMeanDistanceUmbrella(torch.nn.Module):
         result['forces'] = -pg
         result['virial'] = (cell.T @ (-hg)).flatten()[self.virial_order]
         return result
-
-
-_ORIGINAL_FORWARD = MaskedMeanDistanceUmbrella.forward
-_ORIGINAL_VECTORS = PCVectorLB.forward
-
-
-def native_umbrella_parameters(model):
-    """Recognize the complete maintained artifact, never just its class name."""
-    import re
-    if (MaskedMeanDistanceUmbrella.forward is not _ORIGINAL_FORWARD
-            or PCVectorLB.forward is not _ORIGINAL_VECTORS
-            or getattr(model, 'original_name', None) != 'MaskedMeanDistanceUmbrella'):
-        return None
-    try:
-        if model.vectors.use_internal_dtype:
-            return None
-        center, stiffness = float(model.center), float(model.stiffness)
-        reference = torch.jit.script(MaskedMeanDistanceUmbrella(center, stiffness))
-        expected, actual = dict(reference.named_modules()), dict(model.named_modules())
-        if expected.keys() != actual.keys():
-            return None
-        def code(module):
-            return re.sub(r'___torch_mangle_\d+\.', '', module.code)
-        if any(code(expected[k]) != code(actual[k]) for k in expected):
-            return None
-        wanted, values = reference.state_dict(), model.state_dict()
-        if wanted.keys() != values.keys() or any(
-                wanted[k].dtype != values[k].dtype or wanted[k].shape != values[k].shape
-                or not torch.equal(wanted[k].to(values[k].device), values[k]) for k in wanted):
-            return None
-        return center, stiffness
-    except (AttributeError, TypeError, ValueError, RuntimeError):
-        return None

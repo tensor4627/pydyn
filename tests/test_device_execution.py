@@ -68,6 +68,8 @@ def test_graph_failure_never_replays_reference(native, monkeypatch):
     executor = sim._execution_plan.device_executors[0]
     calls=[]
     class BrokenGraph:
+        def wait(self, **kwargs):
+            pass
         def launch(self, **kwargs):
             calls.append(1)
             raise RuntimeError('injected graph failure')

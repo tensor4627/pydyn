@@ -283,12 +283,12 @@ class Simulation:
         if has_native_loop:
             native_fragments = [
                 "NPT integration", "shared neighbors", "NEP candidate CSR",
-                "static umbrella", "commit",
+                "original static pyGAS model", "commit",
             ]
             python_boundaries = ["public run/step", "observers and output events"]
             readback_boundaries = [
                 "neighbor validity/rebuild/allocation", "NEP allocation status",
-                "sampling output and commit validation",
+                "dynamic sampling pair count", "sampling output and commit validation",
             ]
         else:
             native_fragments = list(plan.captured)

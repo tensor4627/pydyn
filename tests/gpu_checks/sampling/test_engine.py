@@ -127,3 +127,34 @@ def test_failed_step_keeps_previous_checkpoint(artifact, tmp_path):
     load_checkpoint(resumed, other, path, physical_id=PHYSICAL_ID)
     resumed.step()
     assert resumed.step_count == 3
+
+
+@pytest.mark.parametrize('ensemble', ('nve', 'nvt'))
+def test_pointwise_compiler_sampling_and_cross_mode_restart(artifact, ensemble, tmp_path):
+    from pydyn.dynamics.compiler import PointwiseOp, PointwiseProgram, Store, field, timestep, exp
+    bundle, config = artifact
+    def assemble():
+        sim, bias, physical = make_sim(bundle.manifest, config, ensemble)
+        # Two declared state-only operators exercise free composition with a real
+        # sampling hook; no model formula or history implementation is changed.
+        program = PointwiseProgram((Store('p', field('p') * exp(-.1 * timestep())),))
+        sim.ensemble.op_list[1:1] = [(PointwiseOp(program), .5), (PointwiseOp(program), .5)]
+        return sim, bias
+    reference, reference_bias = assemble()
+    compiled, compiled_bias = assemble()
+    report = compiled.prepare()
+    assert any(r['kind'] == 'fused_kernel' for r in report['operator_compilation'])
+    reference.run(4); compiled.run(4)
+    path = save_checkpoint(compiled, compiled_bias, tmp_path / 'compiled.json', physical_id=PHYSICAL_ID)
+    resumed, resumed_bias = assemble()
+    load_checkpoint(resumed, resumed_bias, path, physical_id=PHYSICAL_ID)
+    assert resumed._execution_plan is None
+    reference.run(2); compiled.run(2); resumed.run(2)
+    for other, bias in ((compiled, compiled_bias), (resumed, resumed_bias)):
+        for name in ('r', 'p', 'box'):
+            cp.testing.assert_allclose(getattr(other.state, name), getattr(reference.state, name), rtol=0, atol=1e-12)
+        for name in reference_bias.runtime.state:
+            torch.testing.assert_close(bias.runtime.state[name], reference_bias.runtime.state[name], rtol=0, atol=1e-12)
+        for name in ('cv_now', 'bias', 'forces', 'virial'):
+            torch.testing.assert_close(bias.runtime.current[name], reference_bias.runtime.current[name], rtol=0, atol=1e-12)
+        assert other.step_count == bias.runtime.last_step == 6

@@ -44,7 +44,7 @@ def runtime_methods(sim):
             tuple((function(c.apply),c.removed_dof) for c in sim.context.constraints))
 
 
-def native_support(sim):
+def native_support(sim, instructions=None):
     from ._execution import trusted_evaluator, trusted_hook
     if type(sim.ensemble.force_evaluator).__module__ != "pydyn.sampling.integrations.pydyn":
         return "Native loop requires the built-in NEP + sampling evaluator"
@@ -67,9 +67,10 @@ def native_support(sim):
     config=sim.ensemble.barostat
     if any(hasattr(op,'config') and op.config is not config for op,_ in sim.ensemble.op_list):
         return 'Different NPT component configurations retain Python execution'
-    first,last=sim.ensemble.op_list[0][0],sim.ensemble.op_list[9][0]
-    if (first.ploop,first.pchain)!=(last.ploop,last.pchain):
-        return 'Asymmetric pressure chains retain Python execution'
+    if instructions is None:
+        first,last=sim.ensemble.op_list[0][0],sim.ensemble.op_list[9][0]
+        if (first.ploop,first.pchain)!=(last.ploop,last.pchain):
+            return 'Asymmetric pressure chains retain Python execution'
     evaluator = sim.ensemble.force_evaluator
     if type(evaluator) is not BiasedForceEvaluator or not trusted_evaluator(evaluator):
         return 'Native loop requires the built-in NEP + sampling evaluator'
@@ -82,11 +83,10 @@ def native_support(sim):
     if (sim.hooks != [bias] or not trusted_hook(bias) or sim.updaters
             or any(type(c) is not RemoveCOMMomentum or function(c.apply) is not _RESIDENT_COM_APPLY for c in sim.context.constraints)):
         return 'Custom hooks/updaters/constraints retain Python execution'
-    if getattr(bias.runtime.runner.model,'original_name',None) != 'MaskedMeanDistanceUmbrella':
-        return 'Unknown masked model retains Python execution'
-    if (bias.runtime.neighbor_protocol != 'masked_pairs_v1' or bias.runtime.config.mode != 'static'
-            or bias.runtime.config.cv_size != 1):
-        return 'Native static umbrella requires an explicit masked_pairs_v1 artifact'
+    import torch
+    if (bias.runtime.config.mode != 'static' or bias.runtime.neighbor_protocol != 'pairs_v1'
+            or not isinstance(getattr(bias.runtime.runner, 'model', None), torch.jit.ScriptModule)):
+        return 'Native sampling requires a static original pairs_v1 TorchScript artifact'
     from ..schedules import Constant, LinearRamp, as_schedule, _RESIDENT_SCHEDULE_VALUES
     if type(as_schedule(sim.context.target_temp)) not in (Constant, LinearRamp):
         return 'Custom temperature schedule retains Python execution'
@@ -131,6 +131,8 @@ class ResidentExecution:
         from ..forces.nep_force import _Engine
         from ase.data import atomic_numbers
         self.sim, self.plan = sim, plan
+        instructions = getattr(plan, "native_operator_program", None)
+        from .compiler.npt import BAROSTAT, THERMOSTAT, DRIVE
         self.bias = sim.ensemble.force_evaluator.bias
         self.physical = sim.ensemble.force_evaluator.base.registry.default_model
         service = self.physical.neighbor_list.service
@@ -146,7 +148,12 @@ class ResidentExecution:
         self.buffers = dict(force=cp.empty_like(state.r), virial=cp.empty((3,3)),
                             physical_virial=cp.empty((3,3)), energy=cp.empty(()),stress=cp.zeros(6))
         arrays.update(self.buffers)
-        arrays.update(thermal0=plan.device_executors[0].parameters,thermal1=plan.device_executors[1].parameters)
+        thermal = plan.device_executors
+        if instructions is None:
+            arrays.update(thermal0=thermal[0].parameters,thermal1=thermal[1].parameters)
+        else:
+            shared_parameters = thermal[0].parameters if thermal else cp.asarray([3.*state.N,.026,1.])
+            arrays.update(thermal0=shared_parameters,thermal1=shared_parameters)
         self.engine = _Engine(self.physical._lib, self.physical.model_file, state.N, state.r.device.id)
         elements = np.asarray([atomic_numbers[s] for s in self.physical.symbols])
         numbers = cp.asnumpy(state.atomic_number)
@@ -159,8 +166,17 @@ class ResidentExecution:
         self.force = self.engine.array(1,(3,state.N)).T
         self.virial = self.engine.array(2,(9,state.N))
         arrays['physical_force'] = self.force
-        op,scale = sim.ensemble.op_list[0]
-        arrays['barostat_times'] = cp.asarray([c*(sim.dt*scale)/op.ploop for _ in range(op.ploop) for c in nhc.FOURTH_ORDER_COEFFS])
+        if instructions is None:
+            op,scale = sim.ensemble.op_list[0]
+            arrays['barostat_times'] = cp.asarray([c*(sim.dt*scale)/op.ploop for _ in range(op.ploop) for c in nhc.FOURTH_ORDER_COEFFS])
+        else:
+            # Each pressure-chain node owns its original time coefficients.
+            for node in instructions:
+                if node.kind == BAROSTAT:
+                    op = sim.ensemble.op_list[node.indices[0]][0]
+                    arrays['barostat_times_'+str(node.indices[0])] = cp.asarray(
+                        [c*node.dt/op.ploop for _ in range(op.ploop) for c in nhc.FOURTH_ORDER_COEFFS])
+            arrays['barostat_times'] = cp.empty(0,dtype=cp.float64)
         self.arrays = arrays
         self.tensors = {k:tensor(a) for k,a in arrays.items()}
         kernels,self.kernel_owners = kernel_packet()
@@ -184,7 +200,7 @@ class ResidentExecution:
         self.dynamic_drive=cp.RawKernel(dynamic_source,'box_drive',options=('--fmad=false',))
         active=sum(1<<CELL_COMPONENTS.index(c) for c in config.components)
         coupled=sum(1<<CELL_COMPONENTS.index(c) for c in COUPLING_COMPONENTS[config.couple])
-        def drive(s,b,v):
+        def drive(s,b,v,dt):
             from .ensembles._work_kernels import _gradient
             velocity=s.p/s.m[:,None]
             raw=cp.empty((3,3))
@@ -197,7 +213,7 @@ class ResidentExecution:
             if sim.conditions.target_stress_is_static and work is not None:
                 gradient=cp.empty((3,3))
                 _gradient((1,),(1,),(s.box,work.deviatoric_sigma,lu,piv,info,np.float64(work.hydrostatic_pressure),gradient))
-                if not _drive_kernels.update(config,v,kinetic,b.box_p,s.N,sim.dt*.5,gradient=gradient,physical=True):
+                if not _drive_kernels.update(config,v,kinetic,b.box_p,s.N,dt,gradient=gradient,physical=True):
                     raise RuntimeError('Unsupported resident box drive')
             else:
                 # Original determinant sign/log/exp order on the same pivoted LU.
@@ -207,11 +223,12 @@ class ResidentExecution:
                 logdet=cp.log(cp.abs(diag)).sum()
                 volume=cp.abs(cp.where(info>0,0.,signs)*cp.exp(cp.where(info>0,-cp.inf,logdet)))
                 self.dynamic_drive((1,),(1,),(v,kinetic,v,volume,b.box_p,np.int32(active),np.int32(coupled),
-                    np.int64(s.N),np.float64(sim.dt*.5),np.int32(1),np.int32(1),self.buffers['stress']))
+                    np.int64(s.N),np.float64(dt),np.int32(1),np.int32(1),self.buffers['stress']))
                 gradient=volume
             return velocity,raw,kinetic,gradient
-        self.drive_segments = [CapturedSegment(_native_npt,lambda:drive(dummy,dummy_barostat,zero_virial),
-              lambda:drive(state,barostat,self.buffers['virial'])) for _ in range(2)]
+        drive_times = [sim.dt*.5]*2 if instructions is None else [node.dt for node in instructions if node.kind == DRIVE]
+        self.drive_segments = [CapturedSegment(_native_npt,lambda dt=dt:drive(dummy,dummy_barostat,zero_virial,dt),
+              lambda dt=dt:drive(state,barostat,self.buffers['virial'],dt)) for dt in drive_times]
         virial_order = cp.asarray([0,3,4,6,1,5,7,8,2])
         def reduce(e,v):
             energy=e.sum();virial=v.sum(axis=1)[virial_order].reshape(3,3)
@@ -235,16 +252,28 @@ class ResidentExecution:
         bridge = [ct.cast(self.physical._candidates,ct.c_void_p).value,
                   ct.cast(self.physical._lib.pydyn_nep_error,ct.c_void_p).value,self.engine.ptr]
         axes = [config.components.index(a) if a in config.components else -1 for a in ('x','y','z')]
-        from ..sampling.masked import native_umbrella_parameters
-        parameters = native_umbrella_parameters(self.bias.runtime.runner.model)
-        self.sampling_implementation = ('Active-prefix umbrella CUDA graph' if parameters is not None
-                                        else 'LibTorch masked umbrella forward/forces/full virial')
+        self.sampling_implementation = 'Original pyGAS TorchScript forward/backward (dynamic pairs)'
         self.program = module.ResidentProgram(self.tensors,self.bias.runtime.state,graphlist,self.neighbors,
             artifact.getvalue(),bridge,axes,sim.dt,Constants.e_to_mv2,Constants.kB*sim.conditions.target_temp,
-            sim.conditions.particle_dof(state),Constants.mv2_to_e,barostat.pressure_dof,op.pchain,[] if parameters is None else list(parameters))
+            sim.conditions.particle_dof(state),Constants.mv2_to_e,barostat.pressure_dof,len(barostat.R)-1,self.bias.runtime.config.cv_size)
+        if instructions is not None:
+            thermal_slots = {g.operator_index:i for i,g in enumerate(thermal)}
+            drive_slots = iter(range(len(thermal),len(thermal)+len(self.drive_segments)))
+            code, chain_times = [], []
+            for node in instructions:
+                slot = -1
+                if node.kind == THERMOSTAT:
+                    slot = thermal_slots[node.indices[0]]
+                elif node.kind == DRIVE:
+                    slot = next(drive_slots)
+                elif node.kind == BAROSTAT:
+                    slot = len(chain_times)
+                    chain_times.append(self.tensors['barostat_times_'+str(node.indices[0])])
+                code.append([node.kind,slot,node.dt])
+            self.program.configure_plan(code,chain_times,len(graphlist)-1 if self.constraint_segment is None else len(graphlist)-2,
+                                        -1 if self.constraint_segment is None else len(graphlist)-1)
         self.program.set_schedules(self.schedules())
-        self.model_state={k:v.detach().clone() for k,v in self.bias.runtime.runner.model.state_dict().items()}
-        self.model_graph=tuple((n,str(m.forward.graph)) for n,m in self.bias.runtime.runner.model.named_modules())
+        self.model_signature = self._model_signature()
         self.frozen = self.key()
         self.last_calls = 0
         self.buffer_bytes = sum(a.nbytes for a in self.buffers.values())+sum(x.pool.total_bytes() for x in self.drive_segments+[self.reduction])
@@ -267,11 +296,7 @@ class ResidentExecution:
         from ..forces.nep_force import _RESIDENT_ORIGINALS as nep_methods
         from ..sampling.integrations.pydyn import _RESIDENT_ORIGINALS as bias_methods
         from ._execution import function
-        model=b.runtime.runner.model
-        vectors=getattr(model,'vectors',None)
-        model_configuration=(getattr(model,'center',None),getattr(model,'stiffness',None),
-                             getattr(vectors,'use_internal_dtype',None),getattr(vectors,'internal_dtype',None))
-        return (model_configuration,runtime_methods(self.sim),self.sim.context.target_temp,repr(self.sim.context.target_stress._schedules),
+        return (runtime_methods(self.sim),self.sim.context.target_temp,repr(self.sim.context.target_stress._schedules),
                 tuple(id(function(getattr(p,k))) for k in nep_methods),
                 tuple(id(function(getattr(b,k))) for k in bias_methods),
                 (s._master.delay,s._master.every,s._master.check,s._master.safety_check) if s._master is not None else None,
@@ -282,15 +307,21 @@ class ResidentExecution:
                                  if not isinstance(v,cp.ndarray))) for name,ext in self.sim.state.iter_extensions()),
                 tuple((id(o),getattr(o,'interval',None)) for o in self.sim.observers))
 
+    def _model_signature(self):
+        # Freeze all serialized attributes/methods, including custom scalars and
+        # unregistered tensors, without knowing any particular CV or bias.
+        import hashlib
+        import torch
+        artifact = io.BytesIO()
+        torch.jit.save(self.bias.runtime.runner.model, artifact)
+        return hashlib.sha256(artifact.getvalue()).digest()
+
     def validate(self):
         import torch
         if cp.cuda.runtime.getDevice()!=self.sim.state.r.device.id:
             raise RuntimeError("Current CUDA device differs from resident state")
-        current=self.bias.runtime.runner.model.state_dict()
-        graphs=tuple((n,str(m.forward.graph)) for n,m in self.bias.runtime.runner.model.named_modules())
-        if (graphs!=self.model_graph or current.keys()!=self.model_state.keys()
-                or any(not torch.equal(current[k],v) for k,v in self.model_state.items())):
-            raise RuntimeError('Native sampling model changed; call prepare() again')
+        if self._model_signature() != self.model_signature:
+            raise RuntimeError('Native sampling model/configuration changed; call prepare() again')
         if self.key()!=self.frozen:
             raise RuntimeError('Native configuration changed; call prepare() again')
         if self.bias.runtime.last_step!=self.sim.step_count:
@@ -357,7 +388,7 @@ class ResidentExecution:
         self.sim.invalidate_caches()
 
     def publish_boundary(self):
-        # Static umbrella has no deposit history. An allowed boundary geometry
+        # Static sampling has no deposit history. An allowed boundary geometry
         # edit refreshes the current packet without advancing its commit clock.
         from ..sampling.integrations._geometry import geometry_matches
         if geometry_matches(self.sim.state,self.bias._geometry):
@@ -377,7 +408,7 @@ class ResidentExecution:
 
 
 def compile_resident(sim,plan):
-    reason=native_support(sim)
+    reason=native_support(sim,getattr(plan,"native_operator_program",None))
     if reason:
         return None,reason
     import importlib.util

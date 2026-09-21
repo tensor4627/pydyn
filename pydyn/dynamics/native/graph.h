@@ -24,6 +24,8 @@ public:
         if(last)cudaEventDestroy(last);
         if(capture_stream)cudaStreamDestroy(capture_stream);
     }
+    void wait(cudaStream_t stream) {if(pending)cuda_checked(cudaStreamWaitEvent(stream,last,0));}
+    void synchronize() {if(pending)cuda_checked(cudaEventSynchronize(last));}
     uintptr_t stream_ptr() const {return reinterpret_cast<uintptr_t>(capture_stream);}
     void begin() {
         if(graph || capturing)throw std::runtime_error("Graph capture is single-use");
@@ -37,7 +39,7 @@ public:
     }
     void launch(cudaStream_t stream) {
         if(!executable)throw std::runtime_error("Graph is not instantiated");
-        if(pending)cuda_checked(cudaStreamWaitEvent(stream,last,0));
+        wait(stream);
         cuda_checked(cudaGraphLaunch(executable,stream));
         cuda_checked(cudaEventRecord(last,stream));pending=true;
     }

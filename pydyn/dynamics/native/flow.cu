@@ -28,6 +28,11 @@ __global__ void advance(FlowConfig cfg, int mode, const double* x, const double*
     axis = i % 3;
     if (mode == 0) {
         out[i] = x[i] * c[6+axis];
+    } else if (mode == 3) {
+        double pos = r[i] * c[6+axis];
+        double b = x[i] / mass[i/3];
+        pos += (cfg.dt * b) * c[9+axis];
+        out[i] = pos;
     } else {
         double p = x[i] * c[axis];
         double b = cfg.force_scale * f[i];

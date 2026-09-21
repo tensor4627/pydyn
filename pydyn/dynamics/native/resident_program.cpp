@@ -1,5 +1,4 @@
 #include "torch_runner.h"
-#include "active_umbrella.h"
 #include "native_neighbors.h"
 #include "graph.h"
 #include "flow.h"
@@ -31,13 +30,20 @@ class ResidentProgram {
     std::vector<std::shared_ptr<DeviceGraph>> graphs;
     std::shared_ptr<NativeNeighbors> neighbors;
     std::unique_ptr<ScriptRunner> model;
-    std::unique_ptr<ActiveUmbrella> active_umbrella;
     FlowConfig flow;
+    struct Instruction {int kind,slot;double dt;};
+    std::vector<Instruction> instructions;
+    std::vector<T> pressure_times;
+    int reduction_graph=4,constraint_graph=-1;
+    int64_t instruction_dispatches=0;
+    bool configured=false;
+
     using Nep=int(*)(void*,const double*,const int*,const long long*,const long long*,const double*,int);
     using Error=const char*(*)();
     Nep nep; Error error;void* engine;
     double kt,dof,units,pressure_dof;
     int chain_length;
+    int64_t cv_size;
     T order,snapshot_r,snapshot_h;
     bool valid=false,failed=false;
     int64_t steps=0,committed=0,calls=0;
@@ -56,7 +62,7 @@ class ResidentProgram {
             auto v=current.at(name);
             if(v.scalar_type()!=torch::kFloat64 || v.device()!=a.at("r").device())throw std::runtime_error("Invalid native bias dtype/device");
             std::vector<int64_t> shape;
-            if(std::string(name)=="cv_now")shape={1};
+            if(std::string(name)=="cv_now")shape={cv_size};
             if(std::string(name)=="forces")shape={flow.n,3};
             if(std::string(name)=="virial")shape={9};
             if(v.sizes()!=torch::IntArrayRef(shape))throw std::runtime_error("Invalid native bias shape");
@@ -72,10 +78,16 @@ class ResidentProgram {
                reinterpret_cast<const long long*>(c[2].data_ptr<int64_t>()),ptr("h"),neighbors->max_neighbors()))
             throw std::runtime_error(error());});
         ++calls;
-        stage("nep_reduce",[&]{graphs[4]->launch(stream);}); // Original CuPy energy/virial reductions.
+        stage("nep_reduce",[&]{graphs[reduction_graph]->launch(stream);}); // Original CuPy energy/virial reductions.
         auto pairs=neighbors->packet();
-        input["side_array"]=pairs[0];input["pair_mask"]=pairs[1];input["pair_count"]=pairs[2];
-        stage("sampling_model",[&]{current=active_umbrella?active_umbrella->evaluate():model->evaluate(input);});
+        stage("sampling_handoff",[&]{
+            // The original pyGAS ABI takes a dynamically sized Tensor. Only its
+            // length crosses to the host; narrow() retains the device storage.
+            auto count=pairs[2].item<int64_t>();
+            if(count<0 || count>pairs[0].size(0))throw std::runtime_error("Invalid sampling pair count");
+            input["side_array"]=pairs[0].narrow(0,0,count);
+        });
+        stage("sampling_model",[&]{current=model->evaluate(input);});
         stage("sampling_validate",[&]{validate_output();});
         stage("bias_addition",[&]{a.at("force").copy_(a.at("physical_force")+current.at("forces"));
         a.at("virial").copy_(a.at("physical_virial")+current.at("virial").index_select(0,order).view({3,3}));
@@ -91,9 +103,10 @@ public:
     ResidentProgram(Packet arrays,Packet inputs,std::vector<std::shared_ptr<DeviceGraph>> segments,
         std::shared_ptr<NativeNeighbors> neighbor,py::bytes artifact,std::vector<uintptr_t> bridge,
         std::vector<int> axes,double dt,double scale,double temperature,double thermal_dof,double conversion,
-        double pdof,int plen,std::vector<double> umbrella):a(std::move(arrays)),input(std::move(inputs)),graphs(std::move(segments)),neighbors(neighbor),
-        kt(temperature),dof(thermal_dof),units(conversion),pressure_dof(pdof),chain_length(plen) {
-        if(bridge.size()!=3 || axes.size()!=3 || (graphs.size()!=5 && graphs.size()!=6))throw std::invalid_argument("Invalid resident program packet");
+        double pdof,int plen,int64_t dimensions):a(std::move(arrays)),input(std::move(inputs)),graphs(std::move(segments)),neighbors(neighbor),
+        kt(temperature),dof(thermal_dof),units(conversion),pressure_dof(pdof),chain_length(plen),cv_size(dimensions) {
+        if(cv_size<1)throw std::invalid_argument("Positive CV dimension required");
+        if(bridge.size()!=3 || axes.size()!=3 || graphs.empty())throw std::invalid_argument("Invalid resident program packet");
         flow.n=a.at("r").size(0);flow.dt=dt;flow.half_dt=dt*.5;flow.force_scale=scale;flow.count=0;
         for(int k=0;k<3;++k){flow.axes[k]=axes[k];if(axes[k]>=0)++flow.count;}
         for(auto& item:a)if(!item.second.is_cuda() || item.second.device()!=a.at("r").device())throw std::invalid_argument("Resident tensors must share a CUDA device");
@@ -105,16 +118,55 @@ public:
 
         order=torch::tensor({0,3,4,6,1,5,7,8,2},a.at("r").options().dtype(torch::kInt64));
         input["positions"]=a.at("r");input["cell"]=a.at("h");
-        auto packet=neighbors->packet();input["side_array"]=packet[0];input["pair_mask"]=packet[1];input["pair_count"]=packet[2];
-        if(!umbrella.empty()) {
-            if(umbrella.size()!=2)throw std::invalid_argument("Invalid umbrella specialization");
-            active_umbrella=std::make_unique<ActiveUmbrella>(a.at("r"),a.at("h"),packet[0],packet[2],umbrella[0],umbrella[1]);
-        } else {
-            model=std::make_unique<ScriptRunner>(artifact,a.at("r").device().index());
-            py::gil_scoped_release no_gil;model->prepare_capture(input);
-        }
+        // No model recognition, formula replacement or model graph capture.
+        // The original artifact owns forward, backward and virial calculation.
+        model=std::make_unique<ScriptRunner>(artifact,a.at("r").device().index());
     }
     ~ResidentProgram(){if(nvtx_library)dlclose(nvtx_library);}
+    void configure_plan(const std::vector<std::vector<double>>& code,std::vector<T> times,
+                        int reduction,int constraint) {
+        if(configured || valid || steps || failed)throw std::runtime_error("Cannot replace an active native operator plan");
+        if(code.empty() || code.size()>384 || reduction<0 || reduction>=(int)graphs.size()
+           || constraint < -1 || constraint >= (int)graphs.size())throw std::invalid_argument("Invalid native operator plan resources");
+        std::vector<Instruction> checked;
+        for(const auto& row:code) {
+            if(row.size()!=3)throw std::invalid_argument("Invalid native instruction shape");
+            for(double v:row)if(!std::isfinite(v))throw std::invalid_argument("Non-finite native instruction");
+            if(row[0]<0 || row[0]>7 || row[0]!=std::floor(row[0]) || row[1]<-1
+                || row[1]>384 || row[1]!=std::floor(row[1]))throw std::invalid_argument("Invalid native opcode/slot");
+            Instruction op{(int)row[0],(int)row[1],row[2]};
+            if((op.kind==1 || op.kind==2) && (op.slot<0 || op.slot>=(int)graphs.size()))
+                throw std::invalid_argument("Invalid operator graph slot");
+            if(op.kind==0 && (op.slot<0 || op.slot>=(int)times.size()))
+                throw std::invalid_argument("Invalid pressure-chain times slot");
+            checked.push_back(op);
+        }
+        for(const auto& t:times)if(!t.is_cuda() || t.device()!=a.at("r").device()
+            || t.scalar_type()!=torch::kFloat64 || !t.is_contiguous() || t.dim()!=1 || t.numel()<1)
+            throw std::invalid_argument("Invalid native pressure time storage");
+        instructions=std::move(checked);pressure_times=std::move(times);
+        reduction_graph=reduction;constraint_graph=constraint;configured=true;
+    }
+    void execute_plan(cudaStream_t stream) {
+        for(const auto& op:instructions) {
+            FlowConfig local=flow;local.half_dt=op.dt;local.dt=op.dt;
+            switch(op.kind) {
+                case 0: stage("barostat_chain",[&]{const auto& times=pressure_times[op.slot];
+                    launch_barostat(ptr("xi"),ptr("p_xi"),ptr("R"),ptr("box_p"),ptr("W"),chain_length,flow.count,
+                                    pressure_dof,kt,times.data_ptr<double>(),times.numel(),stream);});break;
+                case 1: stage("thermostat",[&]{graphs[op.slot]->launch(stream);});break;
+                case 2: stage("barostat_drive",[&]{graphs[op.slot]->launch(stream);});break;
+                case 3: stage("momentum",[&]{launch_flow(local,2,ptr("p"),ptr("r"),ptr("force"),ptr("m"),ptr("box_p"),ptr("W"),ptr("p"),nullptr,stream);});break;
+                case 4: stage("position",[&]{launch_flow(local,3,ptr("p"),ptr("r"),nullptr,ptr("m"),ptr("box_p"),ptr("W"),ptr("r"),nullptr,stream);});break;
+                case 5: stage("box",[&]{launch_flow(local,0,ptr("h"),ptr("r"),nullptr,ptr("m"),ptr("box_p"),ptr("W"),ptr("h"),nullptr,stream);});break;
+                case 6: forces(stream);break;
+                case 7: valid=false;break;
+            }
+            ++instruction_dispatches;
+        }
+        if(constraint_graph>=0)stage("constraints",[&]{graphs[constraint_graph]->launch(stream);});
+    }
+    int64_t dispatched()const{return instruction_dispatches;}
     void trace(bool enabled){tracing=enabled;if(enabled && (!push || !pop))throw std::runtime_error("NVTX tracing library unavailable");}
     void diagnostics(bool enabled){diagnostic=enabled;timing.clear();}
     std::map<std::string,std::vector<double>> diagnostic_times()const{return timing;}
@@ -147,6 +199,7 @@ public:
                 }
                 finite(a.at("p"),"momenta");finite(a.at("m"),"masses");
                 if(!(a.at("m")>0).all().item<bool>())throw std::runtime_error("Masses must be positive");
+                if(configured) {execute_plan(stream);} else {
                 stage("barostat_chain",[&]{barostat(stream);});stage("thermostat",[&]{graphs[0]->launch(stream);});
                 forces(stream);stage("barostat_drive",[&]{graphs[2]->launch(stream);});
                 stage("npt_first",[&]{launch_flow(flow,1,ptr("p"),ptr("r"),ptr("force"),ptr("m"),ptr("box_p"),ptr("W"),ptr("p"),ptr("r"),stream);});
@@ -156,6 +209,7 @@ public:
                 stage("barostat_drive",[&]{graphs[3]->launch(stream);});
                 stage("thermostat",[&]{graphs[1]->launch(stream);});stage("barostat_chain",[&]{barostat(stream);});
                 if(graphs.size()==6)stage("constraints",[&]{graphs[5]->launch(stream);});
+                }
                 clock+=flow.dt;++steps;
                 // A second validation at commit is intentional; no validity cache.
                 stage("commit",[&]{validate_output();
@@ -169,9 +223,12 @@ public:
     double time()const{return clock;}double last_time()const{return last_clock;}int64_t force_calls()const{return calls;}
 };
 void bind_resident_program(py::module_& m) {
+    m.attr("operator_plan_abi")=2;
     py::class_<ResidentProgram>(m,"ResidentProgram")
       .def(py::init<std::map<std::string,torch::Tensor>,std::map<std::string,torch::Tensor>,std::vector<std::shared_ptr<DeviceGraph>>,
-         std::shared_ptr<NativeNeighbors>,py::bytes,std::vector<uintptr_t>,std::vector<int>,double,double,double,double,double,double,int,std::vector<double>>())
+         std::shared_ptr<NativeNeighbors>,py::bytes,std::vector<uintptr_t>,std::vector<int>,double,double,double,double,double,double,int,int64_t>())
+      .def("configure_plan",&ResidentProgram::configure_plan)
+      .def_property_readonly("instruction_dispatches",&ResidentProgram::dispatched)
       .def("run",&ResidentProgram::run,py::call_guard<py::gil_scoped_release>())
       .def("refresh",&ResidentProgram::refresh,py::call_guard<py::gil_scoped_release>())
       .def("trace",&ResidentProgram::trace)

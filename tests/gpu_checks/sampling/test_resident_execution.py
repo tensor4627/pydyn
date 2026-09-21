@@ -13,7 +13,7 @@ from pydyn.forces import ForceEvaluator, NEPForceModel
 from pydyn.neighbors import SharedNeighborList
 from pydyn.neighbors.cuda_neighbor import CudaNeighborList
 from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator, save_checkpoint, load_checkpoint
-from pydyn.sampling.masked import MaskedMeanDistanceUmbrella
+from examples.nep_sampling import MeanDistanceUmbrella
 
 
 @pytest.fixture
@@ -22,12 +22,12 @@ def factory():
     if not model or not library:pytest.skip('Set PYDYN_PAIRS_MODEL and PYDYN_PAIRS_LIBRARY')
     pytest.importorskip('pydyn.dynamics._native_device')
     atoms=bulk('GaN','wurtzite',a=3.19,c=5.19)*(5,5,3)
-    def make(*, ramp=False):
+    def make(*, ramp=False, artifact=None, cv_size=1):
         state=State().from_atoms(atoms)
         state.p=cp.asarray(np.random.default_rng(123).normal(0,3.,(len(atoms),3)))
         physical=NEPForceModel(model,library=library,neighbor_backend='pydyn')
-        cfg=SamplingConfig('static',tuple(map(int,atoms.numbers)),1,3.,64)
-        bias=PyGASForceModel(MaskedMeanDistanceUmbrella(2.,.2),cfg,CudaNeighborList(len(atoms),64,3.))
+        cfg=SamplingConfig('static',tuple(map(int,atoms.numbers)),cv_size,3.,64)
+        bias=PyGASForceModel(MeanDistanceUmbrella(2.,.2) if artifact is None else artifact,cfg,CudaNeighborList(len(atoms),64,3.))
         SharedNeighborList.bind({'nep':physical,'bias':bias},skin=.3)
         evaluator=BiasedForceEvaluator(ForceEvaluator.from_model(physical),bias)
         ensemble=MTTKNPT(.1,BarostatConfig.iso(1.),evaluator)
@@ -57,7 +57,7 @@ def test_resident_native_loop_and_segmented_calls(factory):
     initial=b[0].state.copy();revision=b[1].runtime.revision
     report=b[0].prepare(backend='device')
     assert report['execution_type']=='resident',report
-    assert 'Active-prefix umbrella CUDA graph' in report['captured']
+    assert 'Original pyGAS TorchScript forward/backward (dynamic pairs)' in report['optimized']
     cp.testing.assert_array_equal(initial.p,b[0].state.p)
     assert b[1].runtime.revision==revision
     # A native run must not accidentally use the Python step loop.
@@ -208,13 +208,95 @@ def test_schedule_implementation_change_invalidates_native_plan(factory,monkeypa
     assert sim.step_count==0
 
 
-def test_active_umbrella_configuration_change_invalidates_plan(factory):
+def test_model_configuration_change_invalidates_plan(factory):
     sim,bias,_=factory()
     sim.prepare(backend='device')
     bias.runtime.runner.model.vectors.use_internal_dtype=True
     with pytest.raises(RuntimeError,match='configuration changed'):
         sim.run(1)
     assert sim.step_count==0
+
+
+class TwoComponentBias(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.strength = 0.02
+
+    def forward(self, inputs: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+        positions = inputs['positions'].clone().requires_grad_(True)
+        cell = inputs['cell'].clone().requires_grad_(True)
+        cv = positions.mean(0)[:2]
+        bias = self.strength * cv.square().sum() + 0.0 * cell.sum()
+        bias.backward()
+        pg, hg = positions.grad, cell.grad
+        assert pg is not None and hg is not None
+        order = torch.tensor([0,4,8,1,2,5,3,6,7], device=cell.device)
+        return dict(cv_now=cv.detach(), bias=bias.detach(), forces=-pg,
+                    virial=(cell.T @ (-hg)).flatten()[order])
+
+
+def test_original_saved_artifact_and_arbitrary_cv_dimension(factory, tmp_path):
+    path=tmp_path/'original.pt'
+    torch.jit.save(torch.jit.script(TwoComponentBias()),str(path))
+    a,b=factory(artifact=path,cv_size=2),factory(artifact=path,cv_size=2)
+    report=b[0].prepare(backend='device')
+    assert report['execution_type']=='resident',report
+    a[0].run(3);b[0].run(3);compare(a,b)
+    b[1].runtime.runner.model.strength=0.03
+    with pytest.raises(RuntimeError,match='model/configuration changed'):
+        b[0].run(1)
+    assert b[0].step_count==3
+
+
+def test_legacy_masked_artifact_retains_python_fallback(factory):
+    from pydyn.sampling.masked import MaskedMeanDistanceUmbrella
+    a,b=factory(artifact=MaskedMeanDistanceUmbrella(2.,.2)),factory(artifact=MaskedMeanDistanceUmbrella(2.,.2))
+    b[0].prepare(backend='device')
+    assert b[0]._execution_plan.resident_execution is None
+    a[0].run(2);b[0].run(2);compare(a,b)
+
+
+def test_resident_graph_cyclic_clear_waits_for_async_work():
+    from types import SimpleNamespace
+    from pydyn.dynamics import _native_npt
+    from pydyn.dynamics._device_execution import ResidentThermostatGraph
+    state=SimpleNamespace(N=32,p=cp.ones((32,3)),m=cp.ones(32))
+    chain=SimpleNamespace(eta=cp.zeros(4),p_eta=cp.zeros(4),Q=cp.ones(4))
+    stream=cp.cuda.Stream(non_blocking=True)
+    stream.wait_event(cp.cuda.get_current_stream().record())
+    with stream:
+        graph=ResidentThermostatGraph(_native_npt,state,chain,3,[.001])
+        graph.thermostat(state,chain,96.,.026,1.)
+        graph.cycle=graph
+        del graph
+        gc.collect()
+    # Destruction must complete queued writes even after cyclic GC. Reading on
+    # the default stream here intentionally adds no producer event dependency.
+    assert bool(cp.isfinite(state.p).all())
+    assert bool(cp.any(state.p!=1.))
+
+
+def test_resident_graph_stream_switch_orders_parameter_writes():
+    from types import SimpleNamespace
+    from pydyn.dynamics import _native_npt
+    from pydyn.dynamics._device_execution import ResidentThermostatGraph
+    states=[];chains=[];graphs=[]
+    for _ in range(2):
+        state=SimpleNamespace(N=8192,p=cp.ones((8192,3)),m=cp.ones(8192))
+        chain=SimpleNamespace(eta=cp.zeros(4),p_eta=cp.zeros(4),Q=cp.ones(4)*1000)
+        states.append(state);chains.append(chain)
+        graphs.append(ResidentThermostatGraph(_native_npt,state,chain,3,[.001]))
+    streams=[cp.cuda.Stream(non_blocking=True) for _ in range(2)]
+    ready=cp.cuda.get_current_stream().record()
+    for stream in streams:stream.wait_event(ready)
+    for step in range(8):
+        graphs[0].thermostat(states[0],chains[0],24576.,.02+.01*step,1.)
+        with streams[step%2]:
+            graphs[1].thermostat(states[1],chains[1],24576.,.02+.01*step,1.)
+    for graph in graphs:graph.graph.synchronize()
+    cp.testing.assert_array_equal(states[0].p,states[1].p)
+    for name in ('eta','p_eta'):
+        cp.testing.assert_array_equal(getattr(chains[0],name),getattr(chains[1],name))
 
 
 def test_attached_callbacks_keep_native_chunks_and_committed_state(factory):

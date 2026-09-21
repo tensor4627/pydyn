@@ -308,3 +308,11 @@ class MTTKNPT(Ensemble):
         total_virial = results[VIRIAL] + state.kinetic_virial
         conversion = pressure_from_eVA3(1.0, unit)
         return total_virial / state.volume * conversion
+
+
+# Definition-time identities for effect-aware preparation; later overrides remain opaque.
+_COMPILER_ORIGINALS = {
+    cls: (cls.apply, cls.modifies, cls.required_properties, cls.required_extensions, cls.planning_mode)
+    for cls in (BoxMomentumOp, MomentumOp, PositionOp, BoxOp)
+}
+_COMPILER_MOMENTUM_FORCES = MomentumOp._apply_forces

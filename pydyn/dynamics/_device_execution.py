@@ -101,17 +101,16 @@ def compile_nodes(sim, native_nodes):
     return replacements, executors
 
 
-class ResidentThermostatGraph(ThermostatGraph):
+class ResidentThermostatGraph:
     label = 'Resident CUDA Graph: complete NPT thermostat substeps'
 
-    def __init__(self, module, state, chain, length, times):
+    def __init__(self, module, state, chain, length, times, *, parameters=None):
         self.device = cp.cuda.runtime.getDevice()
         self.state, self.chain = state, chain
-        self.parameters = cp.asarray([3.*state.N, .026, 1.], dtype=cp.float64)
+        self.parameters = cp.asarray([3.*state.N, .026, 1.], dtype=cp.float64) if parameters is None else parameters
         self.native = module.ChainExecutor(state.N, length, times)
         self.arrays = (state.p, state.m, chain.eta, chain.p_eta, chain.Q)
         self.call_count = 0
-        self.last_use = None
         self.pool = cp.cuda.MemoryPool()
         self.graph = module.DeviceGraph()
         stream = cp.cuda.ExternalStream(self.graph.stream_ptr)
@@ -136,16 +135,26 @@ class ResidentThermostatGraph(ThermostatGraph):
             self.graph.end()
         self.buffer_bytes = self.pool.total_bytes() + self.parameters.nbytes
 
+    def __del__(self):
+        # DeviceGraph already owns the last-launch event, including C++ replays.
+        # Wait through that owner before Python releases captured array storage;
+        # do not keep a second CuPy event with a separate GC lifetime.
+        graph = getattr(self, 'graph', None)
+        if graph is not None:
+            try:
+                graph.synchronize()
+            except Exception:
+                pass
+
     def thermostat(self, state, chain, dof, kt, units):
         live = (state.p, state.m, chain.eta, chain.p_eta, chain.Q)
         if (cp.cuda.runtime.getDevice() != self.device
                 or any(a is not b for a, b in zip(live, self.arrays))):
             raise RuntimeError('Resident storage rebound without a device boundary')
         current = cp.cuda.get_current_stream()
-        if self.last_use is not None:
-            current.wait_event(self.last_use)
+        # Parameter writes must also wait for the previous graph's readers.
+        self.graph.wait(stream=current)
         _PARAMETERS((1,), (1,), (self.parameters, np.float64(dof), np.float64(kt), np.float64(units)))
         self.graph.launch(stream=current)
-        self.last_use = current.record()
         self.call_count += 1
         return True

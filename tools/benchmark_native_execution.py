@@ -135,6 +135,7 @@ def worker(a):
         neighbors=resident.neighbors if resident is not None else service
         before_calls, before_builds = physical.evaluation_count, neighbors.rebuild_count
         before_native_steps=resident.program.step_count if resident is not None else 0
+        before_instructions=getattr(resident.program,"instruction_dispatches",0) if resident is not None else 0
         if resident is not None:
             import os
             resident.program.trace(bool(os.getenv("PYDYN_CUDA_TRACE")))
@@ -221,6 +222,7 @@ def worker(a):
             'sampling_edges_final': (resident.neighbors.packet()[2].item() if resident is not None else
                                      int(bias.neighbor_list.find_masked_pairs(state)[2]) if bias.runtime.neighbor_protocol=='masked_pairs_v1' else service._pairs[bias.neighbor_request()].shape[0]),
             'native_completed_steps': (resident.program.step_count-before_native_steps if resident is not None else 0),
+            "native_instruction_dispatches": (getattr(resident.program,"instruction_dispatches",0)-before_instructions if resident is not None else 0),
             'native_diagnostic_ms': (resident.program.diagnostic_times() if resident is not None and a.diagnostic else None),
             'cupy_pool_reserved_bytes_end': cp.get_default_memory_pool().total_bytes(),
             'torch_peak_allocated_bytes': torch.cuda.max_memory_allocated(),

@@ -12,7 +12,8 @@ def configuration(value):
     from .ensembles.barostat import BarostatConfig
     if type(value) is BarostatConfig:
         return (id(value), value.components, value.couple, value.component_taus,
-                tuple((k, id(v)) for k, v in sorted(vars(value).items()) if callable(v)))
+                tuple((k, id(v)) for k, v in sorted(vars(value).items()) if callable(v)),
+                tuple(id(function(getattr(value,k))) for k in ('rate_tensor','component_values','coupled_values')))
     if isinstance(value, (str, int, float, bool, type(None))):
         return value
     if isinstance(value, (tuple, list)):
@@ -184,9 +185,16 @@ class ExecutionPlan:
         if self.generic:
             self.fallbacks.append('Custom ensemble.step: original execution retained')
             return
+        if backend == "device":
+            from .compiler.npt import prepare
+            if prepare(self, sim):
+                return
+            if getattr(self, "block_legacy_device", False):
+                backend = "auto"
         planned = compile_force_plan(sim.ensemble.op_list)
         from ._npt_fusion import compile_fragment
-        fused = compile_fragment(sim, resident=True) if backend == "device" else compile_fragment(sim)
+        fused = (None if getattr(self, "block_legacy_device", False) else
+                 compile_fragment(sim, resident=True) if backend == "device" else compile_fragment(sim))
         self.native_executor = getattr(fused, "native_executor", None)
         native_nodes = getattr(fused, "native_nodes", {})
         if backend == "device" and self.native_executor is not None:
@@ -253,9 +261,10 @@ class ExecutionPlan:
                 self.execution_type = ('hybrid' if any(observer_interval(o) is None
                     for o in sim.observers) else 'resident')
                 self.captured.extend(['Resident kinetic virial and pressure drive (two stages)',
-                                      'Resident NEP energy/virial reduction', self.resident_execution.sampling_implementation])
+                                      'Resident NEP energy/virial reduction'])
                 self.buffer_bytes += self.resident_execution.buffer_bytes
-                self.optimized.append('Native resident NPT/NEP/static-umbrella run loop')
+                self.optimized.extend(['Native resident NPT/NEP/static-sampling run loop',
+                                       self.resident_execution.sampling_implementation])
                 self.fallbacks = []
             else:
                 self.fallbacks.append(reason)

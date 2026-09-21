@@ -185,3 +185,7 @@ __all__ = [
     "CELL_COMPONENTS",
     "NORMAL_COMPONENTS",
 ]
+
+
+_COMPILER_METHODS = {name: getattr(BarostatConfig, name)
+                     for name in ('rate_tensor', 'component_values', 'coupled_values')}
