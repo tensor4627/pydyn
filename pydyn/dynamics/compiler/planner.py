@@ -10,6 +10,9 @@ def configuration_key(op):
     # Inspect immutable data only; do not invoke user lowering code every step.
     if type(op) is PointwiseOp:
         return op.program, op.label, id(type(op).modifies)
+    from ..ensembles.nvt import BerendsenTemperatureOp
+    if type(op) is BerendsenTemperatureOp:
+        return op._MIN_SCALE, op._MAX_SCALE
     return None
 
 

@@ -5,17 +5,18 @@ remain explicit nodes. It does not recognize a ten-operator ensemble pattern.
 """
 from dataclasses import dataclass
 import math
-from ..ensembles import npt, nhc
+from ..ensembles import npt, nhc, base, nvt
 
-# Values are versioned with ResidentProgram.configure_plan (ABI 3).
-BAROSTAT, THERMOSTAT, DRIVE, MOMENTUM, POSITION, BOX, FORCE, GEOMETRY, POINTWISE = range(9)
+# Values are versioned with ResidentProgram.configure_plan (ABI 4).
+BAROSTAT, THERMOSTAT, DRIVE, MOMENTUM, POSITION, BOX, FORCE, GEOMETRY, POINTWISE, ATOMIC_POSITION, ATOMIC_MOMENTUM, BERENDSEN = range(12)
 _TYPES = {nhc.MTTKNPTBarostatOp: BAROSTAT, nhc.NoseHooverChainThermostatOp: THERMOSTAT,
           npt.BoxMomentumOp: DRIVE, npt.MomentumOp: MOMENTUM,
           npt.PositionOp: POSITION, npt.BoxOp: BOX}
 _ORIGINALS = {**npt._COMPILER_ORIGINALS, **nhc._COMPILER_ORIGINALS}
 _MOMENTUM_FORCES = npt._COMPILER_MOMENTUM_FORCES
 _NAMES = ('pressure_chain', 'thermostat', 'pressure_drive', 'momentum', 'position',
-          'box', 'force_request', 'geometry_changed', 'pointwise')
+          'box', 'force_request', 'geometry_changed', 'pointwise',
+          'atomic_position', 'atomic_momentum', 'berendsen')
 
 @dataclass(frozen=True)
 class Instruction:
@@ -35,19 +36,20 @@ def lower_program(sim):
     config = getattr(sim.ensemble, 'barostat', None)
     evaluator = getattr(sim.ensemble, 'force_evaluator', None)
     chain = sim.state.get_extension('mttk_barostat')
-    if config is None or chain is None or not supported(config, sim.state, chain):
+    if config is not None and (chain is None or not supported(config, sim.state, chain)):
         return None, 'Native operator plan requires supported normal-only FP64 NPT state'
     if not trusted_evaluator(evaluator) or any(not trusted_hook(h) for h in sim.hooks):
         return None, 'Unknown force or geometry callback: Python execution boundary'
     from ..ensembles.barostat import _COMPILER_METHODS
-    if any(function(getattr(config,k)) is not v for k,v in _COMPILER_METHODS.items()):
+    if config is not None and any(function(getattr(config,k)) is not v for k,v in _COMPILER_METHODS.items()):
         return None, 'Overridden barostat semantics retain original operator execution'
     entries = sim.ensemble.op_list
     if not entries or len(entries) > 128:
         return None, 'Native operator plan supports 1..128 declared operators'
     import cupy as cp
     arrays = [sim.state.r,sim.state.p,sim.state.m,sim.state.box]
-    arrays.extend(getattr(chain,k) for k in ('xi','p_xi','R','box_p','W'))
+    if chain is not None:
+        arrays.extend(getattr(chain,k) for k in ('xi','p_xi','R','box_p','W'))
     thermal = sim.state.get_extension('nh_thermostat')
     if thermal is not None:
         arrays.extend(getattr(thermal,k) for k in ('eta','p_eta','Q'))
@@ -63,12 +65,24 @@ def lower_program(sim):
         if type(scale) not in (int, float) or not math.isfinite(scale) or not math.isfinite(sim.dt*scale):
             return None, f'Operator {i}: unsupported time coefficient'
         from .operators import PointwiseOp
-        if cls is PointwiseOp:
+        if cls in (PointwiseOp, base.PositionOp, base.MomentumOp):
             from .planner import lower
             program, reason = lower(op)
             if program is None:
                 return None, f'Operator {i}: {reason}'
-            lowered.append(Instruction(POINTWISE, (i,), sim.dt*scale))
+            kind = {base.PositionOp: ATOMIC_POSITION, base.MomentumOp: ATOMIC_MOMENTUM}.get(cls, POINTWISE)
+            if hasattr(op, "force_evaluator") and op.force_evaluator is not evaluator:
+                return None, f"Operator {i}: different force routing"
+            lowered.append(Instruction(kind, (i,), sim.dt*scale))
+            continue
+        if cls is nvt.BerendsenTemperatureOp:
+            if (function(op.apply), op.modifies, op.required_properties, op.required_extensions,
+                    op.planning_mode, op._MIN_SCALE, op._MAX_SCALE) != nvt._COMPILER_BERENDSEN:
+                return None, f'Operator {i}: overridden Berendsen implementation'
+            from ..._validation import _validate_positive_real
+            _validate_positive_real(op.t_tau, 't_tau')
+            _validate_positive_real(sim.conditions.target_temp, 'target_temp')
+            lowered.append(Instruction(BERENDSEN, (i,), sim.dt*scale))
             continue
         if cls not in _TYPES:
             return None, f'Operator {i}: no native NPT lowering for {cls.__name__}'
@@ -80,6 +94,8 @@ def lower_program(sim):
         if hasattr(op, 'force_evaluator') and op.force_evaluator is not evaluator:
             return None, f'Operator {i}: different force routing'
         kind = _TYPES[cls]
+        if kind in (BAROSTAT, DRIVE, MOMENTUM, POSITION, BOX) and config is None:
+            return None, f"Operator {i}: missing barostat configuration"
         if kind == MOMENTUM and function(op._apply_forces) is not _MOMENTUM_FORCES:
             return None, f'Operator {i}: overridden force application'
         if kind in (BAROSTAT, THERMOSTAT):
@@ -109,12 +125,12 @@ def lower_program(sim):
     for node in lowered:
         # Force calls are explicit in the program; exact geometry still decides
         # whether the provider can reuse its result at runtime.
-        if node.kind in (DRIVE, MOMENTUM) and not current_force:
+        if node.kind in (DRIVE, MOMENTUM, ATOMIC_MOMENTUM) and not current_force:
             program.append(Instruction(FORCE, node.indices))
             current_force = True
         program.append(node)
         writes_position = (node.kind == POINTWISE and 'r' in entries[node.indices[0]][0].program.writes)
-        if node.kind in (POSITION, BOX) or writes_position:
+        if node.kind in (POSITION, BOX, ATOMIC_POSITION) or writes_position:
             program.append(Instruction(GEOMETRY, node.indices))
             current_force = False
     if not current_force:
@@ -142,7 +158,7 @@ def prepare(plan, sim):
         plan.fallbacks.append('Native operator plan requires optional current-environment extensions')
         return False
     from .. import _native_device
-    if getattr(_native_device, 'operator_plan_abi', None) != 3:
+    if getattr(_native_device, 'operator_plan_abi', None) != 4:
         raise RuntimeError('Native operator-plan ABI mismatch; rebuild the device extensions')
     from .._resident_state import ResidentState
     from .._device_execution import ResidentThermostatGraph
@@ -179,16 +195,16 @@ def prepare(plan, sim):
     plan.operator_compilation = []
     for node in instructions:
         report = node.report()
-        if node.kind == POINTWISE:
+        if node.kind in (POINTWISE, ATOMIC_POSITION, ATOMIC_MOMENTUM):
             region = plan.resident_execution.pointwise_segments[node.indices[0]].region
             report.update(kernel_hash=region.digest, cuda_source=region.source,
                           reads=sorted(region.programs[0].reads), writes=sorted(region.programs[0].writes))
         plan.operator_compilation.append(report)
-    plan.captured = [g.label for g in plan.device_executors] + ['Pressure-drive reductions', 'NEP result reductions'] + [
+    plan.captured = [g.label for g in plan.device_executors] + (['Pressure-drive reductions'] if plan.resident_execution.drive_segments else []) + ['NEP result reductions'] + [
         f'Pointwise operator {i}: native graph node' for i in plan.resident_execution.pointwise_segments]
     plan.optimized = ['Compiled native operator program from op_list',
                       'Native CUDA operator-plan executor',
-                      'Native NPT integration with explicit force/geometry boundaries',
+                      'Native integration with explicit force/geometry boundaries',
                       plan.resident_execution.sampling_implementation]
     plan.fallbacks = []
     return True

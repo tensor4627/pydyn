@@ -88,7 +88,8 @@ def signature(sim):
     from .compiler.planner import configuration_key
     ops = sim.ensemble.op_list
     return (id(sim.ensemble), id(function(sim.ensemble.step)), sim.dt, tuple(FOURTH_ORDER_COEFFS),
-            id(function(sim.context.resolve)),
+            id(function(sim.context.resolve)), id(function(getattr(sim.context,"get_temperature",None))),
+            id(function(getattr(sim.context,"particle_dof",None))),
             plan_signature(ops), tuple((configuration_key(op), id(function(op.apply)), id(function(getattr(op, '_apply_forces', None))),
                 evaluator_key(getattr(op, 'force_evaluator', None)),
                 tuple(id(function(getattr(op,name,None))) for name in _NATIVE_CHAIN_METHOD_NAMES),

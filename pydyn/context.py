@@ -212,3 +212,8 @@ class SimulationContext:
 
 # Original implementations eligible for native execution.
 _RESIDENT_RESOLVERS = (SimulationContext.resolve, TargetStress.resolve)
+
+_RESIDENT_THERMAL_METHODS = {
+    cls: (cls.get_temperature, cls.particle_dof)
+    for cls in (SimulationContext, ResolvedSimulationContext)
+}

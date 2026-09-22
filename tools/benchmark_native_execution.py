@@ -1,4 +1,4 @@
-"""One fresh-process NPT + sampling benchmark; use a GPU compute node.
+"""One fresh-process atomic MD + sampling benchmark; use a GPU compute node.
 
 Alternate generic/cupy/affine/native/device in five independent runs per route.
 
@@ -22,7 +22,7 @@ def parse_args(argv=None):
     cv.add_argument('--cv-model', type=Path, help='Saved .pt/.pt2/bundle manifest')
     cv.add_argument('--umbrella', nargs=2, type=float, metavar=('CENTER_A', 'STIFFNESS_EV_A2'))
     p.add_argument('--output', type=Path, default=Path('benchmarks/native_execution_run'))
-    p.add_argument('--ensemble', choices=('npt',), default='npt')
+    p.add_argument('--ensemble', choices=('npt','nve','nhc','berendsen'), default='npt')
     for name in ('temperature', 'dt'):
         p.add_argument('--' + name, type=float, required=True, help='K' if name == 'temperature' else 'ps')
     p.add_argument('--t-tau', type=float, default=.1, help='ps')
@@ -99,7 +99,10 @@ def worker(a):
                           log_dir=a.result.parent / (a.result.stem + '-logs') if a.write_logs else None)
     service = SharedNeighborList.bind({'nep': physical, 'sampling': bias}, skin=a.skin)
     evaluator = BiasedForceEvaluator(ForceEvaluator.from_model(physical), bias)
-    ensemble = MTTKNPT(a.t_tau, BarostatConfig.iso(a.p_tau), evaluator)
+    from pydyn.dynamics.ensembles import VelocityVerlet, NVTNoseHoover, NVTBerendsen
+    ensemble = (MTTKNPT(a.t_tau, BarostatConfig.iso(a.p_tau), evaluator) if a.ensemble=='npt' else
+                VelocityVerlet(evaluator) if a.ensemble=='nve' else
+                NVTNoseHoover(a.t_tau,evaluator) if a.ensemble=='nhc' else NVTBerendsen(a.t_tau,evaluator))
     context = SimulationContext(target_temp=a.temperature, constraints=[],
         target_stress=TargetStress.constant(dict.fromkeys(('x', 'y', 'z'), a.pressure), unit='GPa'))
     sim = Simulation(state, context, a.dt, [], ensemble, hooks=[bias])
@@ -123,7 +126,7 @@ def worker(a):
             if mode == 'device' and preparation['backend'] != 'device':
                 raise RuntimeError('Requested device graphs unavailable: '+str(preparation))
             selected=any('Native CUDA' in item for item in preparation['optimized'])
-            if selected != (mode in ('affine','native','device')):
+            if a.ensemble=='npt' and selected != (mode in ('affine','native','device')):
                 raise RuntimeError('Requested execution route unavailable: '+str(preparation))
         sim.run(a.warmup)
         synchronize()
@@ -213,7 +216,7 @@ def worker(a):
         result = {
             'native_chain_calls':sum(e.call_count for e in chain_executors)-before_chains,
             'native_launches':native_executor.launch_count-before_launches if native_executor is not None else 0,
-            'python_profile':python_profile, 'execution':mode, 'preparation':preparation, 'path': 'candidate', 'diagnostic': a.diagnostic, 'ms_per_step': elapsed * 1000 / a.steps,
+            'python_profile':python_profile, 'ensemble':a.ensemble, 'execution':mode, 'preparation':preparation, 'path': 'candidate', 'diagnostic': a.diagnostic, 'ms_per_step': elapsed * 1000 / a.steps,
             'steps': a.steps, 'warmup': a.warmup, 'atoms': len(atoms),
             'stepwise':a.stepwise, 'observer_interval':a.observer_interval,
             'evaluations': physical.evaluation_count - before_calls,
@@ -235,9 +238,9 @@ def worker(a):
             'diagnostic_step_p95_ms': float(np.percentile(durations, 95)) * 1000 if durations else None,
             'probes': dict(probe.rows),
         }
-        if resident is None and mode in ('native','device') and result['native_chain_calls'] != 4*a.steps:
+        if a.ensemble=='npt' and resident is None and mode in ('native','device') and result['native_chain_calls'] != 4*a.steps:
             raise RuntimeError('Native chain executor unavailable or fell back')
-        if resident is None and mode in ('affine','native','device') and result['native_launches'] != 3*a.steps:
+        if a.ensemble=='npt' and resident is None and mode in ('affine','native','device') and result['native_launches'] != 3*a.steps:
             raise RuntimeError('Native executor unexpectedly fell back: '+str(result['native_launches']))
         if resident is not None:
             result["dispatch_verified"]=result["evaluations"]==a.steps and result["native_completed_steps"]==a.steps

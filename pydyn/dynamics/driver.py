@@ -282,17 +282,20 @@ class Simulation:
         has_native_loop = getattr(plan, "resident_execution", None) is not None
         if has_native_loop:
             native_fragments = [
-                "NPT integration", "shared neighbors", "NEP candidate CSR",
-                "original static pyGAS model", "commit",
+                "op_list native integration", "shared neighbors", "NEP candidate CSR",
+                plan.resident_execution.sampling_implementation, "commit",
             ]
             python_boundaries = ["public run/step", "observers and output events"]
             readback_boundaries = [
                 "neighbor validity/rebuild/allocation", "NEP allocation status",
-                "dynamic sampling pair count", "sampling output and commit validation",
             ]
+            if plan.resident_execution.bias is not None:
+                readback_boundaries.extend(["dynamic sampling pair count", "sampling output and commit validation"])
         else:
             native_fragments = list(plan.captured)
-            python_boundaries = ["per-step Python dispatch"]
+            hybrid = getattr(plan, "hybrid_execution", None)
+            python_boundaries = (["step lifecycle", *sorted({b.reason for b in hybrid.boundaries})]
+                                 if hybrid is not None else ["per-step Python dispatch"])
             readback_boundaries = ["existing provider checks"]
         return {
             "optimized": list(plan.optimized),
