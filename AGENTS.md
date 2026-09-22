@@ -200,3 +200,5 @@
 - Continuous and hybrid native programs share the instruction cursor. A Python boundary must be explicitly acknowledged after its checked callback succeeds; a failed or pending boundary cannot restart or replay a step. Step counters, sampling commits and observers remain outside mid-step resumes.
 
 - Atomic NVE/NHC/Berendsen device plans use the common operator loop with optional original static pyGAS; pressure state is not an eligibility requirement. Preserve the atomic kick FMA and Berendsen power/sum/units, zero-temperature identity and clip-before-sqrt order. Missing sampling skips pair/model work without weakening NEP validation. Replacing a State extension invalidates resident bindings.
+
+- Canonical-spin native nodes freeze the active mask and active DOF, but read current spins, momenta and validated inertias. Preserve ascending active-site compaction, inactive zeros, and a fresh original-order kinetic reduction for every thermostat substep. Magnetic providers keep checked Python requests and explicit hybrid reports; never substitute a whole Python step behind a native report.

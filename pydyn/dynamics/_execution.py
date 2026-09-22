@@ -190,6 +190,9 @@ class ExecutionPlan:
             from .compiler.npt import prepare
             if prepare(self, sim):
                 return
+            from ._hybrid_execution import prepare as prepare_hybrid
+            if prepare_hybrid(self, sim):
+                return
             if getattr(self, "block_legacy_device", False):
                 backend = "auto"
         planned = compile_force_plan(sim.ensemble.op_list)
@@ -282,6 +285,8 @@ class ExecutionPlan:
             self.resident_state.rebind()
         if self.resident_execution is not None:
             self.resident_execution.validate()
+        if getattr(self, "hybrid_execution", None) is not None:
+            self.hybrid_execution.validate()
 
     def execute(self, state, context, dt):
         if self.generic:

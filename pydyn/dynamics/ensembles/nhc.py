@@ -574,11 +574,11 @@ _NATIVE_CHAIN_METHOD_NAMES = (
 )
 _NATIVE_CHAIN_ORIGINALS = {
     cls: {name: getattr(cls, name, None) for name in _NATIVE_CHAIN_METHOD_NAMES}
-    for cls in (NoseHooverChainThermostatOp, MTTKNPTBarostatOp)
+    for cls in (NoseHooverChainThermostatOp, MTTKNPTBarostatOp, TSPINNoseHooverChainThermostatOp)
 }
 
 
 _COMPILER_ORIGINALS = {
     cls: (cls.apply, cls.modifies, cls.required_properties, cls.required_extensions, cls.planning_mode)
-    for cls in (MTTKNPTBarostatOp, NoseHooverChainThermostatOp)
+    for cls in (MTTKNPTBarostatOp, NoseHooverChainThermostatOp, TSPINNoseHooverChainThermostatOp)
 }

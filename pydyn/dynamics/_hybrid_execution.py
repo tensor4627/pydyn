@@ -1,0 +1,317 @@
+"""Native numerical instruction segments with checked Python provider boundaries."""
+from collections import Counter
+from contextlib import ExitStack
+from dataclasses import dataclass
+import math
+import cupy as cp
+from ..constants import Constants
+from ..forces.properties import FORCES, MAGNETIC_FORCES, SPIN_TORQUES, VIRIAL
+from ..forces.planning import compile_force_plan
+from .ensembles import base, nhc, npt, nvt, spin, tspin
+from ._resident_execution import CapturedSegment
+
+
+@dataclass(frozen=True)
+class Boundary:
+    operator_index: int
+    reason: str
+    properties: tuple = ()
+    target: str = 'state'
+
+
+def supported(sim):
+    """Inspect semantics before allocating or binding any resident storage."""
+    from ._execution import function
+    from ._atomic_nodes import thermal_methods_supported
+    if not thermal_methods_supported(sim):
+        return "Custom temperature/DOF semantics retain original execution"
+    from .compiler.operators import PointwiseOp
+    from .compiler.planner import lower
+    from .compiler.codegen import supported as layout
+    from ..state import State, SpinExtension, CanonicalSpinExtension
+    if type(sim.state) is not State or not layout(sim.state):
+        return 'Layered execution requires built-in contiguous FP64 State'
+    if not 1 <= len(sim.ensemble.op_list) <= 128:
+        return 'Layered execution supports 1..128 declared operators'
+    # This is an MD adapter, never an extension of the pyGAS spin ABI.
+    if sim.state.has_extension('spin') and any(type(h).__module__.startswith('pydyn.sampling') for h in sim.hooks):
+        return 'Spin sampling remains outside the supported pyGAS domain'
+    if hasattr(sim.ensemble.force_evaluator, "bias"):
+        return "Sampling configurations rejected by the continuous adapter retain their original path"
+    arrays = [sim.state.r, sim.state.p, sim.state.m, sim.state.box]
+    for _, extension in sim.state.iter_extensions():
+        for name, value in vars(extension).items():
+            if isinstance(value, cp.ndarray):
+                if value.dtype == cp.bool_ and name == "active_mask":
+                    continue
+                arrays.append(value)
+    if any(type(a) is not cp.ndarray or a.dtype != cp.float64 or not a.flags.c_contiguous
+           or a.device.id != cp.cuda.runtime.getDevice() for a in arrays):
+        return "Layered execution requires contiguous FP64 numerical state and chains"
+    spans = sorted((a.data.ptr,a.data.ptr+a.nbytes) for a in arrays if a.nbytes)
+    if any(left[1]>right[0] for left,right in zip(spans,spans[1:])):
+        return "Aliased numerical state requires original execution"
+    originals = {**npt._COMPILER_ORIGINALS, **nhc._COMPILER_ORIGINALS,
+                 **tspin._COMPILER_ORIGINALS}
+    for i, (op, coefficient) in enumerate(sim.ensemble.op_list):
+        if type(coefficient) not in (int,float) or not math.isfinite(sim.dt*coefficient):
+            return f'Operator {i}: unsupported time coefficient'
+        cls = type(op)
+        if cls in (base.PositionOp, base.MomentumOp, PointwiseOp):
+            # Momentum's unknown provider is deliberately a checked boundary.
+            if cls is base.MomentumOp:
+                from .compiler.planner import _MOMENTUM_APPLY, _MOMENTUM_FORCES
+                if (function(op.apply),function(op._apply_forces),op.modifies,op.required_properties,
+                    op.required_extensions,op.planning_mode) != (_MOMENTUM_APPLY,_MOMENTUM_FORCES,('p',),(FORCES,),(),'read_then_write'):
+                    return f'Operator {i}: overridden atomic momentum'
+            elif lower(op)[0] is None:
+                return f'Operator {i}: overridden pointwise semantics'
+            continue
+        if cls is nvt.BerendsenTemperatureOp:
+            if (function(op.apply),op.modifies,op.required_properties,op.required_extensions,
+                    op.planning_mode,op._MIN_SCALE,op._MAX_SCALE) != nvt._COMPILER_BERENDSEN:
+                return f'Operator {i}: overridden Berendsen semantics'
+            continue
+        if cls not in originals or (function(op.apply),op.modifies,op.required_properties,
+                op.required_extensions,op.planning_mode) != originals[cls]:
+            return f'Operator {i}: unknown or overridden numerical implementation'
+        if cls is npt.MomentumOp and function(op._apply_forces) is not npt._COMPILER_MOMENTUM_FORCES:
+            return f"Operator {i}: overridden NPT force application"
+        if cls in nhc._NATIVE_CHAIN_ORIGINALS:
+            if any(function(getattr(op,k,None)) is not v for k,v in nhc._NATIVE_CHAIN_ORIGINALS[cls].items()):
+                return f'Operator {i}: overridden chain recurrence'
+        if cls in (tspin.TSPINKickOp,tspin.TSPINDriftOp,nhc.TSPINNoseHooverChainThermostatOp):
+            if type(sim.state.get_extension('spin')) is not CanonicalSpinExtension:
+                return f'Operator {i}: canonical spin storage required'
+        if hasattr(op,'config'):
+            from ._npt_fusion import supported as normal
+            from .ensembles.barostat import _COMPILER_METHODS
+            if (not normal(op.config,sim.state,sim.state.get_extension('mttk_barostat'))
+                    or any(function(getattr(op.config,k)) is not v for k,v in _COMPILER_METHODS.items())):
+                return f'Operator {i}: normal built-in barostat required'
+    return None
+
+
+class HybridExecution:
+    def __init__(self, sim, plan, module):
+        from . import _spin_nodes as nodes
+        from .compiler.codegen import CompiledRegion
+        from .compiler.planner import lower
+        from .compiler.ir import Expr, PointwiseProgram, Store, field, fma
+        from .compiler.operators import PointwiseOp
+        from ._device_execution import ResidentThermostatGraph
+        self.sim, self.plan, self.module = sim, plan, module
+        self.graphs, self.segments, self.code, self.boundaries, self.handlers = [], [], [], [], []
+        self.counts = Counter()
+        self.parameters = cp.asarray([sim.conditions.particle_dof(sim.state), .026, Constants.mv2_to_e])
+        self.planned = compile_force_plan(sim.ensemble.op_list)
+        self.force = cp.empty_like(sim.state.r)
+        self.virial = cp.empty((3,3),dtype=cp.float64)
+        self.predictor = None
+        self.sib_storage = []
+        self.operator_report = []
+        self.frozen_masks = []
+        self.scalar_snapshots = []
+        self.metadata = self.metadata_key()
+        state = sim.state
+        dummy = state.copy()
+        extension = state.get_extension('spin')
+        if extension is not None and hasattr(extension,'active_mask'):
+            self.frozen_masks.append((extension, extension.active_mask.copy(), extension.degrees_of_freedom))
+            self.indices = cp.flatnonzero(extension.active_mask)
+        for index, (op, coefficient) in enumerate(sim.ensemble.op_list):
+            dt = sim.dt*coefficient
+            cls = type(op)
+            start = len(self.boundaries)
+            if cls in (base.PositionOp,base.MomentumOp,PointwiseOp):
+                program, _ = lower(op)
+                if cls is base.MomentumOp:
+                    self.request(index,op,FORCES,self.force)
+                    if program is None:
+                        program = PointwiseProgram((Store('p',fma(Expr('parameter',('kick',)),field('force'),field('p'))),))
+                region = CompiledRegion([program])
+                segment = self.capture(lambda s,r=region,dt=dt:r.launch(s,[dt],self.force if r.needs_force else None),state,dummy)
+                segment.region = region
+            elif cls is nhc.NoseHooverChainThermostatOp:
+                self.boundary(index,'chain validation',lambda op=op:self.validate_chain(op))
+                chain = state.get_extension(op.thermostat_descriptor,required=True)
+                times = [c*dt/op.tloop for _ in range(op.tloop) for c in nhc.FOURTH_ORDER_COEFFS]
+                segment = ResidentThermostatGraph(module,state,chain,op.tchain,times,parameters=self.parameters)
+                self.add_graph(segment)
+            elif cls is nvt.BerendsenTemperatureOp:
+                from ._atomic_nodes import berendsen
+                self.boundary(index,'temperature validation',self.validate_temperature)
+                self.capture(lambda s,dt=dt,tau=op.t_tau:berendsen(s,self.parameters,sim.conditions.particle_dof(s),dt,tau),state,dummy)
+            elif cls in (tspin.TSPINDriftOp,tspin.TSPINKickOp):
+                if cls is tspin.TSPINKickOp:
+                    self.request(index,op,MAGNETIC_FORCES,self.force)
+                self.capture(lambda s,dt=dt,kick=cls is tspin.TSPINKickOp:nodes.canonical_flow(s.spin,self.indices,dt,self.force if kick else None),state,dummy)
+            elif cls is nhc.TSPINNoseHooverChainThermostatOp:
+                self.boundary(index,'chain validation',lambda op=op:self.validate_chain(op))
+                self.capture(lambda s,op=op,dt=dt:nodes.canonical_chain(s.spin,
+                    s.get_extension(op.thermostat_descriptor,required=True),self.indices,op,dt,self.parameters),state,dummy)
+            elif cls is nhc.MTTKNPTBarostatOp:
+                self.validate_pressure(op)
+                self.boundary(index,'temperature validation',self.validate_temperature)
+                self.capture(lambda s,op=op,dt=dt:nodes.pressure_chain(s.mttk_barostat,op,dt,self.parameters),state,dummy)
+            elif cls in (npt.PositionOp,npt.MomentumOp,npt.BoxOp):
+                from .ensembles._linear_kernels import direct_evolve
+                if cls is npt.MomentumOp:
+                    self.request(index,op,FORCES,self.force)
+                name = {npt.PositionOp:'r',npt.MomentumOp:'p',npt.BoxOp:'box'}[cls]
+                mode = {npt.PositionOp:'position',npt.MomentumOp:'momentum',npt.BoxOp:'box'}[cls]
+                def affine(s,op=op,dt=dt,name=name,mode=mode):
+                    result = direct_evolve(op.config,s.mttk_barostat,getattr(s,name),dt,s.box,n=s.N,mode=mode,
+                        source=s.p if mode=='position' else self.force if mode=='momentum' else None,
+                        masses=s.m if mode=='position' else None,force_scale=Constants.e_to_mv2 if mode=='momentum' else 1.)
+                    if result is None: raise RuntimeError('Unsupported native affine storage')
+                    cp.copyto(getattr(s,name),result)
+                    return result
+                self.capture(affine,state,dummy)
+            elif cls is npt.BoxMomentumOp:
+                self.request(index,op,VIRIAL,self.virial)
+                from ._pressure_segment import capture_drive
+                segment = capture_drive(sim,module,op,dt,state,dummy,self.virial)
+                self.add_graph(segment)
+            geometry = frozenset({'r','box'}.intersection(op.modifies))
+            if geometry and sim.hooks:
+                def notify(geometry=geometry):
+                    for hook in sim.hooks:
+                        callback = getattr(hook,'geometry_changed',None)
+                        if callback is not None:
+                            callback(state,self.context,geometry)
+                            self.plan.validate()
+                self.boundary(index,'geometry notification',notify)
+            self.operator_report.append(dict(operator_indices=[index],operators=[cls.__name__],kind='native_numerical_nodes',
+                python_boundaries=[vars(b) for b in self.boundaries[start:]],
+                provider_route=('checked Python evaluator: '+type(op.force_evaluator).__name__
+                                if hasattr(op,'force_evaluator') else None)))
+        for constraint in sim.context.constraints:
+            self.boundary(len(sim.ensemble.op_list),'constraint',lambda c=constraint:c.apply(state,self.context))
+        self.program = module.ResumableProgram(self.graphs,self.code)
+        self.buffer_bytes = sum(a.nbytes for a in (self.force,self.virial,self.parameters,*self.sib_storage))+sum(
+            getattr(s,'buffer_bytes',s.pool.total_bytes()) for s in self.segments)
+
+    def __del__(self):
+        for graph in getattr(self,'graphs',()):
+            try:
+                graph.synchronize()
+            except Exception:
+                pass
+
+    def add_graph(self, segment):
+        self.code.append(len(self.graphs));self.graphs.append(segment.graph);self.segments.append(segment)
+
+    def capture(self, function, state, dummy):
+        segment = CapturedSegment(self.module,lambda:function(dummy),lambda:function(state))
+        self.add_graph(segment)
+        return segment
+
+    def boundary(self, index, reason, callback, properties=(), target='state'):
+        self.code.append(-len(self.boundaries)-1)
+        self.boundaries.append(Boundary(index,reason,tuple(properties),target))
+        self.handlers.append(callback)
+
+    def request(self,index,op,prop,output,target='state'):
+        def compute():
+            state = self.sim.state if target=='state' else self.predictor
+            with ExitStack() as scopes:
+                for evaluator, requests in self.planned[index].requests.items():
+                    scopes.enter_context(evaluator.planned_requests(state,requests))
+                results = op.force_evaluator.compute(state,self.context,properties=[prop])
+            # Unknown providers retain their original checked interface. A
+            # returned callback may replace state arrays at this boundary.
+            self.plan.validate()
+            cp.copyto(output,results[prop])
+        self.boundary(index,'checked provider',compute,(prop,),target)
+
+    def validate_temperature(self):
+        from .._validation import _validate_positive_real
+        _validate_positive_real(self.context.target_temp,'target_temp')
+
+    def validate_chain(self,op):
+        state, context = self.sim.state,self.context
+        op._validate_target_temperature(context);op._validate_runtime_domain(state)
+        chain = state.get_extension(op.thermostat_descriptor,required=True)
+        expected = op._make_extension(Q=None,eta=None,p_eta=None,context=context,dof=op._degrees_of_freedom(state,context))
+        if type(chain) is not type(expected) or not chain.configure_same_as(expected):
+            raise ValueError('Existing thermostat extension does not match operator configuration')
+        op._validate_chain_structure(chain)
+
+    def validate_pressure(self,op):
+        if any(type(v) is not int or not 1<=v<=1024 for v in (op.pchain,op.ploop)):
+            raise ValueError('Unsupported pressure chain dimensions')
+        chain = self.sim.state.mttk_barostat
+        if any(getattr(chain,k).shape!=(op.pchain+1,) for k in ('xi','p_xi','R')):
+            raise ValueError('Pressure chain layout mismatch')
+
+    def metadata_key(self):
+        return tuple((name,tuple((k,repr(v)) for k,v in sorted(vars(ext).items())
+            if not isinstance(v,cp.ndarray))) for name,ext in self.sim.state.iter_extensions())
+
+    def validate(self):
+        if self.metadata_key()!=self.metadata:
+            raise RuntimeError("Extension configuration changed; call prepare() again")
+        for extension, mask, dof in self.frozen_masks:
+            if not bool(cp.array_equal(extension.active_mask,mask)) or extension.degrees_of_freedom!=dof:
+                raise RuntimeError('Active spin mask/DOF changed; call prepare() again')
+            extension.validate_atom_count(self.sim.state.N)
+        for op, noise_base in self.scalar_snapshots:
+            if not bool(cp.array_equal(op.noise_base,noise_base)):
+                raise RuntimeError('SIB coefficients changed; call prepare() again')
+
+    def execute(self,state,context,dt):
+        from ._device_execution import _PARAMETERS
+        import numpy as np
+        self.context = context
+        self.validate()
+        _PARAMETERS((1,),(1,),(self.parameters,np.float64(context.particle_dof(state)),
+            np.float64(Constants.kB*(context.target_temp if context.target_temp is not None else 1.)),np.float64(Constants.mv2_to_e)))
+        for segment in self.segments:
+            if hasattr(segment, "stress"):
+                segment.stress[:] = cp.asarray([context.target_stress.get(k,0.) for k in ("x","y","z","xy","xz","yz")])
+        self.program.begin()
+        try:
+            while True:
+                boundary = self.program.resume(cp.cuda.get_current_stream().ptr)
+                if boundary < 0: break
+                self.handlers[boundary]()
+                self.counts[self.boundaries[boundary].reason] += 1
+                self.plan.validate()
+                self.program.acknowledge()
+        except BaseException:
+            self.program.fail()
+            raise
+
+
+def prepare(plan,sim):
+    reason = supported(sim)
+    if reason:
+        plan.fallbacks.append(reason)
+        return False
+    from ._native_execution import load_native
+    module = load_native()
+    if module is None:
+        plan.fallbacks.append('Optional native numerical extension unavailable')
+        return False
+    if getattr(module,'instruction_cursor_abi',None)!=1:
+        raise RuntimeError('Instruction cursor ABI mismatch; rebuild native extensions')
+    from ._resident_state import ResidentState
+    plan.resident_state = ResidentState(sim.state)
+    try:
+        executor = HybridExecution(sim,plan,module)
+    except BaseException:
+        plan.resident_state.close()
+        raise
+    plan.hybrid_execution = executor
+    plan.execute = executor.execute
+    plan.backend, plan.execution_type = 'device','hybrid'
+    plan.native_executor = None
+    plan.chain_executors = ()
+    plan.device_executors = []
+    plan.buffer_bytes = plan.resident_state.buffer_bytes+executor.buffer_bytes
+    plan.operator_compilation = executor.operator_report
+    plan.captured = [f"{r['operators'][0]}: native numerical graph" for r in executor.operator_report]
+    plan.optimized = ['Resumable native instruction program',*plan.captured]
+    plan.fallbacks = sorted({b.reason for b in executor.boundaries})
+    return True
