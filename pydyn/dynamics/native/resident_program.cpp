@@ -1,6 +1,7 @@
 #include "torch_runner.h"
 #include "native_neighbors.h"
 #include "graph.h"
+#include "instruction_cursor.h"
 #include "flow.h"
 #include "chains.h"
 #include <c10/cuda/CUDAGuard.h>
@@ -148,7 +149,8 @@ public:
         reduction_graph=reduction;constraint_graph=constraint;configured=true;
     }
     void execute_plan(cudaStream_t stream) {
-        for(const auto& op:instructions) {
+        InstructionCursor cursor;
+        cursor.resume(instructions,[&](const Instruction& op) {
             FlowConfig local=flow;local.half_dt=op.dt;local.dt=op.dt;
             switch(op.kind) {
                 case 0: stage("barostat_chain",[&]{const auto& times=pressure_times[op.slot];
@@ -164,7 +166,8 @@ public:
                 case 8: stage("pointwise",[&]{graphs[op.slot]->launch(stream);});break;
             }
             ++instruction_dispatches;
-        }
+            return true;
+        });
         if(constraint_graph>=0)stage("constraints",[&]{graphs[constraint_graph]->launch(stream);});
     }
     int64_t dispatched()const{return instruction_dispatches;}
