@@ -1,4 +1,4 @@
-"""Lower built-in NPT operators to an ordered, instance-local native program.
+"""Lower built-in atomic MD operators to an ordered native program.
 
 This is an effect-bearing execution IR: global reductions and force requests
 remain explicit nodes. It does not recognize a ten-operator ensemble pattern.
@@ -29,11 +29,19 @@ class Instruction:
                     dt=self.dt)
 
 
+def pressure_config(sim):
+    """Derive pressure resources from actual nodes, not an ensemble label."""
+    for op, _ in sim.ensemble.op_list:
+        if type(op) in (nhc.MTTKNPTBarostatOp,npt.BoxMomentumOp,npt.MomentumOp,npt.PositionOp,npt.BoxOp):
+            return op.config
+    return None
+
+
 def lower_program(sim):
     """Return a complete program or an explicit unsupported-boundary reason."""
     from .._execution import function, trusted_evaluator, trusted_hook
     from .._npt_fusion import supported
-    config = getattr(sim.ensemble, 'barostat', None)
+    config = pressure_config(sim)
     evaluator = getattr(sim.ensemble, 'force_evaluator', None)
     chain = sim.state.get_extension('mttk_barostat')
     if config is not None and (chain is None or not supported(config, sim.state, chain)):

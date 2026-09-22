@@ -940,3 +940,34 @@ Explicit PointwiseOp uses opcode 8: bounded code generation compiles a standalon
 The lowering stage separates operator semantics from resident state binding and NEP/optional-pyGAS adaptation. Atomic position and momentum use the existing FP64 pointwise generator, including the original explicit momentum FMA. The atomic NHC graph binds its own chain without a pressure extension. Berendsen captures the original power/sum/unit order and clips squared scaling before square root; zero kinetic temperature selects identity on device, without a new scalar D2H. Its target and DOF semantics must be built-in.
 
 Pressure resources are allocated only when needed. A no-bias NEP program skips pair selection and model evaluation, owns its physical-force copy and retains current geometry checks. The common native cursor requires acknowledgment after a Python boundary succeeds; it never replays a partial step after failure. All captured inputs must remain owned until the graph's last event completes.
+
+### Layered native operator coverage
+
+All 14 concrete built-in/explicit operators have native numerical nodes. A numerical node may contain a generated kernel or a captured sequence of existing kernels and reductions; this is not a claim that all operators fuse into one CUDA kernel. Full continuous resident execution covers shared-neighbor NEP with optional original static pyGAS in ordinary NVE/NHC NVT/Berendsen NVT and supported normal NPT. Magnetic providers and CuPy RNG remain checked Python boundaries, so all five spin combinations are reported as `hybrid`.
+
+| Concrete operator | Path | Remaining boundary or restriction |
+|---|---|---|
+| `base.PositionOp` | NVE/NVT | none within the NEP resident path |
+| `base.MomentumOp` | NVE/NVT | checked force boundary for other providers |
+| `BerendsenTemperatureOp` | Berendsen NVT | temperature validation in hybrid mode |
+| `NoseHooverChainThermostatOp` | NHC NVT/NPT | chain validation in hybrid mode |
+| `MTTKNPTBarostatOp` | normal NPT | temperature validation in hybrid mode |
+| `npt.BoxMomentumOp` | normal NPT | checked virial boundary for other providers |
+| `npt.MomentumOp` | normal NPT | checked force boundary for other providers |
+| `npt.PositionOp` | normal NPT | geometry hooks retain their positions |
+| `npt.BoxOp` | normal NPT | geometry hooks retain their positions |
+| `PointwiseOp` | supported atomic lists | explicit state-only IR; no arbitrary Python |
+| `TSPINDriftOp` | TSPINNVE/TSPINNVT (hybrid) | checked magnetic provider remains external |
+| `TSPINKickOp` | TSPINNVE/TSPINNVT (hybrid) | MAGNETIC_FORCES request |
+| `TSPINNoseHooverChainThermostatOp` | TSPINNVT (hybrid) | active-domain/chain validation |
+| `SIBSpinOp` | SpinLLG/SpinNVT/SpinNPT (hybrid) | one RNG draw, two magnetic requests, independent predictor |
+
+`_hybrid_execution` binds numerical graphs in the actual `op_list` order, then the same instruction cursor used by the continuous executor submits successive nodes until a Python boundary. Boundary records identify the original operator index, properties and real/predictor state. Python calls the original checked provider interface under the property-planning scope, imports allowed replacements, validates the frozen structure and acknowledges the boundary. Failure locks the cursor and trajectory; no reference replay is attempted. Time/step updates, updater calls, sampling commits and observers occur only after the complete step, in the driver’s original order. Unknown operators, overrides and custom ensemble steps retain their original implementation.
+
+Canonical spin masks and active DOF are frozen; changing them requires preparation again. Spins, momenta and checked positive finite inertias remain runtime inputs. Active rows retain their original ascending order, inactive rows remain unchanged, and every thermostat substep recomputes the original kinetic reduction. SIB retains the existing component formula, one `cupy.random.randn(N, 3)` call and the same noise for both field evaluations. Its predictor uses an independent `State.copy()`; no normalization formula is substituted. Captured prefactors, noise and predictor buffers remain owned throughout graph replay. A saved raw resident array is a live view; copy it to retain history.
+
+Graphs and cursor positions are never checkpoint payloads. Existing ordinary sampling checkpoints work across execution modes with unchanged model identity. This work does not add a spin sampling protocol or a general stochastic-spin checkpoint format. SIB segmented comparisons use the same initial CuPy random state; arbitrary random-trajectory bitwise restart is not claimed. Functional coverage and throughput are separate results: five paired full-step measurements must all improve, with a median difference larger than either route’s between-process standard deviation, before reporting a confirmed speedup. `tools/benchmark_native_execution.py` supports `--ensemble nve|nhc|berendsen|npt`; `tools/benchmark_layered_spin.py` reports actual magnetic-provider evaluations and Python handoff counts on a small, explicitly labeled fixture.
+
+Spin timing fixtures are explicit: `benchmark_layered_spin --fixture bulk32` uses the 32-site validation system; `--fixture pair` uses a two-site system to bound the reference Heisenberg provider’s expensive axis-unique comparisons. Each paired run uses the same fixture and parameters. Neither tiny-fixture result establishes large-system throughput. Canonical-spin cross-mode state restoration is tested with independently owned `State.copy()` snapshots; it does not add a new disk checkpoint format.
+
+Validate chain storage before capture or warmup, including when preparation follows a repaired input. Re-preparation refreshes canonical active DOF before freezing metadata; callers remain responsible for compatible chain state after changing the active domain. The small spin fixtures did not demonstrate throughput gains from hybrid execution. Native numerical coverage is retained as an explicit experimental capability, not promoted to the default.

@@ -204,3 +204,7 @@
 - Canonical-spin native nodes freeze the active mask and active DOF, but read current spins, momenta and validated inertias. Preserve ascending active-site compaction, inactive zeros, and a fresh original-order kinetic reduction for every thermostat substep. Magnetic providers keep checked Python requests and explicit hybrid reports; never substitute a whole Python step behind a native report.
 
 - SIB native graphs retain the original component formula and own every captured prefactor/noise/predictor buffer through the last graph event. Preserve one CuPy random draw and two checked magnetic requests per SIB node, with an independent State.copy predictor and the same noise reused in both stages. Mid-step handoffs never commit history or observers; no arbitrary RNG checkpoint equivalence is implied.
+
+- Plain-provider eligibility checks must not import the sampling/Torch stack. The continuous native NEP neighbor adapter requires full three-dimensional PBC; other domains retain checked provider boundaries. Derive pressure resources from actual pressure operators rather than an ensemble label. Benchmark Heisenberg fixtures explicitly: CuPy axis-unique comparisons can dominate provider time, so a two-spin scheduling fixture is not a production-throughput proxy.
+
+- Validate chain dimensions and storage before graph warmup/capture. Re-preparation refreshes canonical active DOF before freezing metadata; it must not silently reinitialize chain masses or history after a mask change.

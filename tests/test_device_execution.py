@@ -42,12 +42,14 @@ def test_device_prepare_no_mutation_and_clear(native):
     before = sim.state.p.copy()
     c = sim.state.get_extension('nh_thermostat'); old = clone(c)
     report = sim.prepare(backend='device')
-    assert report['backend'] == 'device' and len(report['captured']) == 2
+    assert report['backend'] == 'device' and report['execution_type'] == 'hybrid'
+    assert {i for node in report['operator_compilation'] for i in node['operator_indices']} == set(range(len(sim.ensemble.op_list)))
     assert report['buffer_bytes'] > 0
     cp.testing.assert_array_equal(sim.state.p,before)
     for name in ('eta','p_eta','Q'):cp.testing.assert_array_equal(getattr(c,name),getattr(old,name))
     sim.run(2)
-    assert all(e.call_count==2 for e in sim._execution_plan.device_executors)
+    executor=sim._execution_plan.hybrid_execution
+    assert executor.program.instruction_dispatches==2*len(executor.graphs)
     assert sim.prepare(False)['backend']=='generic'
     assert sim._execution_plan is None
     with pytest.raises(ValueError,match='backend'):sim.prepare(backend='invalid')
@@ -65,15 +67,18 @@ def test_structure_invalidation_and_failure_lock(native):
 
 def test_graph_failure_never_replays_reference(native, monkeypatch):
     sim = simulation();sim.prepare(backend='device')
-    executor = sim._execution_plan.device_executors[0]
+    executor = sim._execution_plan.hybrid_execution
+    original = executor.program
     calls=[]
-    class BrokenGraph:
-        def wait(self, **kwargs):
-            pass
-        def launch(self, **kwargs):
+    class BrokenProgram:
+        def begin(self):
+            original.begin()
+        def resume(self, stream):
             calls.append(1)
             raise RuntimeError('injected graph failure')
-    executor.graph=BrokenGraph()
+        def fail(self):
+            original.fail()
+    executor.program=BrokenProgram()
     before=sim.state.p.copy()
     with pytest.raises(RuntimeError,match='injected'):sim.step()
     assert calls==[1]

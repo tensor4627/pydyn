@@ -66,14 +66,31 @@ def native_support(sim, instructions=None):
             or function(sim.context.resolve) is not _RESIDENT_RESOLVERS[0]
             or function(sim.context.target_stress.resolve) is not _RESIDENT_RESOLVERS[1]):
         return 'Overridden context/stress resolution retains Python execution'
-    from ..sampling.integrations.pydyn import BiasedForceEvaluator
+    # Plain providers must not import the optional sampling/Torch stack merely
+    # to discover that the native NEP adapter does not apply.
+    from ..forces.evaluator import ForceEvaluator
     from ..forces.nep_force import NEPForceModel
+    evaluator = sim.ensemble.force_evaluator
+    if type(evaluator) is ForceEvaluator:
+        if type(evaluator.registry.default_model) is not NEPForceModel:
+            return 'Native loop requires one NEP provider; use checked Python boundaries'
+        BiasedForceEvaluator = None
+    else:
+        import sys
+        sampling = sys.modules.get('pydyn.sampling.integrations.pydyn')
+        BiasedForceEvaluator = getattr(sampling, 'BiasedForceEvaluator', None)
+        if BiasedForceEvaluator is None or type(evaluator) is not BiasedForceEvaluator:
+            return 'Unknown force evaluator retains checked Python execution'
+    pbc = None if sim.state.pbc is None else cp.asarray(sim.state.pbc)
+    if pbc is None or pbc.shape != (3,) or not bool(cp.all(pbc)):
+        return 'Native NEP neighbor loop requires full three-dimensional PBC'
     from ..neighbors.shared import NeighborView, SharedNeighborList
     from cupyx import geterr
     from .ensembles import _work_kernels
-    if getattr(sim.ensemble, 'barostat', None) is not None and (cp.__version__ != '13.6.0' or geterr()['linalg'] != 'ignore' or not _work_kernels._KNOWN_LU):
+    from .compiler.npt import pressure_config
+    config=pressure_config(sim)
+    if config is not None and (cp.__version__ != '13.6.0' or geterr()['linalg'] != 'ignore' or not _work_kernels._KNOWN_LU):
         return 'Native captured BLAS requires the verified CuPy 13.6 FP64/LU configuration'
-    config=getattr(sim.ensemble, 'barostat', None)
     if any(hasattr(op,'config') and op.config is not config for op,_ in sim.ensemble.op_list):
         return 'Different NPT component configurations retain Python execution'
     if instructions is None:
@@ -85,7 +102,8 @@ def native_support(sim, instructions=None):
     if type(evaluator) not in (BiasedForceEvaluator, ForceEvaluator) or not trusted_evaluator(evaluator):
         return 'Native loop requires the built-in NEP + sampling evaluator'
     bias = getattr(evaluator, "bias", None)
-    from ..sampling.integrations.pydyn import _RESIDENT_ORIGINALS as bias_methods
+    if bias is not None:
+        from ..sampling.integrations.pydyn import _RESIDENT_ORIGINALS as bias_methods
     from ._execution import function
     if bias is not None and any(function(getattr(bias,k)) is not v for k,v in bias_methods.items()):
         return 'Overridden sampling methods retain Python execution'
@@ -93,7 +111,8 @@ def native_support(sim, instructions=None):
     if (sim.hooks != ([] if bias is None else [bias]) or (bias is not None and not trusted_hook(bias)) or sim.updaters
             or any(type(c) is not RemoveCOMMomentum or function(c.apply) is not _RESIDENT_COM_APPLY for c in sim.context.constraints)):
         return 'Custom hooks/updaters/constraints retain Python execution'
-    import torch
+    if bias is not None:
+        import torch
     if bias is not None and (bias.runtime.config.mode != 'static' or bias.runtime.neighbor_protocol != 'pairs_v1'
             or not isinstance(getattr(bias.runtime.runner, 'model', None), torch.jit.ScriptModule)):
         return 'Native sampling requires a static original pairs_v1 TorchScript artifact'
@@ -151,7 +170,8 @@ class ResidentExecution:
         self.service = service
         state = sim.state
         self.barostat = barostat = state.get_extension('mttk_barostat')
-        config = getattr(sim.ensemble, "barostat", None)
+        from .compiler.npt import pressure_config
+        config = pressure_config(sim)
         self.tensors = {}
         def tensor(a):
             return torch.from_dlpack(a)
@@ -354,7 +374,8 @@ class ResidentExecution:
         # Freeze captured scalar/configuration inputs, not evolving state arrays.
         b=self.bias; p=self.physical; s=self.service
         from ..forces.nep_force import _RESIDENT_ORIGINALS as nep_methods
-        from ..sampling.integrations.pydyn import _RESIDENT_ORIGINALS as bias_methods
+        if b is not None:
+            from ..sampling.integrations.pydyn import _RESIDENT_ORIGINALS as bias_methods
         from ._execution import function
         return (runtime_methods(self.sim),self.sim.context.target_temp,repr(self.sim.context.target_stress._schedules),
                 tuple(id(function(getattr(p,k))) for k in nep_methods),
@@ -378,6 +399,9 @@ class ResidentExecution:
         return hashlib.sha256(artifact.getvalue()).digest()
 
     def validate(self):
+        from ._atomic_nodes import thermal_methods_supported
+        if not thermal_methods_supported(self.sim):
+            raise RuntimeError("Temperature/DOF semantics changed; call prepare() again")
         import torch
         if cp.cuda.runtime.getDevice()!=self.sim.state.r.device.id:
             raise RuntimeError("Current CUDA device differs from resident state")

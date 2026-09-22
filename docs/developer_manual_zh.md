@@ -794,3 +794,34 @@ PyDyn 全量套件通过子进程调用前者。先初始化 workspace，再运�
 算子语义转换与常驻状态绑定、NEP／可选 pyGAS 适配分离。基础位置和动量使用已有 FP64 逐原子生成器，动量保留原显式 FMA；原子恒温链直接绑定自身扩展，不依赖压力链。Berendsen 捕获原幂运算、求和及单位转换顺序，先裁剪缩放平方再开方；零温在设备上选择恒等缩放，不新增标量回读。温度和自由度定义必须是受支持的内置实现。
 
 压力资源按需分配。无偏置 NEP 跳过 pairs 筛选与模型执行，独立持有物理力副本并保留当前几何检查。共用原生游标要求 Python 边界成功后明确确认；失败后不重放部分执行的步骤。捕获图的所有输入必须持有到最后一次执行事件完成。
+
+### 分层原生算子覆盖表
+
+全部 14 种具体内置／显式算子已有原生数值节点。节点可能是生成的单核，也可能是捕获的已有核与归约序列；这不代表整个算子列表融合成一个 CUDA 大核。普通 NVE、NHC NVT、Berendsen NVT 及受支持的法向 NPT，可通过共享邻居 NEP 和可选原始静态 pyGAS 连续常驻执行。磁力提供者与 CuPy RNG 保留受检查 Python 边界，五种自旋组合均明确报告为 `hybrid`。
+
+| 具体算子 | 路径 | 保留边界或限制 |
+|---|---|---|
+| `base.PositionOp` | NVE/NVT | NEP 常驻路径内无 |
+| `base.MomentumOp` | NVE/NVT | 其他提供者保留受检查求力边界 |
+| `BerendsenTemperatureOp` | Berendsen NVT | 混合模式保留温度校验边界 |
+| `NoseHooverChainThermostatOp` | NHC NVT/NPT | 混合模式保留链校验边界 |
+| `MTTKNPTBarostatOp` | normal NPT | 混合模式保留温度校验边界 |
+| `npt.BoxMomentumOp` | normal NPT | 其他提供者保留受检查 virial 边界 |
+| `npt.MomentumOp` | normal NPT | 其他提供者保留受检查求力边界 |
+| `npt.PositionOp` | normal NPT | 几何 hook 保留原位置 |
+| `npt.BoxOp` | normal NPT | 几何 hook 保留原位置 |
+| `PointwiseOp` | supported atomic lists | 显式仅状态 IR，不包含任意 Python |
+| `TSPINDriftOp` | TSPINNVE/TSPINNVT (hybrid) | 磁力提供者仍经受检查外部边界 |
+| `TSPINKickOp` | TSPINNVE/TSPINNVT (hybrid) | MAGNETIC_FORCES 请求 |
+| `TSPINNoseHooverChainThermostatOp` | TSPINNVT (hybrid) | 活动域／链校验 |
+| `SIBSpinOp` | SpinLLG/SpinNVT/SpinNPT (hybrid) | 一次 RNG、两次磁力请求、独立预测态 |
+
+`_hybrid_execution` 按实际 `op_list` 顺序绑定数值图，再由连续执行器共用的指令游标提交节点，直到遇到 Python 边界。边界记录包含原算子索引、属性请求及真实态／预测态。Python 在原属性规划作用域内调用受检查提供者接口，导入允许的数组替换、检查冻结结构后确认边界。失败锁定游标和轨迹，不重放参考路径。时间／步数更新、updater、采样提交和 observer 仅在整步结束后沿用驱动原顺序。未知算子、方法覆盖及自定义 ensemble.step 保留原实现。
+
+Canonical spin 的活动掩码和活动自由度被冻结，修改后须重新准备；自旋坐标、动量以及受检查的正有限惯量仍是运行时输入。活动行保留原升序，非活动行不变，每个恒温链子步重新执行原动能归约。SIB 保留原分量公式、一次 `cupy.random.randn(N, 3)`，两次磁力求值复用同一份噪声；预测态采用独立 `State.copy()`，不替换成另一种归一化公式。捕获的前因子、噪声及预测缓冲区始终由执行器持有。保存的裸常驻数组是实时视图，保留历史必须复制。
+
+图和指令位置不进入 checkpoint。既有普通 sampling checkpoint 可跨执行模式恢复，模型身份检查不变。本轮不新增自旋采样协议或通用随机自旋 checkpoint 格式。SIB 分段对照使用相同初始 CuPy 随机状态，不宣称任意随机轨迹的逐位续算。功能覆盖和吞吐分开验收：五组完整步配对必须全部改善，且中位数差大于两路径组间标准差的较大者，才确认加速。`tools/benchmark_native_execution.py` 支持 `--ensemble nve|nhc|berendsen|npt`；`tools/benchmark_layered_spin.py` 在明确标注的小夹具上报告真实磁力模型求值与 Python 交接次数。
+
+自旋测速明确区分夹具：`benchmark_layered_spin --fixture bulk32` 使用 32 位点验证体系，`--fixture pair` 使用双位点体系，限制 Heisenberg 参考提供者昂贵的逐轴去重比较开销。每组两条路径的夹具和参数完全相同，小夹具结果不能外推大体系吞吐。Canonical spin 的跨模式状态恢复使用独立持有的 `State.copy()` 快照验证，不新增磁盘 checkpoint 格式。
+
+图捕获和预热之前必须校验链存储，修复输入后重新准备也遵守这一顺序。重新准备先刷新正则自旋活动自由度再冻结元数据；改变活动域后，调用方仍须提供兼容的链状态，不自动重置质量或历史。当前小型自旋夹具未证明混合执行有吞吐收益；原生数值节点覆盖保留为显式实验能力，不提升为默认路径。

@@ -17,6 +17,7 @@ class Boundary:
     reason: str
     properties: tuple = ()
     target: str = 'state'
+    instruction_position: int = 0
 
 
 def supported(sim):
@@ -78,6 +79,9 @@ def supported(sim):
         if cls is npt.MomentumOp and function(op._apply_forces) is not npt._COMPILER_MOMENTUM_FORCES:
             return f"Operator {i}: overridden NPT force application"
         if cls in nhc._NATIVE_CHAIN_ORIGINALS:
+            dimensions = (op.pchain,op.ploop) if cls is nhc.MTTKNPTBarostatOp else (op.tchain,op.tloop)
+            if any(type(v) is not int or not 1<=v<=1024 for v in dimensions):
+                return f"Operator {i}: unsupported chain dimensions"
             if any(function(getattr(op,k,None)) is not v for k,v in nhc._NATIVE_CHAIN_ORIGINALS[cls].items()):
                 return f'Operator {i}: overridden chain recurrence'
         if cls is spin.SIBSpinOp:
@@ -94,6 +98,11 @@ def supported(sim):
             if (not normal(op.config,sim.state,sim.state.get_extension('mttk_barostat'))
                     or any(function(getattr(op.config,k)) is not v for k,v in _COMPILER_METHODS.items())):
                 return f'Operator {i}: normal built-in barostat required'
+    if any(type(op) in (tspin.TSPINKickOp,tspin.TSPINDriftOp,nhc.TSPINNoseHooverChainThermostatOp)
+           for op,_ in sim.ensemble.op_list):
+        # Re-preparation may follow a valid mask edit. Refresh derived DOF before
+        # freezing it; no spin coordinate, momentum or history is evolved.
+        sim.state.spin.validate_atom_count(sim.state.N)
     return None
 
 
@@ -106,12 +115,13 @@ class HybridExecution:
         from .compiler.operators import PointwiseOp
         from ._device_execution import ResidentThermostatGraph
         self.sim, self.plan, self.module = sim, plan, module
+        self.context = sim.conditions
         self.graphs, self.segments, self.code, self.boundaries, self.handlers = [], [], [], [], []
         self.counts = Counter()
         self.parameters = cp.asarray([sim.conditions.particle_dof(sim.state), .026, Constants.mv2_to_e])
         self.planned = compile_force_plan(sim.ensemble.op_list)
-        self.force = cp.empty_like(sim.state.r)
-        self.virial = cp.empty((3,3),dtype=cp.float64)
+        self.force = cp.zeros_like(sim.state.r)
+        self.virial = cp.zeros((3,3),dtype=cp.float64)
         self.predictor = None
         self.sib_storage = []
         self.operator_report = []
@@ -138,6 +148,7 @@ class HybridExecution:
                 segment = self.capture(lambda s,r=region,dt=dt:r.launch(s,[dt],self.force if r.needs_force else None),state,dummy)
                 segment.region = region
             elif cls is nhc.NoseHooverChainThermostatOp:
+                self.validate_chain(op)
                 self.boundary(index,'chain validation',lambda op=op:self.validate_chain(op))
                 chain = state.get_extension(op.thermostat_descriptor,required=True)
                 times = [c*dt/op.tloop for _ in range(op.tloop) for c in nhc.FOURTH_ORDER_COEFFS]
@@ -152,6 +163,7 @@ class HybridExecution:
                     self.request(index,op,MAGNETIC_FORCES,self.force)
                 self.capture(lambda s,dt=dt,kick=cls is tspin.TSPINKickOp:nodes.canonical_flow(s.spin,self.indices,dt,self.force if kick else None),state,dummy)
             elif cls is nhc.TSPINNoseHooverChainThermostatOp:
+                self.validate_chain(op)
                 self.boundary(index,'chain validation',lambda op=op:self.validate_chain(op))
                 self.capture(lambda s,op=op,dt=dt:nodes.canonical_chain(s.spin,
                     s.get_extension(op.thermostat_descriptor,required=True),self.indices,op,dt,self.parameters),state,dummy)
@@ -191,13 +203,25 @@ class HybridExecution:
                 self.boundary(index,'geometry notification',notify)
             self.operator_report.append(dict(operator_indices=[index],operators=[cls.__name__],kind='native_numerical_nodes',
                 python_boundaries=[vars(b) for b in self.boundaries[start:]],
-                provider_route=('checked Python evaluator: '+type(op.force_evaluator).__name__
-                                if hasattr(op,'force_evaluator') else None)))
+                provider_route=self.provider_route(op)))
         for constraint in sim.context.constraints:
             self.boundary(len(sim.ensemble.op_list),'constraint',lambda c=constraint:c.apply(state,self.context))
         self.program = module.ResumableProgram(self.graphs,self.code)
         self.buffer_bytes = sum(a.nbytes for a in (self.force,self.virial,self.parameters,*self.sib_storage))+sum(
             getattr(s,'buffer_bytes',s.pool.total_bytes()) for s in self.segments)
+
+    @staticmethod
+    def provider_route(op):
+        evaluator = getattr(op,'force_evaluator',None)
+        if evaluator is None:
+            return None
+        registry = getattr(evaluator,'registry',None)
+        if registry is None:
+            return {'interface':type(evaluator).__module__+'.'+type(evaluator).__name__}
+        providers = getattr(registry,'_providers',{})
+        default = getattr(registry,'default_model',None)
+        return {prop:type(providers.get(prop,default)).__module__+'.'+type(providers.get(prop,default)).__name__
+                for prop in op.required_properties}
 
     def __del__(self):
         for graph in getattr(self,'graphs',()):
@@ -216,7 +240,7 @@ class HybridExecution:
 
     def boundary(self, index, reason, callback, properties=(), target='state'):
         self.code.append(-len(self.boundaries)-1)
-        self.boundaries.append(Boundary(index,reason,tuple(properties),target))
+        self.boundaries.append(Boundary(index,reason,tuple(properties),target,len(self.code)-1))
         self.handlers.append(callback)
 
     def request(self,index,op,prop,output,target='state'):
@@ -228,7 +252,6 @@ class HybridExecution:
                 results = op.force_evaluator.compute(state,self.context,properties=[prop])
             # Unknown providers retain their original checked interface. A
             # returned callback may replace state arrays at this boundary.
-            self.plan.validate()
             cp.copyto(output,results[prop])
         self.boundary(index,'checked provider',compute,(prop,),target)
 
@@ -278,6 +301,9 @@ class HybridExecution:
             if not isinstance(v,cp.ndarray))) for name,ext in self.sim.state.iter_extensions())
 
     def validate(self):
+        from ._atomic_nodes import thermal_methods_supported
+        if not thermal_methods_supported(self.sim):
+            raise RuntimeError("Temperature/DOF semantics changed; call prepare() again")
         if self.metadata_key()!=self.metadata:
             raise RuntimeError("Extension configuration changed; call prepare() again")
         for extension, mask, dof in self.frozen_masks:
@@ -293,6 +319,8 @@ class HybridExecution:
         import numpy as np
         self.context = context
         self.validate()
+        if context.target_temp is None and any(type(op) is spin.SIBSpinOp for op,_ in self.sim.ensemble.op_list):
+            raise TypeError("SIB requires a numeric target_temp")
         _PARAMETERS((1,),(1,),(self.parameters,np.float64(context.particle_dof(state)),
             np.float64(Constants.kB*(context.target_temp if context.target_temp is not None else 1.)),np.float64(Constants.mv2_to_e)))
         for segment in self.segments:

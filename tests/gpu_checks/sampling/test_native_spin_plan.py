@@ -16,31 +16,12 @@ from pydyn.forces.properties import SPIN_TORQUES, MAGNETIC_ENERGY
 from pydyn.neighbors.cuda_neighbor import CudaNeighborList
 
 
-def make(kind, empty=False):
+from tools._spin_fixture import make
+
+
+@pytest.fixture(autouse=True)
+def native_extension():
     pytest.importorskip('pydyn.dynamics._native_npt')
-    atoms = bulk('Cu',cubic=True)*(2,2,2)
-    state = State().from_atoms(atoms)
-    rng = np.random.default_rng(913)
-    state.p = cp.asarray(rng.normal(0,1.,(state.N,3)))
-    moments = cp.asarray(rng.normal(0,1.,(state.N,3)))
-    if kind.startswith('tspin'):
-        mask = cp.arange(state.N)%3!=0
-        if empty: mask[:] = False
-        momenta = cp.asarray(rng.normal(0,.2,(state.N,3)))
-        moments[~mask]=0.;momenta[~mask]=0.
-        state.register_extension(CanonicalSpinExtension(moments,momenta,cp.ones(state.N),mask))
-        evaluator = ForceEvaluator.from_model(LandauHeisenbergForceModel(a=.7,b=.1,J=.01,cutoff=3.,neighbor_list=CudaNeighborList(state.N,64,3.)))
-        ensemble = TSPINNVE(evaluator) if kind=='tspin_nve' else TSPINNVT(.1,evaluator)
-    else:
-        state.register_extension(SpinExtension(moments))
-        magnetic = HeisenbergForceModel(J=.01,cutoff=3.,neighbor_list=CudaNeighborList(state.N,64,3.))
-        registry = ForceRegistry.from_model(EMTForceModel())
-        registry.register([SPIN_TORQUES,MAGNETIC_ENERGY],magnetic)
-        evaluator = ForceEvaluator(registry)
-        ensemble = (SpinLLG(evaluator) if kind=='llg' else SpinNVTNoseHoover(.1,evaluator)
-                    if kind=='spin_nvt' else SpinMTTKNPT(.1,BarostatConfig.iso(1.),evaluator))
-    context = SimulationContext(target_temp=300.,constraints=[],target_stress=TargetStress(dict.fromkeys(('x','y','z'),0.),unit='GPa'))
-    return Simulation(state,context,1e-5,[],ensemble)
 
 
 def compare(a,b):
@@ -159,3 +140,56 @@ def test_hybrid_replacement_history_and_clear():
     cp.testing.assert_array_equal(saved,make('tspin_nvt').state.spin.spins)
     b.prepare(False)
     a.run(2);b.run(2);compare(a,b)
+
+
+@pytest.mark.parametrize('source_backend,target_backend',[('auto','device'),('device','auto')])
+def test_canonical_owned_state_restore_across_modes(source_backend,target_backend):
+    reference=make('tspin_nvt');source=make('tspin_nvt')
+    source.prepare(backend=source_backend)
+    reference.run(3);source.run(3)
+    snapshot=source.state.copy()
+    restored=make('tspin_nvt')
+    restored.state=snapshot
+    restored.step_count,restored.time=source.step_count,source.time
+    restored.prepare(backend=target_backend)
+    reference.run(3);source.run(3);restored.run(3)
+    compare(reference,source);compare(reference,restored)
+
+
+def test_reprepare_refreshes_canonical_active_dof():
+    sim=make('tspin_nve');sim.prepare(backend='device')
+    old=sim.state.spin.degrees_of_freedom
+    sim.state.spin.active_mask[1]=False
+    sim.state.spin.spins[1]=0.;sim.state.spin.momenta[1]=0.
+    with pytest.raises(RuntimeError,match='mask|prepare'):sim.run(1)
+    report=sim.prepare(backend='device')
+    assert report['execution_type']=='hybrid'
+    assert sim.state.spin.degrees_of_freedom==old-3
+    sim.run(1)
+
+
+def test_invalid_chain_is_rejected_before_any_graph_capture(monkeypatch):
+    sim=make('tspin_nvt');sim.initialize()
+    chain=sim.state.get_extension('tspin_nh_thermostat')
+    original=chain.Q.copy();chain.Q=chain.Q[:2].copy()
+    from pydyn.dynamics import _hybrid_execution
+    captures=[]
+    def forbidden(*args,**kwargs):
+        captures.append(1)
+        raise AssertionError('Unsafe capture before chain validation')
+    with monkeypatch.context() as m:
+        m.setattr(_hybrid_execution,'CapturedSegment',forbidden)
+        with pytest.raises(ValueError,match='chain|shape'):sim.prepare(backend='device')
+    assert captures==[] and sim.step_count==0
+    chain.Q=original
+    sim.prepare(backend='device');sim.run(1)
+
+
+def test_canonical_nondefault_stream():
+    a,b=make('tspin_nvt'),make('tspin_nvt')
+    a.run(2)
+    stream=cp.cuda.Stream(non_blocking=True)
+    stream.wait_event(cp.cuda.get_current_stream().record())
+    with stream:
+        b.prepare(backend='device');b.run(2);compare(a,b)
+    cp.cuda.get_current_stream().wait_event(stream.record())

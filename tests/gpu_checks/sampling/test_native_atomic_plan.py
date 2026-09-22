@@ -83,3 +83,22 @@ def test_native_atomic_reordered_list_and_nondefault_stream(factory):
         b[0].prepare(backend='device')
         b[0].run(3);compare(a,b)
     cp.cuda.get_current_stream().wait_event(stream.record())
+
+
+def test_pressure_resources_follow_operators_not_ensemble_label(factory):
+    from pydyn.dynamics.ensembles.verlet import VelocityVerlet
+    current = factory();sim=current[0]
+    sim.ensemble.op_list = VelocityVerlet(sim.ensemble.force_evaluator).op_list
+    report=sim.prepare(backend='device')
+    assert report['execution_type']=='resident',report
+    assert sim.state.get_extension('mttk_barostat') is None
+    assert not sim._execution_plan.resident_execution.drive_segments
+    sim.run(1)
+
+
+def test_partial_pbc_cannot_enter_native_neighbor_loop(factory):
+    sim,_,_=ordinary(factory(),'nve',sampling=False)
+    sim.state.pbc[2]=False
+    report=sim.prepare(backend='device')
+    assert sim._execution_plan.resident_execution is None
+    assert report['execution_type']!='resident'
