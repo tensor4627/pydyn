@@ -7,15 +7,15 @@ from dataclasses import dataclass
 import math
 from ..ensembles import npt, nhc
 
-# Values are versioned with ResidentProgram.configure_plan (ABI 2).
-BAROSTAT, THERMOSTAT, DRIVE, MOMENTUM, POSITION, BOX, FORCE, GEOMETRY = range(8)
+# Values are versioned with ResidentProgram.configure_plan (ABI 3).
+BAROSTAT, THERMOSTAT, DRIVE, MOMENTUM, POSITION, BOX, FORCE, GEOMETRY, POINTWISE = range(9)
 _TYPES = {nhc.MTTKNPTBarostatOp: BAROSTAT, nhc.NoseHooverChainThermostatOp: THERMOSTAT,
           npt.BoxMomentumOp: DRIVE, npt.MomentumOp: MOMENTUM,
           npt.PositionOp: POSITION, npt.BoxOp: BOX}
 _ORIGINALS = {**npt._COMPILER_ORIGINALS, **nhc._COMPILER_ORIGINALS}
 _MOMENTUM_FORCES = npt._COMPILER_MOMENTUM_FORCES
 _NAMES = ('pressure_chain', 'thermostat', 'pressure_drive', 'momentum', 'position',
-          'box', 'force_request', 'geometry_changed')
+          'box', 'force_request', 'geometry_changed', 'pointwise')
 
 @dataclass(frozen=True)
 class Instruction:
@@ -60,13 +60,21 @@ def lower_program(sim):
     lowered = []
     for i, (op, scale) in enumerate(entries):
         cls = type(op)
+        if type(scale) not in (int, float) or not math.isfinite(scale) or not math.isfinite(sim.dt*scale):
+            return None, f'Operator {i}: unsupported time coefficient'
+        from .operators import PointwiseOp
+        if cls is PointwiseOp:
+            from .planner import lower
+            program, reason = lower(op)
+            if program is None:
+                return None, f'Operator {i}: {reason}'
+            lowered.append(Instruction(POINTWISE, (i,), sim.dt*scale))
+            continue
         if cls not in _TYPES:
             return None, f'Operator {i}: no native NPT lowering for {cls.__name__}'
         if (function(op.apply), op.modifies, op.required_properties,
                 op.required_extensions, op.planning_mode) != _ORIGINALS[cls]:
             return None, f'Operator {i}: overridden implementation or effect metadata'
-        if type(scale) not in (int, float) or not math.isfinite(scale):
-            return None, f'Operator {i}: unsupported time coefficient'
         if hasattr(op, 'config') and op.config is not config:
             return None, f'Operator {i}: different barostat configuration'
         if hasattr(op, 'force_evaluator') and op.force_evaluator is not evaluator:
@@ -105,7 +113,8 @@ def lower_program(sim):
             program.append(Instruction(FORCE, node.indices))
             current_force = True
         program.append(node)
-        if node.kind in (POSITION, BOX):
+        writes_position = (node.kind == POINTWISE and 'r' in entries[node.indices[0]][0].program.writes)
+        if node.kind in (POSITION, BOX) or writes_position:
             program.append(Instruction(GEOMETRY, node.indices))
             current_force = False
     if not current_force:
@@ -133,7 +142,7 @@ def prepare(plan, sim):
         plan.fallbacks.append('Native operator plan requires optional current-environment extensions')
         return False
     from .. import _native_device
-    if getattr(_native_device, 'operator_plan_abi', None) != 2:
+    if getattr(_native_device, 'operator_plan_abi', None) != 3:
         raise RuntimeError('Native operator-plan ABI mismatch; rebuild the device extensions')
     from .._resident_state import ResidentState
     from .._device_execution import ResidentThermostatGraph
@@ -167,8 +176,16 @@ def prepare(plan, sim):
     plan.chain_executors = ()
     plan.buffer_bytes = (plan.resident_state.buffer_bytes + plan.resident_execution.buffer_bytes
                          + sum(x.buffer_bytes for x in plan.device_executors))
-    plan.operator_compilation = [node.report() for node in instructions]
-    plan.captured = [g.label for g in plan.device_executors] + ['Pressure-drive reductions', 'NEP result reductions']
+    plan.operator_compilation = []
+    for node in instructions:
+        report = node.report()
+        if node.kind == POINTWISE:
+            region = plan.resident_execution.pointwise_segments[node.indices[0]].region
+            report.update(kernel_hash=region.digest, cuda_source=region.source,
+                          reads=sorted(region.programs[0].reads), writes=sorted(region.programs[0].writes))
+        plan.operator_compilation.append(report)
+    plan.captured = [g.label for g in plan.device_executors] + ['Pressure-drive reductions', 'NEP result reductions'] + [
+        f'Pointwise operator {i}: native graph node' for i in plan.resident_execution.pointwise_segments]
     plan.optimized = ['Compiled native operator program from op_list',
                       'Native CUDA operator-plan executor',
                       'Native NPT integration with explicit force/geometry boundaries',

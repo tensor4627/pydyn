@@ -808,3 +808,23 @@ for region in report["operator_compilation"]:
 该执行 IR 支持已识别的内置法向 NPT 原语、连续 FP64 存储、共享邻居 NEP 接口和原始静态 `pairs_v1` pyGAS 产物。未知算子、覆盖方法／配置、剪切、自定义 hook 及不支持的模型模式保留明确回退；自定义 observer 保留 Python 交接。它不是任意 Python/CUDA 自动转换器。checkpoint 保存物理及模型状态，不保存指令表或图指针。默认 `auto` 后端仍走局部准备路径。
 
 转换器本身读取算子元数据，但原始 pyGAS 适配器仍检查内置系综类型：组合列表时应使用受支持的内置 NPT 容器。普通 `Ensemble` 仍在采样初始化阶段被拒绝。
+
+### 将自定义逐原子算子接入原生 NPT
+
+显式 `PointwiseOp` 现在可以直接插入内置 NPT 的 `op_list`，并由 `prepare(backend="device")` 编译为原生指令节点。例如，在组装好的 `sim` 上：
+
+```python
+from pydyn.dynamics.compiler import PointwiseOp, PointwiseProgram, Store, field, timestep, exp
+
+op = PointwiseOp(PointwiseProgram((
+    Store("p", field("p") * exp(-0.1 * timestep())),
+)), label="Example damping")
+sim.ensemble.op_list.insert(4, (op, 0.3))
+report = sim.prepare(backend="device")
+print(report["execution_type"], report["fallbacks"])
+sim.run(100)
+```
+
+阻尼仅演示自定义组合，不是平衡系综恒温器。只有显式、不可变、纯状态逐分量表达式进入原生路径；不能读取任意 Python 状态、调用提供者或跨原子归约。每个节点保留自己的子步长及顺序写入语义，不重新引入跨动量／位置的额外融合。报告中的 `pointwise` 节点给出源码、哈希与读写字段。
+
+写 `r` 会在原时点使几何结果失效；仅写 `p` 不增加无关求力。最后一次几何变化之后仍须存在原列表中的求力节点，否则整段明确回退，不为优化额外插入物理求值。结构、程序、元数据和布局修改均需重新准备；同布局数组替换与原位修改遵守常驻状态边界契约。原始 pyGAS 模型、NEP及其检查保持原样。扩展需重编译到指令ABI 3，默认auto路径不变。

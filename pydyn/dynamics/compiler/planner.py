@@ -1,6 +1,6 @@
 """Partition op_list by effects, never by an ensemble name or fixed sequence."""
 from ..ensembles.base import PositionOp, MomentumOp, _POINTWISE_ORIGINALS
-from .operators import PointwiseOp, _ORIGINAL_APPLY
+from .operators import PointwiseOp, _ORIGINAL_APPLY, _ORIGINAL_MODIFIES
 from .ir import Expr, PointwiseProgram, Store, field, timestep, fma
 
 _POSITION_APPLY, _MOMENTUM_APPLY, _MOMENTUM_FORCES = _POINTWISE_ORIGINALS
@@ -9,7 +9,7 @@ _POSITION_APPLY, _MOMENTUM_APPLY, _MOMENTUM_FORCES = _POINTWISE_ORIGINALS
 def configuration_key(op):
     # Inspect immutable data only; do not invoke user lowering code every step.
     if type(op) is PointwiseOp:
-        return op.program, op.label
+        return op.program, op.label, id(type(op).modifies)
     return None
 
 
@@ -32,6 +32,9 @@ def lower(op):
         # Match the original FP64 ElementwiseKernel contraction and host scale.
         return PointwiseProgram((Store('p', fma(Expr('parameter', ('kick',)), field('force'), field('p'))),)), None
     if type(op) is PointwiseOp and function(op.apply) is _ORIGINAL_APPLY:
+        if (type(op).modifies is not _ORIGINAL_MODIFIES or op.required_properties != ()
+                or op.required_extensions != () or op.planning_mode != 'read_then_write'):
+            return None, 'Overridden pointwise effect metadata: Python boundary'
         if type(op.program) is not PointwiseProgram or 'force' in op.program.reads:
             raise ValueError('Invalid PointwiseOp program')
         return op.program, None

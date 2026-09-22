@@ -132,10 +132,10 @@ public:
         for(const auto& row:code) {
             if(row.size()!=3)throw std::invalid_argument("Invalid native instruction shape");
             for(double v:row)if(!std::isfinite(v))throw std::invalid_argument("Non-finite native instruction");
-            if(row[0]<0 || row[0]>7 || row[0]!=std::floor(row[0]) || row[1]<-1
+            if(row[0]<0 || row[0]>8 || row[0]!=std::floor(row[0]) || row[1]<-1
                 || row[1]>384 || row[1]!=std::floor(row[1]))throw std::invalid_argument("Invalid native opcode/slot");
             Instruction op{(int)row[0],(int)row[1],row[2]};
-            if((op.kind==1 || op.kind==2) && (op.slot<0 || op.slot>=(int)graphs.size()))
+            if((op.kind==1 || op.kind==2 || op.kind==8) && (op.slot<0 || op.slot>=(int)graphs.size()))
                 throw std::invalid_argument("Invalid operator graph slot");
             if(op.kind==0 && (op.slot<0 || op.slot>=(int)times.size()))
                 throw std::invalid_argument("Invalid pressure-chain times slot");
@@ -161,6 +161,7 @@ public:
                 case 5: stage("box",[&]{launch_flow(local,0,ptr("h"),ptr("r"),nullptr,ptr("m"),ptr("box_p"),ptr("W"),ptr("h"),nullptr,stream);});break;
                 case 6: forces(stream);break;
                 case 7: valid=false;break;
+                case 8: stage("pointwise",[&]{graphs[op.slot]->launch(stream);});break;
             }
             ++instruction_dispatches;
         }
@@ -223,7 +224,7 @@ public:
     double time()const{return clock;}double last_time()const{return last_clock;}int64_t force_calls()const{return calls;}
 };
 void bind_resident_program(py::module_& m) {
-    m.attr("operator_plan_abi")=2;
+    m.attr("operator_plan_abi")=3;
     py::class_<ResidentProgram>(m,"ResidentProgram")
       .def(py::init<std::map<std::string,torch::Tensor>,std::map<std::string,torch::Tensor>,std::vector<std::shared_ptr<DeviceGraph>>,
          std::shared_ptr<NativeNeighbors>,py::bytes,std::vector<uintptr_t>,std::vector<int>,double,double,double,double,double,double,int,int64_t>())

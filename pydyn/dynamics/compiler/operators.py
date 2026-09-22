@@ -31,3 +31,5 @@ class PointwiseOp(Operator):
 
 
 _ORIGINAL_APPLY = PointwiseOp.apply
+
+_ORIGINAL_MODIFIES = PointwiseOp.modifies

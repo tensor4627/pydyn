@@ -132,7 +132,7 @@ class ResidentExecution:
         from ase.data import atomic_numbers
         self.sim, self.plan = sim, plan
         instructions = getattr(plan, "native_operator_program", None)
-        from .compiler.npt import BAROSTAT, THERMOSTAT, DRIVE
+        from .compiler.npt import BAROSTAT, THERMOSTAT, DRIVE, POINTWISE
         self.bias = sim.ensemble.force_evaluator.bias
         self.physical = sim.ensemble.force_evaluator.base.registry.default_model
         service = self.physical.neighbor_list.service
@@ -241,6 +241,25 @@ class ResidentExecution:
         for segment in thermal:
             segment.parameters[:] = cp.asarray([sim.conditions.particle_dof(state),Constants.kB*sim.conditions.target_temp,Constants.mv2_to_e])
         graphlist = [t.graph for t in thermal]+[t.graph for t in self.drive_segments]+[self.reduction.graph]
+        reduction_slot = len(graphlist)-1
+        self.pointwise_segments = {}
+        pointwise_slots = {}
+        if instructions is not None:
+            from .compiler.codegen import CompiledRegion
+            for node in instructions:
+                if node.kind != POINTWISE:
+                    continue
+                index = node.indices[0]
+                region = CompiledRegion([sim.ensemble.op_list[index][0].program])
+                # Compile and execute warmup only on independent state. Capture
+                # binds resident addresses without advancing the live trajectory.
+                segment = CapturedSegment(_native_npt,
+                    lambda r=region, dt=node.dt: r.launch(dummy, [dt]),
+                    lambda r=region, dt=node.dt: r.launch(state, [dt]))
+                segment.region = region  # Own the generated kernel through every replay.
+                self.pointwise_segments[index] = segment
+                pointwise_slots[index] = len(graphlist)
+                graphlist.append(segment.graph)
         self.constraint_segment=None
         if sim.context.constraints:
             def constrain(s):
@@ -264,19 +283,21 @@ class ResidentExecution:
                 slot = -1
                 if node.kind == THERMOSTAT:
                     slot = thermal_slots[node.indices[0]]
+                elif node.kind == POINTWISE:
+                    slot = pointwise_slots[node.indices[0]]
                 elif node.kind == DRIVE:
                     slot = next(drive_slots)
                 elif node.kind == BAROSTAT:
                     slot = len(chain_times)
                     chain_times.append(self.tensors['barostat_times_'+str(node.indices[0])])
                 code.append([node.kind,slot,node.dt])
-            self.program.configure_plan(code,chain_times,len(graphlist)-1 if self.constraint_segment is None else len(graphlist)-2,
+            self.program.configure_plan(code,chain_times,reduction_slot,
                                         -1 if self.constraint_segment is None else len(graphlist)-1)
         self.program.set_schedules(self.schedules())
         self.model_signature = self._model_signature()
         self.frozen = self.key()
         self.last_calls = 0
-        self.buffer_bytes = sum(a.nbytes for a in self.buffers.values())+sum(x.pool.total_bytes() for x in self.drive_segments+[self.reduction])
+        self.buffer_bytes = sum(a.nbytes for a in self.buffers.values())+sum(x.pool.total_bytes() for x in self.drive_segments+[self.reduction]+list(self.pointwise_segments.values()))
         cp.cuda.get_current_stream().synchronize()
 
     def schedules(self):
