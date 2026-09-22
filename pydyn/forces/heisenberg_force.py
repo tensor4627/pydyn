@@ -159,7 +159,7 @@ class HeisenbergForceModel(ForceModel):
             Tuple of (idx_i, idx_j) arrays for neighbor pairs with i < j.
             邻居对 (i,j) 的索引数组元组，其中 i < j。
         """
-        if state.pbc is not None and bool(cp.any(state.pbc)):
+        if state.pbc is not None and bool(cp.any(cp.asarray(state.pbc))):
             box = cp.asarray(state.box)
             diagonal_box = cp.diag(cp.diag(box))
             if not bool(

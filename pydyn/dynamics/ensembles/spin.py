@@ -116,3 +116,12 @@ class SpinLLG(Ensemble):
         self.op_list = [
             (SIBSpinOp(force_evaluator, alpha_t), 1.0),
         ]
+
+
+_COMPILER_ORIGINALS = {
+    cls: (cls.apply, cls.modifies, cls.required_properties, cls.required_extensions, cls.planning_mode)
+    for cls in (SIBSpinOp,)
+}
+
+_COMPILER_SIB_OMEGA = SIBSpinOp.calc_omega
+_COMPILER_SIB_TRANSFORM = sib_transform

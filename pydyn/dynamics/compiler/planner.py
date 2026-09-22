@@ -10,6 +10,11 @@ def configuration_key(op):
     # Inspect immutable data only; do not invoke user lowering code every step.
     if type(op) is PointwiseOp:
         return op.program, op.label, id(type(op).modifies)
+    from ..ensembles.spin import SIBSpinOp
+    if type(op) is SIBSpinOp:
+        from ..ensembles import spin
+        from .._execution import function
+        return op.alpha_t, op.drift_base, id(function(op.calc_omega)), id(spin.sib_transform)
     from ..ensembles.nvt import BerendsenTemperatureOp
     if type(op) is BerendsenTemperatureOp:
         return op._MIN_SCALE, op._MAX_SCALE

@@ -2,6 +2,7 @@
 import cupy as cp
 import numpy as np
 from .ensembles import nhc, _chain_kernels
+from .ensembles.spin import sib_transform
 
 # Same recurrence with kT supplied from the current step's device parameters.
 _SOURCE = _chain_kernels._SOURCE.replace(
@@ -42,3 +43,14 @@ def pressure_chain(chain, op, dt, parameters):
                 np.int32(op.pchain), np.int32(chain.box_p.size), np.float64(chain.pressure_dof),
                 parameters, np.float64(coefficient*dt/op.ploop)))
 
+
+def sib_factors(spin, op, dt, parameters, drift, noise_factor):
+    cp.copyto(drift, op.drift_base * spin.inv_magnitude * dt)
+    cp.copyto(noise_factor, op.noise_base * cp.sqrt(spin.inv_magnitude * parameters[1] * dt))
+
+
+def sib_update(original, direction, field, noise, drift, noise_factor, alpha, output, predictor):
+    omega = drift[:, None] * (field + cp.cross(direction, field) * alpha) + noise_factor[:, None] * noise
+    updated = sib_transform(original, omega)
+    cp.copyto(output, (updated + original)/2 if predictor else updated)
+    return omega, updated

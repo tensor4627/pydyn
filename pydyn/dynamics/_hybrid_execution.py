@@ -52,7 +52,7 @@ def supported(sim):
     if any(left[1]>right[0] for left,right in zip(spans,spans[1:])):
         return "Aliased numerical state requires original execution"
     originals = {**npt._COMPILER_ORIGINALS, **nhc._COMPILER_ORIGINALS,
-                 **tspin._COMPILER_ORIGINALS}
+                 **spin._COMPILER_ORIGINALS, **tspin._COMPILER_ORIGINALS}
     for i, (op, coefficient) in enumerate(sim.ensemble.op_list):
         if type(coefficient) not in (int,float) or not math.isfinite(sim.dt*coefficient):
             return f'Operator {i}: unsupported time coefficient'
@@ -80,6 +80,11 @@ def supported(sim):
         if cls in nhc._NATIVE_CHAIN_ORIGINALS:
             if any(function(getattr(op,k,None)) is not v for k,v in nhc._NATIVE_CHAIN_ORIGINALS[cls].items()):
                 return f'Operator {i}: overridden chain recurrence'
+        if cls is spin.SIBSpinOp:
+            if function(op.calc_omega) is not spin._COMPILER_SIB_OMEGA or spin.sib_transform is not spin._COMPILER_SIB_TRANSFORM:
+                return f'Operator {i}: overridden SIB calculation'
+            if type(sim.state.get_extension('spin')) is not SpinExtension:
+                return f'Operator {i}: SIB requires fixed-spin storage'
         if cls in (tspin.TSPINKickOp,tspin.TSPINDriftOp,nhc.TSPINNoseHooverChainThermostatOp):
             if type(sim.state.get_extension('spin')) is not CanonicalSpinExtension:
                 return f'Operator {i}: canonical spin storage required'
@@ -150,6 +155,8 @@ class HybridExecution:
                 self.boundary(index,'chain validation',lambda op=op:self.validate_chain(op))
                 self.capture(lambda s,op=op,dt=dt:nodes.canonical_chain(s.spin,
                     s.get_extension(op.thermostat_descriptor,required=True),self.indices,op,dt,self.parameters),state,dummy)
+            elif cls is spin.SIBSpinOp:
+                self.sib(index,op,dt,state,dummy)
             elif cls is nhc.MTTKNPTBarostatOp:
                 self.validate_pressure(op)
                 self.boundary(index,'temperature validation',self.validate_temperature)
@@ -224,6 +231,27 @@ class HybridExecution:
             self.plan.validate()
             cp.copyto(output,results[prop])
         self.boundary(index,'checked provider',compute,(prop,),target)
+
+    def sib(self,index,op,dt,state,dummy):
+        from . import _spin_nodes as nodes
+        noise = cp.empty_like(state.r)
+        drift, factor = cp.empty(state.N),cp.empty(state.N)
+        predicted = cp.empty_like(state.r)
+        self.sib_storage.extend((noise,drift,factor,predicted))
+        self.scalar_snapshots.append((op,op.noise_base.copy()))
+        self.capture(lambda s:nodes.sib_factors(s.spin,op,dt,self.parameters,drift,factor),state,dummy)
+        self.boundary(index,'CuPy random draw',lambda:cp.copyto(noise,cp.random.randn(state.N,3)))
+        self.request(index,op,SPIN_TORQUES,self.force)
+        self.capture(lambda s:nodes.sib_update(s.spin.vector,s.spin.vector,self.force,noise,drift,factor,
+            op.alpha_t,predicted,True),state,dummy)
+        def predictor():
+            self.predictor = state.copy()
+            self.predictor.spin.vector = predicted.copy()
+        self.boundary(index,'independent predictor State.copy',predictor,target='predictor')
+        self.request(index,op,SPIN_TORQUES,self.force,target='predictor')
+        self.capture(lambda s:nodes.sib_update(s.spin.vector,predicted,self.force,noise,drift,factor,
+            op.alpha_t,s.spin.vector,False),state,dummy)
+        self.boundary(index,'release predictor',lambda:setattr(self,'predictor',None),target='predictor')
 
     def validate_temperature(self):
         from .._validation import _validate_positive_real

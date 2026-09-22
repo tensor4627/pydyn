@@ -53,7 +53,7 @@ def compare(a,b):
     assert a.step_count==b.step_count
 
 
-@pytest.mark.parametrize('kind',['tspin_nve','tspin_nvt'])
+@pytest.mark.parametrize('kind',['tspin_nve','tspin_nvt','llg','spin_nvt','spin_npt'])
 def test_layered_spin_trajectory(kind):
     a,b = make(kind),make(kind)
     a.initialize();b.initialize()
@@ -101,7 +101,7 @@ def test_empty_canonical_domain():
     with pytest.raises(ValueError,match='active'):make('tspin_nvt',empty=True).prepare(backend='device')
 
 
-@pytest.mark.parametrize('kind',['tspin_nve','tspin_nvt'])
+@pytest.mark.parametrize('kind',['tspin_nve','tspin_nvt','llg','spin_nvt','spin_npt'])
 def test_no_runtime_python_numerical_apply(kind):
     import cProfile
     sim = make(kind);sim.prepare(backend='device')
@@ -109,6 +109,26 @@ def test_no_runtime_python_numerical_apply(kind):
     profile = cProfile.Profile()
     profile.enable();sim.run(1);profile.disable()
     assert not any(entry.code in forbidden for entry in profile.getstats() if not isinstance(entry.code,str))
+
+
+def test_sib_noise_and_predictor_order(monkeypatch):
+    sim = make('llg')
+    events = []
+    evaluator = sim.ensemble.force_evaluator
+    compute = evaluator.compute
+    def checked(state,context,properties=None):
+        events.append(('force','state' if state is sim.state else 'predictor'))
+        return compute(state,context,properties=properties)
+    evaluator.compute = checked
+    draw = cp.random.randn
+    def noise(*shape):
+        events.append(('noise',shape))
+        return draw(*shape)
+    monkeypatch.setattr(cp.random,'randn',noise)
+    sim.prepare(backend='device')
+    assert events==[]
+    sim.run(1)
+    assert events==[('noise',(sim.state.N,3)),('force','state'),('force','predictor')]
 
 
 def test_hybrid_failure_stops_without_replay():
