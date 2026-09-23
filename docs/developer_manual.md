@@ -1,5 +1,7 @@
 # PyDyn Developer Manual
 
+[Operator compilation, fusion and adapter development](#operator-compilation-fusion-and-adapter-development)
+
 ## Explicit callback schedules
 
 `Simulation.attach(callback, interval)` wraps `callback(sim)` in `CallbackObserver`. `scheduled_interval` and `due_observers` in `pydyn.observers` are the common scheduling authority for generic/prepared drivers and native chunk boundaries. Only exact supported observer implementations have skippable schedules; unknown objects and overridden dispatch keep their per-step semantics. Recognizing the schedule never makes the callback trusted: prepared structure checks and resident state publication still follow each invocation. The structural signature includes callback registration, interval, wrapped callable identity and dispatch implementation; arbitrary mutable closure contents remain runtime data. Preserve total-step scheduling, registration order, no implicit step-zero event, commit-before-observe and failure locking. Do not change the numerical kernels to implement frontend scheduling. See the [frontend reference](python_frontend_zh.md) and notebook for public behavior.
@@ -972,10 +974,161 @@ Spin timing fixtures are explicit: `benchmark_layered_spin --fixture bulk32` use
 
 Validate chain storage before capture or warmup, including when preparation follows a repaired input. Re-preparation refreshes canonical active DOF before freezing metadata; callers remain responsible for compatible chain state after changing the active domain. The small spin fixtures did not demonstrate throughput gains from hybrid execution. Native numerical coverage is retained as an explicit experimental capability, not promoted to the default.
 
-### Custom operator registration and local Python boundaries
+## Operator compilation, fusion and adapter development
 
-`pydyn.dynamics.compiler.register_pointwise(MyOperator, program)` registers an exact class with a static state-only `PointwiseProgram`. Declare `planning_mode="read_then_write"`, matching `modifies`, and empty property/extension requests. The registrant guarantees equivalence to `apply()` for every instance. Mutable instance parameter lowering is not supported; construct individual `PointwiseOp` programs instead. Subclasses do not inherit registration. Overridden implementations/effects fall back, and re-registration invalidates prepared plans. No user CUDA/Python source strings are compiled.
+This chapter describes the current interfaces. Examples assume an existing `pydyn.dynamics.Simulation` named `sim`, before trajectory advancement, with a valid model, structure and GPU environment. They demonstrate interfaces, not new physical integration schemes. See the preceding coverage table for supported built-in operators.
 
-An unknown operator in a device hybrid plan becomes a local Python node while supported neighbors remain native. The node blocks property lookahead, fully invalidates provider results before/after invocation, retains time coefficients and geometry notifications, and imports supported array replacements before resuming. Partial failures lock the trajectory even if the plan is subsequently cleared. Custom whole-step methods, sampling configurations rejected by their adapter, and lists with no native nodes retain their original route. Local fallback is neither arbitrary Python compilation nor a speedup guarantee.
+### 1. Select execution explicitly
 
-Use `format_execution_plan(sim.prepare(backend="device"))` to inspect native/Python nodes, reasons, provider routes, half-open instruction ranges and graph submission counts. Graph counts are not CUDA kernel counts or timings. Continuous NEP and hybrid execution share the pointwise registry; complex reduction/spin adapters remain built-in. Previously rejected cross-node fusion is not restored.
+`op_list` remains the assembly interface. Entries are `(operator, coefficient)` and execute in list order with `sim.dt * coefficient`. Preparation does not select a different ensemble or reorder the algorithm.
+
+| Call | Purpose | Limit |
+|---|---|---|
+| No preparation | Original generic execution | Original operator/ensemble methods |
+| `prepare(optimize=True, backend="auto")` | Prepared dispatch and eligible pointwise fusion | May remain Python-driven |
+| `prepare(optimize=True, backend="device")` | Request resident state and native instructions | Actual result may be resident, hybrid or fallback |
+| `prepare(False)` | Publish state and clear the plan | Does not roll back the trajectory |
+
+```python
+from pydyn.dynamics.compiler import format_execution_plan
+
+report = sim.prepare(backend="auto")
+print(format_execution_plan(report))
+sim.run(1000)
+```
+
+Choose `device` to request the supported continuous native backend. It is not a more aggressive pointwise-fusion switch: native nodes may replay multiple kernels and reductions. Preparation performs normal initialization if necessary, but warmup/capture use independent data. Structure, registrations, coefficients, device or layout changes require preparation again; numerical values and supported schedules remain runtime inputs.
+
+### 2. Understand fusion and reports
+
+The pointwise planner combines adjacent eligible programs while preserving order and coefficients. A region currently accepts at most eight programs, with a conservative 96-expression-operation budget when appending another program. Subsequent force/property requests, opaque operators and position geometry notifications when hooks exist terminate regions. Reductions and neighbor traversal are outside this IR.
+
+| Report entry | Meaning |
+|---|---|
+| `fused_kernel` | Multiple pointwise programs in one generated kernel |
+| `standalone_kernel` | One generated pointwise program |
+| `native_numerical_nodes` | Native nodes, potentially containing multiple kernels |
+| `python_operator` | Local Python operator in a hybrid plan |
+| `boundary` | External boundary retained by the pointwise planner |
+| `execution_type` | Actual resident, hybrid or fallback coverage |
+| `instruction_range` | Half-open hybrid instruction range |
+| `graph_submissions` | Static per-step graph submissions for that hybrid node, not kernel counts |
+
+Continuous native reports also use instruction names such as `atomic_momentum` and `force_request`. Optional fields differ by backend; do not infer fixed graph slots. Fewer submissions do not establish a throughput gain.
+
+### 3. Define new pointwise operators directly
+
+Use one immutable program for standalone and compiled execution. This scaling example demonstrates the API; it is not a thermostat.
+
+```python
+from pydyn.dynamics.compiler import PointwiseOp, PointwiseProgram, Store, field
+
+scale = PointwiseOp(
+    PointwiseProgram((Store("p", field("p") * 0.99),)),
+    label="ScaleMomentum",
+)
+# Select the insertion point according to your actual integrator.
+sim.ensemble.op_list.insert(1, (scale, 1.0))
+report = sim.prepare(backend="device")
+```
+
+`field("r")` and `field("p")` load the current atom/component; `field("m")` loads its mass. Stores execute in tuple order and later statements see earlier writes. Supported public reads are r/p/m, writes are r/p, and `timestep()` is the local scaled timestep. Expressions support addition, subtraction, multiplication, division, negation, `exp`, `expm1`, `sqrt`, and explicit `fma`, with finite real constants. No arbitrary source strings, cross-atom indexing, reductions, RNG, neighbor traversal or spin-extension stores are supported.
+
+The internal IR has a force field for built-in momentum lowering; public `PointwiseOp` and `register_pointwise` reject programs reading force. Custom force consumers must retain the checked provider interface rather than capturing an old force pointer.
+
+```python
+from pydyn.dynamics.compiler import timestep
+
+drift = PointwiseOp(
+    PointwiseProgram((
+        Store("r", field("r") + timestep() * field("p") / field("m")),
+    )),
+    label="ReferenceDrift",
+)
+```
+
+Do not insert a second drift into an existing integrator without deriving the algorithm. Units are not inferred. Preserve force-to-momentum conversion and ordered FP64 arithmetic; explicit `fma` can round differently from separate multiply/add and must agree with the reference.
+
+### 4. Register an existing Python class
+
+```python
+from pydyn.dynamics.ensembles.base import Operator
+from pydyn.dynamics.compiler import register_pointwise
+
+class ScaleMomentum(Operator):
+    planning_mode = "read_then_write"
+    modifies = ("p",)
+    required_properties = ()
+    required_extensions = ()
+
+    def apply(self, state, context, dt):
+        state.p *= 0.99
+
+register_pointwise(
+    ScaleMomentum,
+    PointwiseProgram((Store("p", field("p") * 0.99),)),
+)
+sim.ensemble.op_list.insert(1, (ScaleMomentum(), 1.0))
+sim.prepare(backend="device")
+```
+
+The registrant guarantees numerical and side-effect equivalence for every instance. The framework checks method identity and effects, not mathematical equivalence. Writes must match `modifies`; property/extension requests must be empty. Registration matches exact classes only, does not propagate to subclasses, and re-registration invalidates plans. Overrides fall back or invalidate a prepared plan.
+
+Programs are class-level static definitions: they do not read mutable `self.factor` values. For per-instance constants, construct separate `PointwiseOp` programs, then prepare again after replacing a program. Keep unsupported runtime-dependent logic in Python. Registering a pointwise class does not require editing the C++ loop.
+
+### 5. Retain unsupported operations as local Python nodes
+
+```python
+class CustomMomentumOp(Operator):
+    planning_mode = "opaque"
+    modifies = ("p",)
+
+    def apply(self, state, context, dt):
+        state.p = state.p.copy() * 0.99
+```
+
+Unregistered operations become local Python nodes in eligible hybrid lists; supported neighbors remain native. Do not falsify metadata to force compilation. If mutations are unknown, use `modifies = None`, not an empty tuple. Opaque nodes terminate property lookahead and fully invalidate provider results before/after invocation. The framework validates/rebinds allowed replacements before acknowledging the cursor, retaining position/cell notifications for unknown mutations. Providers without invalidation support cannot enter this local hybrid route.
+
+```mermaid
+flowchart LR
+    A[Native nodes] --> B[Python boundary]
+    B --> C[Invalidate and call original apply]
+    C --> D[Invalidate, validate and rebind]
+    D --> E[Acknowledge and resume native nodes]
+    C --> F[Failure: lock trajectory, no replay]
+    D --> F
+```
+
+Mid-step boundaries do not advance time, commit history or call whole-step observers. Partial failures remain locked after clearing the plan. Resident arrays are live views; retain history with `.copy()` or `State.copy()`. No concurrent external writes are permitted. Graphs, pointers and cursor positions are not checkpoint payloads.
+
+Whole-step overrides, rejected sampling configurations, lists without native nodes and unsupported layouts still retain their original path. Hybrid boundaries cost time; coverage does not guarantee speedup on small systems.
+
+### 6. Extend complex native nodes
+
+Reductions, chains, spins and force adapters remain built-in implementations, outside the public static registry. Extend the existing instruction framework rather than adding ensemble-specific loops.
+
+| Source | Responsibility |
+|---|---|
+| `pydyn/dynamics/compiler/ir.py` | Immutable expressions, supported fields and size checks |
+| `pydyn/dynamics/compiler/registry.py` | Exact-class registration and effect/method checks |
+| `pydyn/dynamics/compiler/planner.py` | Pointwise lowering, signatures and fusion boundaries |
+| `pydyn/dynamics/compiler/codegen.py` | Ordered FP64 generation, layout preflight and launch |
+| `pydyn/dynamics/compiler/npt.py` | Actual-list atomic MD instruction lowering; historical filename |
+| `pydyn/dynamics/_hybrid_execution.py` | Numerical segments, Python boundaries and reports |
+| `pydyn/dynamics/_resident_execution.py` | Resident state and NEP/original static pyGAS connection |
+| `pydyn/dynamics/native/instruction_cursor.h` | Shared cursor, boundary acknowledgment and failure |
+
+Declare original implementation identities, state requirements, effects and request timing. Validate before mutation; compile/capture only independent scratch. Own captured inputs through the final graph event. Preserve CuPy/Torch/NEP stream and output ownership contracts. Version private binary interfaces when changed and reject incompatible extensions.
+
+### 7. Validate correctness and performance separately
+
+Run affected tests during development and the full suite once before delivery. Real GPU tests belong on allocated compute nodes with compatible extensions and parent/child access to the job's GPU.
+
+```bash
+python -m pytest tests/gpu_checks/sampling/test_operator_registry.py     --confcutdir=tests/gpu_checks/sampling -q
+python -m pytest tests/ -q
+```
+
+Cover identical-initial-state reference trajectories, coefficients, preparation side effects, registration/structure invalidation, array replacement, geometry notifications, opaque lookahead barriers and failure without replay. Use profiling/call counts to establish that native segments do not secretly invoke Python `apply()`. Retain tolerances and check force/virial definitions and ownership where relevant.
+
+For throughput, alternate five fresh-process pairs on one GPU with 20 warmup and 200 timed steps. Synchronize only interval boundaries; run probes, call profiling and timelines separately. Record preparation cost, actual force calls, Python boundaries, graph submissions and trajectory errors. Claim gains only when all pairs improve and the median shift exceeds the larger between-run standard deviation. Keep raw data under ignored `benchmarks/`. This interface extension does not supply a new fusion performance result or revive previously rejected optimizations.

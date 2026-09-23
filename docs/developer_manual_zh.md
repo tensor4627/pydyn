@@ -1,5 +1,7 @@
 # PyDyn 开发者手册
 
+[算子编译、融合与适配开发指南](#算子编译融合与适配开发指南)
+
 ## 显式回调调度
 
 `Simulation.attach(callback, interval)` 用 `CallbackObserver` 包装 `callback(sim)`。`pydyn.observers` 中的 `scheduled_interval` 与 `due_observers` 统一通用／准备路径和原生分段的调度判断。只有精确匹配的受支持调用实现具有可跳过的间隔；未知对象和覆盖后的调用保留逐步语义。知道调度不表示信任回调内容，每次调用后仍检查结构并在常驻路径发布状态。结构签名包含注册、间隔、被包装 callable 身份和调用实现；任意可变闭包内容属于运行数据。保持累计步数、注册顺序、不自动触发第 0 步、先提交后观察及失败锁定。前端调度不修改数值内核。公开使用方法见 [前端参考](python_frontend_zh.md) 及 notebook。
@@ -826,10 +828,179 @@ Canonical spin 的活动掩码和活动自由度被冻结，修改后须重新�
 
 图捕获和预热之前必须校验链存储，修复输入后重新准备也遵守这一顺序。重新准备先刷新正则自旋活动自由度再冻结元数据；改变活动域后，调用方仍须提供兼容的链状态，不自动重置质量或历史。当前小型自旋夹具未证明混合执行有吞吐收益；原生数值节点覆盖保留为显式实验能力，不提升为默认路径。
 
-### 注册自定义算子与局部 Python 交接
+## 算子编译、融合与适配开发指南
 
-`pydyn.dynamics.compiler.register_pointwise(MyOperator, program)` 将一个精确算子类注册为静态、仅访问状态的 `PointwiseProgram`。类须声明 `planning_mode="read_then_write"`，`modifies` 与程序写集合一致，属性请求与扩展请求为空。注册者保证原 `apply()` 对所有实例与 IR 等价；当前不支持从可变实例参数生成代码，含参数算子可直接构造独立的 `PointwiseOp`。子类不继承注册，覆盖方法或元数据回退，重新注册使已有准备计划失效。注册不接受 CUDA/Python 源码字符串。
+本章说明如何使用和扩展当前算子执行框架。所有示例中的 `sim` 都指已构造、但尚未推进轨迹的 `pydyn.dynamics.Simulation`；模型、结构和 GPU 环境由调用方准备。示例用于演示接口，不能直接作为新的物理积分方案。现有算子的覆盖范围见前面的“分层原生算子覆盖表”。
 
-设备混合计划中的未知算子现在保留为局部 Python 节点，其前后受支持节点继续原生执行。未知节点阻断属性预取，调用前后对提供者执行完整结果失效，保留原时间系数、几何通知和数组替换导入；校验成功后才继续下一条指令。中途异常锁定轨迹，不允许清除计划后重放。自定义整步方法、被采样适配器拒绝的配置以及全列表均不可编译时仍保留原路径。此功能不代表任意 Python 自动编译，也不保证混合执行更快。
+### 1. 选择执行方式
 
-用 `format_execution_plan(sim.prepare(backend="device"))` 查看原生／Python 节点、回退原因、提供者路由、指令区间与图提交数。指令区间右端不包含在内；图提交数不是 CUDA 核数量，也不是测速。连续 NEP 路径与混合路径使用同一个逐原子注册定义，原生复杂归约与自旋适配仍由内置实现维护。本轮不恢复此前没有收益的跨节点融合。
+算子列表仍是计算流程的唯一组装入口。每项是 `(operator, coefficient)`，执行顺序就是列表顺序，传给算子的实际时间为 `sim.dt * coefficient`。`prepare()` 不替你更换系综或重新排列算子。
+
+| 调用 | 用途 | 边界 |
+|---|---|---|
+| 不调用 `prepare()` | 原有通用执行 | 按原 `apply()`／系综逻辑运行 |
+| `prepare(optimize=True, backend="auto")` | 准备调度并编译可融合的逐原子片段 | 仍可由 Python 驱动，不保证整步原生 |
+| `prepare(optimize=True, backend="device")` | 请求常驻状态和原生指令执行 | 实际可能为 `resident`、`hybrid` 或 `fallback` |
+| `prepare(False)` | 发布状态并清除执行计划 | 不恢复初始状态、不回滚已完成步骤 |
+
+```python
+from pydyn.dynamics.compiler import format_execution_plan
+
+report = sim.prepare(backend="auto")
+print(format_execution_plan(report))
+sim.run(1000)
+```
+
+若目标是使用已支持的 C++ 连续执行，将上例的后端改为 `device`。不要把 `device` 理解为更激进的逐原子融合开关：当前常驻路径以原生节点串联和图提交为主，未将整个 `op_list` 变成一个 CUDA 核。
+
+`prepare()` 在必要时执行正常初始化；编译和预热使用独立临时数据，不试跑真实轨迹。修改算子结构、注册定义、时间系数、设备或数组布局后须重新准备。数组数值和支持的温压调度仍是运行时输入。默认执行方式不因提供了注册定义而自动切换。
+
+### 2. 融合发生在哪里
+
+逐原子生成器将相邻、可描述的运算组合为一个 CUDA 核，保留列表顺序和每个算子的时间系数。当前片段最多包含 8 个程序，追加程序时还受 96 个表达式运算的保守预算限制。后续求力／属性请求、不透明算子以及有 hook 时的位置几何通知会切断片段；归约和邻居访问不属于该逐原子 IR 的表达能力。不能为了提高融合比例删除这些语义边界。
+
+| 报告字段／类型 | 含义 |
+|---|---|
+| `fused_kernel` | 多个逐原子程序生成一个核 |
+| `standalone_kernel` | 单个逐原子程序生成一个核 |
+| `native_numerical_nodes` | 原生数值节点，内部可能含多个核与归约 |
+| `python_operator` | 混合计划中的局部 Python 算子 |
+| `boundary` | 逐原子规划器保留的外部边界 |
+| `execution_type` | 整条计划实际为常驻、混合或回退执行 |
+| `instruction_range` | 混合计划的半开指令区间，右端不包含在内 |
+| `graph_submissions` | 该混合节点每步的静态图提交数，不是 CUDA 核数量 |
+
+连续原生计划也会显示 `atomic_momentum`、`force_request` 等指令名称。这些是指令类别，不应与 `fused_kernel` 混为一谈。不同后端提供的报告字段可以不同；通过 `.get()` 读取可选字段，不依赖固定图槽位。
+
+### 3. 新算子优先直接使用 PointwiseOp
+
+只需要逐原子表达式时，用一份不可变程序同时定义独立和编译执行。以下例子对动量乘固定因子，仅演示算子接口，不是恒温器：
+
+```python
+from pydyn.dynamics.compiler import PointwiseOp, PointwiseProgram, Store, field
+
+scale = PointwiseOp(
+    PointwiseProgram((Store("p", field("p") * 0.99),)),
+    label="ScaleMomentum",
+)
+# 位置必须由你的积分方案决定；这里的 1 只是插入示例。
+sim.ensemble.op_list.insert(1, (scale, 1.0))
+report = sim.prepare(backend="device")
+```
+
+`field("p")`、`field("r")` 是当前原子当前笛卡尔分量；`field("m")` 是该原子质量。`Store` 按元组顺序执行，后面的语句读到前面已经更新的值。读取字段不是把数组下载到 CPU，也不是将当前位置固化为常量。
+
+| IR 操作 | 当前公开适配范围 |
+|---|---|
+| 读取 | `field("r")`、`field("p")`、`field("m")` |
+| 写入 | `Store("r", ...)`、`Store("p", ...)` |
+| 时间参数 | `timestep()`，等于本算子的 `sim.dt * coefficient` |
+| 运算 | 加、减、乘、除、取负；`exp`、`expm1`、`sqrt`、显式 `fma` |
+| 常量 | 有限实数，单位由算子定义负责 |
+| 不支持 | 跨原子索引、邻居遍历、归约、随机数、任意 Python/CUDA 文本、自旋扩展写入 |
+
+底层 IR 为内置动量算子保留了 `force`，但公开 `PointwiseOp` 和 `register_pointwise` 都拒绝含 `force` 的程序。自定义求力算子应走受检查的提供者路径，不能把旧力地址嵌入表达式。
+
+需要时间相关表达式时，例如参考位置漂移，可写：
+
+```python
+from pydyn.dynamics.compiler import timestep
+
+drift = PointwiseOp(
+    PointwiseProgram((
+        Store("r", field("r") + timestep() * field("p") / field("m")),
+    )),
+    label="ReferenceDrift",
+)
+```
+
+不要在已有积分器里再随意插入这个漂移而造成重复积分。IR 不自动推断单位；尤其力到动量的单位换算不能照搬位置表达式。生成器保留有序 FP64 运算，`fma(a, b, c)` 显式允许融合乘加；它不等价于所有情况下分别舍入的 `a*b+c`，必须与参考算法一致。
+
+### 4. 为已有 Python 类注册适配
+
+需要保留自己的类和通用实现时，注册与其等价的静态程序：
+
+```python
+from pydyn.dynamics.ensembles.base import Operator
+from pydyn.dynamics.compiler import register_pointwise
+
+class ScaleMomentum(Operator):
+    planning_mode = "read_then_write"
+    modifies = ("p",)
+    required_properties = ()
+    required_extensions = ()
+
+    def apply(self, state, context, dt):
+        state.p *= 0.99
+
+register_pointwise(
+    ScaleMomentum,
+    PointwiseProgram((Store("p", field("p") * 0.99),)),
+)
+sim.ensemble.op_list.insert(1, (ScaleMomentum(), 1.0))
+sim.prepare(backend="device")
+```
+
+注册者必须保证 `apply()` 与 IR 对所有实例具有相同数值和副作用语义。框架检查类型、元数据和方法身份，不自动证明数学等价。`modifies` 必须与写集合一致，属性和扩展请求必须为空。只匹配注册的精确类；子类不会继承注册。覆盖实现／元数据会回退或使已准备计划失效，重新注册后也须重新准备。
+
+注册程序是类级静态定义，不会读取 `self.factor` 等实例参数。如果不同实例需要不同常量，分别构造 `PointwiseOp`；改变参数时创建新的不可变程序并重新准备。需要每步动态参数但现有 IR 无法表达时，先保留 Python 算子，不要把准备时数值冒充运行时输入。添加注册无需修改 C++ 指令循环。
+
+### 5. 暂时无法编译的算子
+
+普通算子仍可直接实现 `apply(state, context, dt)`。如未注册且不能由内置适配器识别，在符合混合后端条件的列表中会形成局部 Python 节点。不要为了让它进入编译路径伪造 `planning_mode`、`modifies` 或请求元数据。
+
+```python
+class CustomMomentumOp(Operator):
+    planning_mode = "opaque"
+    modifies = ("p",)
+
+    def apply(self, state, context, dt):
+        # 保留无法由当前 IR 表达的自定义逻辑。
+        state.p = state.p.copy() * 0.99
+```
+
+若无法准确声明修改字段，使用 `modifies = None`，它表示未知修改，不等于空元组。该边界阻断属性预取，调用前后完整失效提供者结果；随后检查计划结构、导入允许的数组替换，再继续下一条原生指令。具有未知修改的算子保留位置和晶胞几何通知。提供者必须支持结果失效，否则不建立这种局部混合计划。
+
+```mermaid
+flowchart LR
+    A[原生节点] --> B[返回 Python 边界]
+    B --> C[失效缓存并调用原 apply]
+    C --> D[失效缓存、校验与重新绑定]
+    D --> E[确认边界并继续原生节点]
+    C --> F[异常：锁定轨迹，不重放]
+    D --> F
+```
+
+步内交接不更新时间／步数、不提交历史、不触发整步 observer；这些仍在整步完成后执行。部分执行失败后不能通过 `prepare(False)` 解除轨迹锁定。常驻数组是实时视图，保存历史用 `.copy()` 或 `State.copy()`；不允许其他线程或流并发修改。图、指针和游标位置不写入 checkpoint。
+
+局部回退有适用范围：自定义整个 `ensemble.step()`、被采样适配器拒绝的配置、全列表无原生节点和不支持的状态布局仍保留原路径。混合交接有检查与调度成本，小体系可能变慢；功能覆盖不代表性能收益。
+
+### 6. 扩展复杂原生算子的代码位置
+
+归约、链状态、自旋和求力适配仍由内置实现维护，不能通过当前公开静态注册直接扩展。需要新增这类能力时，按以下职责修改并分别验证，不另写固定系综循环。
+
+| 文件 | 责任 |
+|---|---|
+| `pydyn/dynamics/compiler/ir.py` | 不可变表达式、合法字段和程序大小检查 |
+| `pydyn/dynamics/compiler/registry.py` | 精确类注册及原方法／效果校验 |
+| `pydyn/dynamics/compiler/planner.py` | 逐原子转换、配置签名和融合边界 |
+| `pydyn/dynamics/compiler/codegen.py` | 有序 FP64 CUDA 生成、布局检查和启动 |
+| `pydyn/dynamics/compiler/npt.py` | 按实际列表生成普通原子 MD 原生指令；文件名保留历史命名 |
+| `pydyn/dynamics/_hybrid_execution.py` | 原生片段、局部 Python 交接和报告 |
+| `pydyn/dynamics/_resident_execution.py` | 常驻状态与 NEP／原始静态 pyGAS 的连接 |
+| `pydyn/dynamics/native/instruction_cursor.h` | 共用指令游标、暂停确认与失败状态 |
+
+新的内置适配应声明原方法身份、状态需求、读写集合和请求时点，先校验后写入；编译／捕获只用独立临时数据。任何被捕获的输入都须持有到最后一次图执行完成。跨 CuPy/Torch/NEP 的流和所有权契约不因增加原生节点而简化。修改私有二进制接口时同步 ABI 并拒绝不兼容旧扩展。
+
+### 7. 验证与性能验收
+
+开发时先运行受影响测试；最终交付前运行一次全套。真实 GPU 测试在计算节点运行，使用当前 Python 环境配套扩展，并让子进程能够使用本作业 GPU。
+
+```bash
+python -m pytest tests/gpu_checks/sampling/test_operator_registry.py     --confcutdir=tests/gpu_checks/sampling -q
+python -m pytest tests/ -q
+```
+
+新增适配至少覆盖：原始／准备路径相同初态对照、不同时间系数、准备无副作用、结构与注册失效、数组替换、几何通知顺序、未知节点阻断预取、失败后不重放。使用 cProfile 或调用计数确认原生片段未偷偷执行 Python `apply()`；不能只检查报告文字。数值对照保留现有容差，涉及力／virial 时同时检查科学定义和存储所有权。
+
+性能比较使用独立初态和新进程，在同卡交替进行五组预热 20 步、计时 200 步的短测。完整步只在计时边界同步，分项探针、调用计数和时间线另跑，单列准备成本。记录真实求力、Python 交接、图提交与轨迹误差；五组均改善且中位数差超过两路径组间标准差的较大者才确认提速。数据放入忽略的 `benchmarks/`。本接口扩展没有新增融合性能结论，不恢复开发手册已记录的无收益方案。
