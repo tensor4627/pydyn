@@ -73,7 +73,8 @@ def lower_program(sim):
         if type(scale) not in (int, float) or not math.isfinite(scale) or not math.isfinite(sim.dt*scale):
             return None, f'Operator {i}: unsupported time coefficient'
         from .operators import PointwiseOp
-        if cls in (PointwiseOp, base.PositionOp, base.MomentumOp):
+        from .registry import registration
+        if cls in (PointwiseOp, base.PositionOp, base.MomentumOp) or registration(op) is not None:
             from .planner import lower
             program, reason = lower(op)
             if program is None:
@@ -137,7 +138,7 @@ def lower_program(sim):
             program.append(Instruction(FORCE, node.indices))
             current_force = True
         program.append(node)
-        writes_position = (node.kind == POINTWISE and 'r' in entries[node.indices[0]][0].program.writes)
+        writes_position = (node.kind == POINTWISE and 'r' in lower(entries[node.indices[0]][0])[0].writes)
         if node.kind in (POSITION, BOX, ATOMIC_POSITION) or writes_position:
             program.append(Instruction(GEOMETRY, node.indices))
             current_force = False
@@ -203,6 +204,7 @@ def prepare(plan, sim):
     plan.operator_compilation = []
     for node in instructions:
         report = node.report()
+        report["operators"] = [type(sim.ensemble.op_list[i][0]).__name__ for i in node.indices]
         if node.kind in (POINTWISE, ATOMIC_POSITION, ATOMIC_MOMENTUM):
             region = plan.resident_execution.pointwise_segments[node.indices[0]].region
             report.update(kernel_hash=region.digest, cuda_source=region.source,

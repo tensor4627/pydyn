@@ -7,6 +7,11 @@ _POSITION_APPLY, _MOMENTUM_APPLY, _MOMENTUM_FORCES = _POINTWISE_ORIGINALS
 
 
 def configuration_key(op):
+    from .registry import registration
+    entry = registration(op)
+    if entry is not None:
+        from .registry import registered_program
+        return id(entry), entry.program, registered_program(op) is not None
     # Inspect immutable data only; do not invoke user lowering code every step.
     if type(op) is PointwiseOp:
         return op.program, op.label, id(type(op).modifies)
@@ -23,6 +28,10 @@ def configuration_key(op):
 
 def lower(op):
     from .._execution import function, trusted_evaluator
+    from .registry import registration, registered_program
+    if registration(op) is not None:
+        program = registered_program(op)
+        return program, None if program is not None else "Registered implementation/effects changed"
     if any(name in vars(op) for name in ('apply', 'planning_mode', 'modifies',
                                           'required_properties', 'required_extensions')):
         return None, 'Overridden implementation/metadata: Python boundary'

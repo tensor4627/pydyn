@@ -11,3 +11,8 @@ def __getattr__(name):
     raise AttributeError(name)
 
 __all__.append('PointwiseOp')
+
+from .registry import register_pointwise
+__all__.append("register_pointwise")
+from .report import format_execution_plan
+__all__.append('format_execution_plan')
