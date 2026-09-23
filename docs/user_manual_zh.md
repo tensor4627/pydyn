@@ -842,3 +842,33 @@ sim.run(100)
 计划有效期间活动自旋掩码／自由度须固定。自旋数值、动量和有效惯量可在公开边界修改；布局、算子／配置或扩展对象变化须重新准备。SIB 保留两次磁力请求、一次共享噪声及独立预测态。执行计划不是 checkpoint，本轮未引入通用随机自旋续算格式。该模式仍显式、实验性启用；原生节点覆盖不等于完整步加速。
 
 自旋测速明确区分夹具：`benchmark_layered_spin --fixture bulk32` 使用 32 位点验证体系，`--fixture pair` 使用双位点体系，限制 Heisenberg 参考提供者昂贵的逐轴去重比较开销。每组两条路径的夹具和参数完全相同，小夹具结果不能外推大体系吞吐。Canonical spin 的跨模式状态恢复使用独立持有的 `State.copy()` 快照验证，不新增磁盘 checkpoint 格式。
+
+### 注册自定义算子与局部 Python 交接
+
+`pydyn.dynamics.compiler.register_pointwise(MyOperator, program)` 将一个精确算子类注册为静态、仅访问状态的 `PointwiseProgram`。类须声明 `planning_mode="read_then_write"`，`modifies` 与程序写集合一致，属性请求与扩展请求为空。注册者保证原 `apply()` 对所有实例与 IR 等价；当前不支持从可变实例参数生成代码，含参数算子可直接构造独立的 `PointwiseOp`。子类不继承注册，覆盖方法或元数据回退，重新注册使已有准备计划失效。注册不接受 CUDA/Python 源码字符串。
+
+设备混合计划中的未知算子现在保留为局部 Python 节点，其前后受支持节点继续原生执行。未知节点阻断属性预取，调用前后对提供者执行完整结果失效，保留原时间系数、几何通知和数组替换导入；校验成功后才继续下一条指令。中途异常锁定轨迹，不允许清除计划后重放。自定义整步方法、被采样适配器拒绝的配置以及全列表均不可编译时仍保留原路径。此功能不代表任意 Python 自动编译，也不保证混合执行更快。
+
+用 `format_execution_plan(sim.prepare(backend="device"))` 查看原生／Python 节点、回退原因、提供者路由、指令区间与图提交数。指令区间右端不包含在内；图提交数不是 CUDA 核数量，也不是测速。连续 NEP 路径与混合路径使用同一个逐原子注册定义，原生复杂归约与自旋适配仍由内置实现维护。本轮不恢复此前没有收益的跨节点融合。
+
+```python
+from pydyn.dynamics.ensembles.base import Operator
+from pydyn.dynamics.compiler import (
+    PointwiseProgram, Store, field, register_pointwise, format_execution_plan,
+)
+
+class ScaleMomentum(Operator):
+    planning_mode = "read_then_write"
+    modifies = ("p",)
+
+    def apply(self, state, context, dt):
+        state.p *= 0.99
+
+register_pointwise(
+    ScaleMomentum,
+    PointwiseProgram((Store("p", field("p") * 0.99),)),
+)
+# Insert explicitly at the desired position in your simulation's op_list.
+sim.ensemble.op_list.insert(1, (ScaleMomentum(), 1.0))
+print(format_execution_plan(sim.prepare(backend="device")))
+```

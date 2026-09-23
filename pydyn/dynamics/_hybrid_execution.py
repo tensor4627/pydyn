@@ -22,14 +22,11 @@ class Boundary:
 
 def supported(sim):
     """Inspect semantics before allocating or binding any resident storage."""
-    from ._execution import function
     from ._atomic_nodes import thermal_methods_supported
     if not thermal_methods_supported(sim):
         return "Custom temperature/DOF semantics retain original execution"
-    from .compiler.operators import PointwiseOp
-    from .compiler.planner import lower
     from .compiler.codegen import supported as layout
-    from ..state import State, SpinExtension, CanonicalSpinExtension
+    from ..state import State
     if type(sim.state) is not State or not layout(sim.state):
         return 'Layered execution requires built-in contiguous FP64 State'
     if not 1 <= len(sim.ensemble.op_list) <= 128:
@@ -52,57 +49,79 @@ def supported(sim):
     spans = sorted((a.data.ptr,a.data.ptr+a.nbytes) for a in arrays if a.nbytes)
     if any(left[1]>right[0] for left,right in zip(spans,spans[1:])):
         return "Aliased numerical state requires original execution"
-    originals = {**npt._COMPILER_ORIGINALS, **nhc._COMPILER_ORIGINALS,
-                 **spin._COMPILER_ORIGINALS, **tspin._COMPILER_ORIGINALS}
     for i, (op, coefficient) in enumerate(sim.ensemble.op_list):
         if type(coefficient) not in (int,float) or not math.isfinite(sim.dt*coefficient):
             return f'Operator {i}: unsupported time coefficient'
-        cls = type(op)
-        if cls in (base.PositionOp, base.MomentumOp, PointwiseOp):
-            # Momentum's unknown provider is deliberately a checked boundary.
-            if cls is base.MomentumOp:
-                from .compiler.planner import _MOMENTUM_APPLY, _MOMENTUM_FORCES
-                if (function(op.apply),function(op._apply_forces),op.modifies,op.required_properties,
-                    op.required_extensions,op.planning_mode) != (_MOMENTUM_APPLY,_MOMENTUM_FORCES,('p',),(FORCES,),(),'read_then_write'):
-                    return f'Operator {i}: overridden atomic momentum'
-            elif lower(op)[0] is None:
-                return f'Operator {i}: overridden pointwise semantics'
-            continue
-        if cls is nvt.BerendsenTemperatureOp:
-            if (function(op.apply),op.modifies,op.required_properties,op.required_extensions,
-                    op.planning_mode,op._MIN_SCALE,op._MAX_SCALE) != nvt._COMPILER_BERENDSEN:
-                return f'Operator {i}: overridden Berendsen semantics'
-            continue
-        if cls not in originals or (function(op.apply),op.modifies,op.required_properties,
-                op.required_extensions,op.planning_mode) != originals[cls]:
-            return f'Operator {i}: unknown or overridden numerical implementation'
-        if cls is npt.MomentumOp and function(op._apply_forces) is not npt._COMPILER_MOMENTUM_FORCES:
-            return f"Operator {i}: overridden NPT force application"
-        if cls in nhc._NATIVE_CHAIN_ORIGINALS:
-            dimensions = (op.pchain,op.ploop) if cls is nhc.MTTKNPTBarostatOp else (op.tchain,op.tloop)
-            if any(type(v) is not int or not 1<=v<=1024 for v in dimensions):
-                return f"Operator {i}: unsupported chain dimensions"
-            if any(function(getattr(op,k,None)) is not v for k,v in nhc._NATIVE_CHAIN_ORIGINALS[cls].items()):
-                return f'Operator {i}: overridden chain recurrence'
-        if cls is spin.SIBSpinOp:
-            if function(op.calc_omega) is not spin._COMPILER_SIB_OMEGA or spin.sib_transform is not spin._COMPILER_SIB_TRANSFORM:
-                return f'Operator {i}: overridden SIB calculation'
-            if type(sim.state.get_extension('spin')) is not SpinExtension:
-                return f'Operator {i}: SIB requires fixed-spin storage'
-        if cls in (tspin.TSPINKickOp,tspin.TSPINDriftOp,nhc.TSPINNoseHooverChainThermostatOp):
-            if type(sim.state.get_extension('spin')) is not CanonicalSpinExtension:
-                return f'Operator {i}: canonical spin storage required'
-        if hasattr(op,'config'):
-            from ._npt_fusion import supported as normal
-            from .ensembles.barostat import _COMPILER_METHODS
-            if (not normal(op.config,sim.state,sim.state.get_extension('mttk_barostat'))
-                    or any(function(getattr(op.config,k)) is not v for k,v in _COMPILER_METHODS.items())):
-                return f'Operator {i}: normal built-in barostat required'
+        if not callable(getattr(op, 'apply', None)):
+            return f'Operator {i}: missing callable apply'
+    reasons = [native_reason(sim,op,scale,i) for i,(op,scale) in enumerate(sim.ensemble.op_list)]
+    if any(reasons):
+        evaluators = [sim.ensemble.force_evaluator, *(getattr(op,'force_evaluator',None)
+                      for op,_ in sim.ensemble.op_list)]
+        if any(e is not None and not callable(getattr(e,'invalidate',None)) for e in evaluators):
+            return 'Opaque operators require provider result invalidation support'
+    if all(reasons):
+        return 'No native numerical nodes: retain original execution'
     if any(type(op) in (tspin.TSPINKickOp,tspin.TSPINDriftOp,nhc.TSPINNoseHooverChainThermostatOp)
            for op,_ in sim.ensemble.op_list):
         # Re-preparation may follow a valid mask edit. Refresh derived DOF before
         # freezing it; no spin coordinate, momentum or history is evolved.
         sim.state.spin.validate_atom_count(sim.state.N)
+    return None
+
+
+def native_reason(sim, op, coefficient, i):
+    """Return a local fallback reason without changing any trajectory data."""
+    from ._execution import function
+    from .compiler.operators import PointwiseOp
+    from .compiler.planner import lower
+    from .compiler.registry import registration
+    from ..state import SpinExtension, CanonicalSpinExtension
+    originals = {**npt._COMPILER_ORIGINALS, **nhc._COMPILER_ORIGINALS,
+                 **spin._COMPILER_ORIGINALS, **tspin._COMPILER_ORIGINALS}
+    if type(coefficient) not in (int,float) or not math.isfinite(sim.dt*coefficient):
+        return f'Operator {i}: unsupported time coefficient'
+    cls = type(op)
+    if cls in (base.PositionOp, base.MomentumOp, PointwiseOp) or registration(op) is not None:
+        # Momentum's unknown provider is deliberately a checked boundary.
+        if cls is base.MomentumOp:
+            from .compiler.planner import _MOMENTUM_APPLY, _MOMENTUM_FORCES
+            if (function(op.apply),function(op._apply_forces),op.modifies,op.required_properties,
+                op.required_extensions,op.planning_mode) != (_MOMENTUM_APPLY,_MOMENTUM_FORCES,('p',),(FORCES,),(),'read_then_write'):
+                return f'Operator {i}: overridden atomic momentum'
+        elif lower(op)[0] is None:
+            return f'Operator {i}: overridden pointwise semantics'
+        return None
+    if cls is nvt.BerendsenTemperatureOp:
+        if (function(op.apply),op.modifies,op.required_properties,op.required_extensions,
+                op.planning_mode,op._MIN_SCALE,op._MAX_SCALE) != nvt._COMPILER_BERENDSEN:
+            return f'Operator {i}: overridden Berendsen semantics'
+        return None
+    if cls not in originals or (function(op.apply),op.modifies,op.required_properties,
+            op.required_extensions,op.planning_mode) != originals[cls]:
+        return f'Operator {i}: unknown or overridden numerical implementation'
+    if cls is npt.MomentumOp and function(op._apply_forces) is not npt._COMPILER_MOMENTUM_FORCES:
+        return f"Operator {i}: overridden NPT force application"
+    if cls in nhc._NATIVE_CHAIN_ORIGINALS:
+        dimensions = (op.pchain,op.ploop) if cls is nhc.MTTKNPTBarostatOp else (op.tchain,op.tloop)
+        if any(type(v) is not int or not 1<=v<=1024 for v in dimensions):
+            return f"Operator {i}: unsupported chain dimensions"
+        if any(function(getattr(op,k,None)) is not v for k,v in nhc._NATIVE_CHAIN_ORIGINALS[cls].items()):
+            return f'Operator {i}: overridden chain recurrence'
+    if cls is spin.SIBSpinOp:
+        if function(op.calc_omega) is not spin._COMPILER_SIB_OMEGA or spin.sib_transform is not spin._COMPILER_SIB_TRANSFORM:
+            return f'Operator {i}: overridden SIB calculation'
+        if type(sim.state.get_extension('spin')) is not SpinExtension:
+            return f'Operator {i}: SIB requires fixed-spin storage'
+    if cls in (tspin.TSPINKickOp,tspin.TSPINDriftOp,nhc.TSPINNoseHooverChainThermostatOp):
+        if type(sim.state.get_extension('spin')) is not CanonicalSpinExtension:
+            return f'Operator {i}: canonical spin storage required'
+    if hasattr(op,'config'):
+        from ._npt_fusion import supported as normal
+        from .ensembles.barostat import _COMPILER_METHODS
+        if (not normal(op.config,sim.state,sim.state.get_extension('mttk_barostat'))
+                or any(function(getattr(op.config,k)) is not v for k,v in _COMPILER_METHODS.items())):
+            return f'Operator {i}: normal built-in barostat required'
     return None
 
 
@@ -119,7 +138,14 @@ class HybridExecution:
         self.graphs, self.segments, self.code, self.boundaries, self.handlers = [], [], [], [], []
         self.counts = Counter()
         self.parameters = cp.asarray([sim.conditions.particle_dof(sim.state), .026, Constants.mv2_to_e])
-        self.planned = compile_force_plan(sim.ensemble.op_list)
+        self.reasons = [native_reason(sim, op, scale, i)
+                        for i, (op, scale) in enumerate(sim.ensemble.op_list)]
+        # Opaque nodes terminate lookahead regardless of their own declarations.
+        class Opaque:
+            planning_mode = None
+        self.planned = compile_force_plan([
+            (Opaque() if reason else op, scale)
+            for (op, scale), reason in zip(sim.ensemble.op_list, self.reasons)])
         self.force = cp.zeros_like(sim.state.r)
         self.virial = cp.zeros((3,3),dtype=cp.float64)
         self.predictor = None
@@ -138,7 +164,14 @@ class HybridExecution:
             dt = sim.dt*coefficient
             cls = type(op)
             start = len(self.boundaries)
-            if cls in (base.PositionOp,base.MomentumOp,PointwiseOp):
+            instruction_start = len(self.code)
+            reason = self.reasons[index]
+            from .compiler.registry import registration
+            if reason is not None:
+                self.boundary(index, 'opaque operator: '+reason,
+                              lambda op=op, dt=dt:self.apply_opaque(op,dt),
+                              getattr(op,'required_properties',()))
+            elif cls in (base.PositionOp,base.MomentumOp,PointwiseOp) or registration(op) is not None:
                 program, _ = lower(op)
                 if cls is base.MomentumOp:
                     self.request(index,op,FORCES,self.force)
@@ -192,7 +225,8 @@ class HybridExecution:
                 from ._pressure_segment import capture_drive
                 segment = capture_drive(sim,module,op,dt,state,dummy,self.virial)
                 self.add_graph(segment)
-            geometry = frozenset({'r','box'}.intersection(op.modifies))
+            changed = getattr(op, 'modifies', None)
+            geometry = frozenset({'r','box'} if changed is None else {'r','box'}.intersection(changed))
             if geometry and sim.hooks:
                 def notify(geometry=geometry):
                     for hook in sim.hooks:
@@ -201,7 +235,10 @@ class HybridExecution:
                             callback(state,self.context,geometry)
                             self.plan.validate()
                 self.boundary(index,'geometry notification',notify)
-            self.operator_report.append(dict(operator_indices=[index],operators=[cls.__name__],kind='native_numerical_nodes',
+            self.operator_report.append(dict(operator_indices=[index],operators=[cls.__name__],
+                kind='python_operator' if reason else 'native_numerical_nodes',
+                reason=reason, instruction_range=[instruction_start,len(self.code)],
+                graph_submissions=sum(c>=0 for c in self.code[instruction_start:]),
                 python_boundaries=[vars(b) for b in self.boundaries[start:]],
                 provider_route=self.provider_route(op)))
         for constraint in sim.context.constraints:
@@ -209,6 +246,23 @@ class HybridExecution:
         self.program = module.ResumableProgram(self.graphs,self.code)
         self.buffer_bytes = sum(a.nbytes for a in (self.force,self.virial,self.parameters,*self.sib_storage))+sum(
             getattr(s,'buffer_bytes',s.pool.total_bytes()) for s in self.segments)
+
+    def apply_opaque(self, op, dt):
+        # Unknown mutations include provider parameters, not only State fields.
+        # Invalidate all routes before/after and never infer validity from dt.
+        evaluators = {id(e):e for e in [self.sim.ensemble.force_evaluator,
+            *(getattr(node,'force_evaluator',None) for node,_ in self.sim.ensemble.op_list)]
+            if e is not None}
+        def invalidate():
+            for evaluator in evaluators.values():
+                callback = getattr(evaluator,'invalidate',None)
+                if callable(callback):
+                    callback()
+        invalidate()
+        try:
+            op.apply(self.sim.state,self.context,dt)
+        finally:
+            invalidate()
 
     @staticmethod
     def provider_route(op):
@@ -334,9 +388,20 @@ class HybridExecution:
                 self.handlers[boundary]()
                 self.counts[self.boundaries[boundary].reason] += 1
                 self.plan.validate()
+                if self.boundaries[boundary].reason.startswith('opaque operator:'):
+                    # Opaque callbacks may update live thermodynamic inputs.
+                    _PARAMETERS((1,),(1,),(self.parameters,np.float64(context.particle_dof(state)),
+                        np.float64(Constants.kB*(context.target_temp if context.target_temp is not None else 1.)),
+                        np.float64(Constants.mv2_to_e)))
+                    for segment in self.segments:
+                        if hasattr(segment,'stress'):
+                            segment.stress[:] = cp.asarray([context.target_stress.get(k,0.)
+                                for k in ('x','y','z','xy','xz','yz')])
                 self.program.acknowledge()
-        except BaseException:
+        except BaseException as error:
             self.program.fail()
+            self.sim._hook_error(error)
+            self.sim._failed = True
             raise
 
 
@@ -367,7 +432,8 @@ def prepare(plan,sim):
     plan.device_executors = []
     plan.buffer_bytes = plan.resident_state.buffer_bytes+executor.buffer_bytes
     plan.operator_compilation = executor.operator_report
-    plan.captured = [f"{r['operators'][0]}: native numerical graph" for r in executor.operator_report]
+    plan.captured = [f"{r['operators'][0]}: native numerical graph" for r in executor.operator_report
+                     if r["kind"] == "native_numerical_nodes"]
     plan.optimized = ['Resumable native instruction program',*plan.captured]
     plan.fallbacks = sorted({b.reason for b in executor.boundaries})
     return True
