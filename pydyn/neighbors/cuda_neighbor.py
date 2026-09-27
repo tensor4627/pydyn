@@ -170,6 +170,11 @@ class CudaNeighborList:
         x = state.r[:, 0].astype(cp.float32)
         y = state.r[:, 1].astype(cp.float32)
         z = state.r[:, 2].astype(cp.float32)
+        # libneighbor launches on CUDA's legacy default stream. It must wait
+        # for coordinates produced on a nonblocking CuPy stream.
+        stream = cp.cuda.get_current_stream()
+        if stream.ptr != cp.cuda.Stream.null.ptr:
+            cp.cuda.Stream.null.wait_event(stream.record())
         return self.nb.find_neighbor(
             x.data.ptr,
             y.data.ptr,
@@ -189,6 +194,11 @@ class CudaNeighborList:
         self.nb.convert_ijS(
             self.idx_i.data.ptr, self.idx_j.data.ptr, self.offset.data.ptr
         )
+        # The conversion kernel also runs on the legacy default stream. Make
+        # its borrowed output buffers visible before the caller consumes them.
+        stream = cp.cuda.get_current_stream()
+        if stream.ptr != cp.cuda.Stream.null.ptr:
+            stream.wait_event(cp.cuda.Stream.null.record())
         self.n_neigh = n_neigh
         return (
             self.idx_i[:n_neigh],

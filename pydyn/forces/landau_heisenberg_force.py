@@ -149,7 +149,7 @@ class LandauHeisenbergForceModel(ForceModel):
     def _optional_array_equal(left, right):
         if left is None or right is None:
             return left is right
-        return bool(cp.array_equal(left, right))
+        return bool(cp.array_equal(cp.asarray(left), cp.asarray(right)))
 
     def _neighbor_pairs(self, state):
         """Return Heisenberg-compatible unique undirected neighbor pairs.

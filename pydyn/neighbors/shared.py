@@ -10,22 +10,41 @@ from pydyn.forces.cache import GEOMETRY_FIELDS, InputSnapshot
 from .verlet_cuda_neighbor import VerletCudaNeighborList
 
 
-_minimum_pairs = cp.ElementwiseKernel(
-    'raw float64 r, raw float64 inv, raw int32 src, raw int32 dst, '
-    'raw int64 images, int64 capacity',
-    'raw int64 pairs, bool invalid',
+# Keep distance arithmetic identical to _image_kernels.image_geometry, including
+# disabled FMA contraction. Candidate topology is sorted only at rebuild.
+_pair_candidates = cp.ElementwiseKernel(
+    'raw float64 r, raw float64 h, raw float64 inv, raw int32 src, raw int32 dst, '
+    'raw int64 images, float64 cutoff2',
+    'bool active, bool bad_image',
     r'''
-    pairs[2*i] = src[i]; pairs[2*i+1] = dst[i];
+    long long a = images[3*i], b = images[3*i+1], c = images[3*i+2];
+    double sx = (a*h[0] + b*h[3]) + c*h[6];
+    double sy = (a*h[1] + b*h[4]) + c*h[7];
+    double sz = (a*h[2] + b*h[5]) + c*h[8];
     double x = r[3*dst[i]] - r[3*src[i]];
     double y = r[3*dst[i]+1] - r[3*src[i]+1];
     double z = r[3*dst[i]+2] - r[3*src[i]+2];
-    invalid = (i > 0 && src[i] == src[i-1] && dst[i] == dst[i-1])
-           || (i >= capacity && src[i] == src[i-capacity]);
-    for (int k=0; k<3; ++k) {
-        double f = (x*inv[k] + y*inv[3+k]) + z*inv[6+k];
-        invalid |= images[3*i+k] != -nearbyint(f);
+    double dx = x + sx, dy = y + sy, dz = z + sz;
+    active = ((dx*dx + dy*dy) + dz*dz) < cutoff2;
+    bad_image = false;
+    if (active) {
+        for (int k=0; k<3; ++k) {
+            double f = (x*inv[k] + y*inv[3+k]) + z*inv[6+k];
+            bad_image |= images[3*i+k] != -nearbyint(f);
+        }
     }
-    ''', 'pydyn_checked_minimum_pairs', options=('--fmad=false',))
+    ''', 'pydyn_pair_candidates', options=('--fmad=false',))
+
+_pack_pairs = cp.ElementwiseKernel(
+    'raw int64 selected, raw int32 src, raw int32 dst, raw bool bad_image, int64 capacity',
+    'raw int64 pairs, bool invalid',
+    r'''
+    long long edge = selected[i];
+    pairs[2*i] = src[edge]; pairs[2*i+1] = dst[edge];
+    invalid = bad_image[edge]
+           || (i > 0 && src[edge] == src[selected[i-1]] && dst[edge] == dst[selected[i-1]])
+           || (i >= capacity && src[edge] == src[selected[i-capacity]]);
+    ''', 'pydyn_pack_minimum_pairs', options=('--fmad=false',))
 
 
 @dataclass(frozen=True)
@@ -57,15 +76,19 @@ class SharedNeighborList:
     Different states/PBC/species/atom orders never share cached geometry.
     Components still enforce their own image, capacity and physics contracts.
     """
-    def __init__(self, requests, *, skin=0.3, initial_capacity=128):
+    def __init__(self, requests, *, skin=0.3, initial_capacity=128, cell_policy="lammps"):
         if not requests:
             raise ValueError("Declare at least one neighbor request")
+        if cell_policy not in ("lammps", "deformation", "rebuild"):
+            raise ValueError("cell_policy must be 'lammps', 'deformation' or 'rebuild'")
         self._requests = {name: (value if isinstance(value, NeighborRequest) else NeighborRequest(float(value)))
                           for name, value in requests.items()}
         self.cutoff = max(request.cutoff for request in self._requests.values())
         self.skin, self.initial_capacity = skin, initial_capacity
+        self.cell_policy = cell_policy
         self._master = None
         self._snapshot = None
+        self._all = None
         self._packets = {}
         self._csr = {}
         self._pairs = {}
@@ -114,20 +137,27 @@ class SharedNeighborList:
         if self._master is not None:
             self._master.invalidate(reason)
 
-    def _find(self, state, name):
+    def _prepare(self, state):
         if self._snapshot is None or not self._snapshot.matches(state, None, GEOMETRY_FIELDS, (), ()):
             self._snapshot = None
+            self._all = None
             self._packets.clear()
             self._csr.clear()
             self._pairs.clear()
             if self._master is None:
                 self._master = VerletCudaNeighborList(state.N, self.initial_capacity,
-                    self.cutoff, skin=self.skin, list_type="full")
-            i, j, offsets = self._master.find_neighbor(state, with_distances=True)
-            self._all = i, j, offsets, self._master.last_image_shifts
-            self._distance2 = self._master.last_distance2
+                    self.cutoff, skin=self.skin, list_type="full", cell_policy=self.cell_policy)
+            self._current_r, self._current_h = self._master.prepare_candidates(state)
             self._snapshot = InputSnapshot(state, None, GEOMETRY_FIELDS, (), ())
             self.geometry_count += 1
+
+    def _find(self, state, name):
+        self._prepare(state)
+        if self._all is None:
+            i, j, offsets = self._master._filter_candidates(
+                self._current_r, self._current_h, self.cutoff, "full", True)
+            self._all = i, j, offsets, self._master.last_image_shifts
+            self._distance2 = self._master.last_distance2
         request = self._requests[name]
         key = request.cutoff, request.list_type
         if key not in self._packets:
@@ -183,7 +213,25 @@ class NeighborView:
             self.service._csr[key] = (j, rows, cp.ascontiguousarray(offsets), capacity)
         return self.service._csr[key]
 
+    def find_candidate_csr(self, state):
+        """Borrow unfiltered master CSR, integer images and the current GPU cell.
+
+        Consumers must apply their own physical cutoffs. The graph can include
+        other requests' larger cutoffs as well as the Verlet skin.
+        """
+        if self.list_type != "full":
+            raise ValueError("Candidate CSR requires a full-list request")
+        self.service._prepare(state)
+        return (*self.service._master.candidate_csr(), self.service._current_h)
+
     def find_minimum_pairs(self, state):
+        return self._minimum_pairs(state)
+
+    def find_masked_pairs(self, state):
+        """Borrow fixed-capacity pairs, validity mask and device scalar count."""
+        return self._minimum_pairs(state, masked=True)
+
+    def _minimum_pairs(self, state, *, masked=False):
         """Borrow sorted int64 pairs after current-cell/image/capacity checks.
 
         Consumers may trust this exact built-in view, not arbitrary objects
@@ -195,9 +243,10 @@ class NeighborView:
             raise ValueError('Declare a minimum-image request before execution')
         if state.r.dtype != cp.float64 or state.box.dtype != cp.float64:
             raise ValueError('Minimum-image pairs require FP64 geometry')
-        self.find_neighbor(state)
-        if request in self.service._pairs:
-            return self.service._pairs[request]
+        self.service._prepare(state)
+        key = (request, "masked_pairs_v1") if masked else request
+        if key in self.service._pairs:
+            return self.service._pairs[key]
         master = self.service._master
         box, pbc = master.validated_box, master.validated_pbc
         if not pbc.all():
@@ -210,12 +259,27 @@ class NeighborView:
                 raise ValueError('Cell heights must be > 2 * neighbor_rc')
             cell = (box.copy(), cp.asarray(np.linalg.inv(box)))
             self.service._pair_cells[request] = cell
-        i, j, _, images = self.service._packets[(request.cutoff, request.list_type)]
-        pairs = cp.empty((i.size, 2), dtype=cp.int64)
-        if i.size:
-            invalid = cp.empty(i.size, dtype=bool)
-            _minimum_pairs(cp.ascontiguousarray(state.r), cell[1], i, j, images,
-                           request.max_neighbors, pairs, invalid)
+        # Borrow candidate topology directly. Ordinary filtered views stay lazy;
+        # no Cartesian image-offset arrays or per-step edge sort are needed.
+        i, j, images = master._idx_i, master._idx_j, master._images
+        r, h = self.service._current_r, self.service._current_h
+        from ._pair_rows import minimum_pairs
+        pairs = minimum_pairs(r, h, cell[1], i, j, images,
+                              master._candidate_rows, request.cutoff**2,
+                              request.max_neighbors, masked=masked)
+        if pairs is not None:
+            self.service._pairs[key] = pairs
+            return pairs
+        if masked:
+            raise ValueError("Masked pairs require canonical contiguous candidate CSR")
+        # Unsupported storage or missing canonical CSR rows retain mask compaction.
+        active, bad_image = _pair_candidates(r, h, cell[1], i, j, images,
+                                             request.cutoff**2, size=i.size)
+        selected = cp.flatnonzero(active)
+        pairs = cp.empty((selected.size, 2), dtype=cp.int64)
+        if selected.size:
+            invalid = cp.empty(selected.size, dtype=bool)
+            _pack_pairs(selected, i, j, bad_image, request.max_neighbors, pairs, invalid)
             if bool(invalid.any()):
                 raise ValueError('Neighbor images, duplicates or capacity violate the minimum-image contract')
         self.service._pairs[request] = pairs

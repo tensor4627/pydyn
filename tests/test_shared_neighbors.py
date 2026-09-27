@@ -46,6 +46,29 @@ def test_invalid_requirements():
     with pytest.raises(ValueError): NeighborRequest(3., "unknown")
 
 
+def test_candidate_csr_is_stable_and_filtered_views_are_lazy():
+    from ase import Atoms
+    atoms = Atoms('Ga3', positions=[[0,0,0], [3.1,0,0], [10,0,0]], cell=[30,30,30], pbc=True)
+    state = State().from_atoms(atoms)
+    service = SharedNeighborList({'nep':3., 'other':4.}, skin=1.)
+    view = service.view('nep')
+    first = view.find_candidate_csr(state)
+    assert service._all is None
+    assert int(first[1][-1]) == 2  # the candidate crosses the physical cutoff later
+    for distance in (3.1, 2.9, 3.05):
+        state.r[1,0] = distance
+        current = view.find_candidate_csr(state)
+        assert all(a is b for a, b in zip(first[:3], current[:3]))
+        assert service._all is None
+        i, j, _ = view.find_neighbor(state)
+        assert i.size == (2 if distance < 3. else 0)
+    assert service.rebuild_count == 1
+    service.invalidate('restart')
+    next_csr = view.find_candidate_csr(state)
+    assert next_csr[1] is not first[1]
+    assert service.rebuild_count == 2
+
+
 def test_binding_is_explicit_and_atomic():
     class Component:
         results = {}
@@ -77,7 +100,8 @@ def test_csr_empty_rows_and_capacity_during_reuse():
         state.r[1,0] = distance
         i,j,offsets = view.find_neighbor(state)
         cj, rows, co, capacity = view.find_csr(state)
-        counts = cp.bincount(i, minlength=state.N)
+        # Independent CPU reference also handles empty inputs on older CuPy.
+        counts = cp.asarray(np.bincount(cp.asnumpy(i), minlength=state.N))
         cp.testing.assert_array_equal(rows[1:]-rows[:-1], counts)
         assert int(rows[-1]) == i.size
         assert capacity >= max(1,int(counts.max()))
@@ -141,12 +165,132 @@ def test_checked_pairs_contract_changes(failure):
 
 def test_checked_pairs_reject_image_disagreement():
     from ase import Atoms
-    state = State().from_atoms(Atoms('Ga2', positions=[[0,0,0],[2,0,0]], cell=[20,20,20], pbc=True))
+    state = State().from_atoms(Atoms('Ga2', positions=[[0,0,0],[22,0,0]], cell=[20,20,20], pbc=True))
     request = NeighborRequest(3., image_mode='minimum', max_neighbors=16)
-    view = SharedNeighborList({'pairs': request}).view('pairs')
-    view.find_neighbor(state)
-    # Inject an incorrect image into the internal packet before validation to
-    # verify the fused guard, independently of the candidate builder.
-    view.last_image_shifts[0, 0] += 1
+    service = SharedNeighborList({'pairs': request})
+    view = service.view('pairs')
+    expected = view.find_minimum_pairs(state).copy()
+    service._pairs.clear()
+    # Corrupt the cached inverse, leaving valid active periodic-image edges.
+    # The guard must reject, not silently discard, those non-MIC edges.
+    inverse = service._pair_cells[request][1]
+    saved = inverse.copy()
+    inverse.fill(0)
     with pytest.raises(ValueError, match='images'):
         view.find_minimum_pairs(state)
+    assert request not in service._pairs
+    inverse[:] = saved
+    cp.testing.assert_array_equal(view.find_minimum_pairs(state), expected)
+
+
+def test_direct_pairs_are_lazy_and_match_frozen_reference(monkeypatch):
+    from tools._minimum_pairs_reference import filtered_minimum_pairs
+    atoms = bulk('GaN', 'zincblende', a=4.5, cubic=True).repeat(3)
+    atoms.cell[1, 0] = .8
+    state = State().from_atoms(atoms)
+    requests = {'small': NeighborRequest(3., image_mode='minimum', max_neighbors=64),
+                'wide': NeighborRequest(4., image_mode='minimum', max_neighbors=128), 'physical': 5.}
+    direct, reference = SharedNeighborList(requests), SharedNeighborList(requests)
+    for step in range(4):
+        if step:
+            state.r *= 1.002; state.box *= 1.002
+            state.r[0, 0] += .01
+        for name in ('small', 'wide'):
+            pairs = direct.view(name).find_minimum_pairs(state)
+            cp.testing.assert_array_equal(pairs, filtered_minimum_pairs(reference.view(name), state))
+        assert direct._all is None and not direct._packets and not direct._csr
+    # Requesting another consumer's view afterwards must still work.
+    for actual, expected in zip(direct.view('physical').find_neighbor(state),
+                                reference.view('physical').find_neighbor(state)):
+        cp.testing.assert_array_equal(actual, expected)
+    def no_filter(*args, **kwargs):
+        raise AssertionError('pairs materialized a filtered neighbor view')
+    monkeypatch.setattr(direct._master, '_filter_candidates', no_filter)
+    state.r[0, 0] += .01
+    direct.view('small').find_minimum_pairs(state)
+    assert direct._all is None
+
+
+@pytest.mark.parametrize('distance', [np.nextafter(3., 0.), 3., np.nextafter(3., np.inf)])
+def test_direct_pairs_cutoff_boundary_and_candidate_capacity(distance):
+    from ase import Atoms
+    from tools._minimum_pairs_reference import filtered_minimum_pairs
+    atoms = Atoms('Ga4', positions=[[0,0,0],[distance,0,0],[0,4,0],[10,10,10]], cell=[30]*3, pbc=True)
+    state = State().from_atoms(atoms)
+    requests = {'pairs': NeighborRequest(3., image_mode='minimum', max_neighbors=1), 'large': 6.}
+    direct, old = SharedNeighborList(requests, skin=1.), SharedNeighborList(requests, skin=1.)
+    pairs = direct.view('pairs').find_minimum_pairs(state)
+    cp.testing.assert_array_equal(pairs, filtered_minimum_pairs(old.view('pairs'), state))
+    assert pairs.shape == (2 if distance < 3. else 0, 2)
+    assert direct._master.candidate_max_neighbors > 1
+
+
+def test_direct_pairs_cutoff_crossing_without_rebuild_and_empty_graph():
+    from ase import Atoms
+    atoms = Atoms('Ga3', positions=[[0,0,0],[3.1,0,0],[10,10,10]], cell=[30]*3, pbc=True)
+    state = State().from_atoms(atoms)
+    request = NeighborRequest(3., image_mode='minimum', max_neighbors=1)
+    service = SharedNeighborList({'pairs': request}, skin=1.)
+    view = service.view('pairs')
+    for distance in (3.1, 2.9, 3.05):
+        state.r[1, 0] = distance
+        pairs = view.find_minimum_pairs(state)
+        assert pairs.shape == (2 if distance < 3. else 0, 2)
+    assert service.rebuild_count == 1
+    state.r[1, 0] = 8.
+    assert view.find_minimum_pairs(state).shape == (0, 2)
+    assert service._master.candidate_edge_count == 0
+    assert service.rebuild_count == 2
+
+
+def test_direct_pairs_reject_duplicate_active_images_without_caching():
+    from ase import Atoms
+    state = State().from_atoms(Atoms('Ga2', positions=[[0,0,0],[2,0,0]], cell=[20]*3, pbc=True))
+    request = NeighborRequest(3., image_mode='minimum', max_neighbors=8)
+    service = SharedNeighborList({'pairs': request})
+    service._prepare(state)
+    master = service._master
+    original = master._idx_i, master._idx_j, master._images
+    master._idx_i, master._idx_j, master._images = (cp.repeat(x, 2, axis=0) for x in original)
+    with pytest.raises(ValueError, match='duplicates'):
+        service.view('pairs').find_minimum_pairs(state)
+    assert request not in service._pairs
+    master._idx_i, master._idx_j, master._images = original
+    assert service.view('pairs').find_minimum_pairs(state).shape == (2, 2)
+
+
+@pytest.mark.parametrize('failure', ['left_handed', 'nan', 'mixed_pbc', 'small_cell'])
+def test_direct_pairs_invalid_geometry_then_repair(failure):
+    from ase import Atoms
+    state = State().from_atoms(Atoms('Ga2', positions=[[0,0,0],[2,0,0]], cell=[20]*3, pbc=True))
+    request = NeighborRequest(3., image_mode='minimum', max_neighbors=8)
+    service = SharedNeighborList({'pairs': request})
+    expected = service.view('pairs').find_minimum_pairs(state).copy()
+    if failure == 'left_handed': state.box[0,0] = -20.
+    elif failure == 'nan': state.r[0,0] = cp.nan
+    elif failure == 'mixed_pbc': state.pbc[0] = False
+    else: state.box *= .25
+    with pytest.raises(ValueError): service.view('pairs').find_minimum_pairs(state)
+    assert request not in service._pairs
+    state.box[:] = cp.eye(3) * 20.
+    state.r[0,0] = 0.
+    state.pbc[:] = True
+    cp.testing.assert_array_equal(service.view('pairs').find_minimum_pairs(state), expected)
+
+
+def test_active_capacity_crossing_fails_and_recovers_without_rebuild():
+    from ase import Atoms
+    state = State().from_atoms(Atoms('Ga3', positions=[[0,0,0],[2.9,0,0],[-3.1,0,0]],
+                                    cell=[30]*3, pbc=True))
+    request = NeighborRequest(3., image_mode='minimum', max_neighbors=1)
+    service = SharedNeighborList({'pairs': request, 'larger': 5.}, skin=1.)
+    view = service.view('pairs')
+    expected = view.find_minimum_pairs(state).copy()
+    assert service._master.candidate_max_neighbors > request.max_neighbors
+    state.r[2, 0] = -2.9
+    with pytest.raises(ValueError, match='capacity'):
+        view.find_minimum_pairs(state)
+    assert request not in service._pairs
+    state.r[2, 0] = -3.1
+    cp.testing.assert_array_equal(view.find_minimum_pairs(state), expected)
+    assert service.rebuild_count == 1
