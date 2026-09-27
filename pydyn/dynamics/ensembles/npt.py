@@ -3,6 +3,7 @@ NPT（等温等压）系综实现。
 """
 
 from .base import Ensemble, Operator
+from . import _linear_kernels, _drive_kernels
 import cupy as cp
 from ...constants import Constants
 from ...context import pressure_from_eVA3
@@ -34,6 +35,12 @@ def solve_linear_evolution(A, X, dt, b=None):
     return sol @ U.T
 
 
+def _configured_evolution(config, A, X, dt, b=None):
+    if _linear_kernels.compatible(config, A, X, b):
+        return _linear_kernels.evolve(A, X, dt, b)
+    return solve_linear_evolution(A, X, dt, b)
+
+
 class BoxOp(Operator):
     """Box (cell) update operator for NPT ensemble.
     用于NPT系综的晶胞更新算子。
@@ -51,10 +58,16 @@ class BoxOp(Operator):
         d_box/dt = box_p / W · box
         """
         barostat = state.get_extension("mttk_barostat", required=True)
+        updated = _linear_kernels.direct_evolve(self.config, barostat, state.box,
+            dt, state.box, n=state.N, mode='box')
+        if updated is not None:
+            state.box = updated
+            return
         rate_tensor = self.config.rate_tensor(
             barostat.box_p / barostat.W
         )
-        state.box = solve_linear_evolution(
+        state.box = _configured_evolution(
+            self.config,
             rate_tensor,
             state.box,
             dt,
@@ -78,10 +91,16 @@ class PositionOp(Operator):
         dr/dt = p/m + box_p / W · r
         """
         barostat = state.get_extension("mttk_barostat", required=True)
+        updated = _linear_kernels.direct_evolve(self.config, barostat, state.r,
+            dt, state.box, n=state.N, mode='position', source=state.p, masses=state.m)
+        if updated is not None:
+            state.r = updated
+            return
         rate_tensor = self.config.rate_tensor(
             barostat.box_p / barostat.W
         )
-        state.r = solve_linear_evolution(
+        state.r = _configured_evolution(
+            self.config,
             rate_tensor,
             state.r,
             dt,
@@ -109,18 +128,34 @@ class BoxMomentumOp(Operator):
         """
         results = self.force_evaluator.compute(state, context, properties=[VIRIAL])
         kinetic_virial = state.kinetic_virial
-        total_virial = results[VIRIAL] + kinetic_virial
-        drives = self.config.component_values(total_virial)
+        physical_input = _drive_kernels.builtin_components(self.config)
+        if physical_input:
+            drive_input = results[VIRIAL]
+        else:
+            # Preserve custom component callbacks and their original ordering.
+            drive_input = results[VIRIAL] + kinetic_virial
+            drives = self.config.component_values(drive_input)
         barostat = state.get_extension("mttk_barostat", required=True)
         work = barostat.static_external_work()
         if context.target_stress_is_static and work is not None:
-            external_gradient = self.config.component_values(
-                external_work_gradient_tensor(work, state.box)
-            )
+            gradient_tensor = external_work_gradient_tensor(work, state.box)
+            if _drive_kernels.update(self.config, drive_input, kinetic_virial,
+                    barostat.box_p, state.N, dt, gradient=gradient_tensor,
+                    physical=physical_input):
+                return
+            if physical_input:
+                drives = self.config.component_values(drive_input + kinetic_virial)
+            external_gradient = self.config.component_values(gradient_tensor)
             for component in self.config.components:
                 drives[component] -= external_gradient[component]
         else:
             volume = state.volume
+            if _drive_kernels.update(self.config, drive_input, kinetic_virial,
+                    barostat.box_p, state.N, dt, volume=volume,
+                    target=context.target_stress, physical=physical_input):
+                return
+            if physical_input:
+                drives = self.config.component_values(drive_input + kinetic_virial)
             for component in self.config.components:
                 drives[component] -= volume * context.target_stress[component]
 
@@ -160,8 +195,17 @@ class MomentumOp(Operator):
         dp/dt = F - (box_p + Tr(box_p)*I/3N)/W · p
         """
         results = self.force_evaluator.compute(state, context, properties=[FORCES])
-        forces = results[FORCES]
+        self._apply_forces(state, context, dt, results[FORCES])
+
+    def _apply_forces(self, state, context, dt, forces):
+        """Apply a previously requested force packet without evaluating it again."""
         barostat = state.get_extension("mttk_barostat", required=True)
+        updated = _linear_kernels.direct_evolve(self.config, barostat, state.p,
+            dt, state.box, n=state.N, mode='momentum', source=forces,
+            force_scale=Constants.e_to_mv2)
+        if updated is not None:
+            state.p = updated
+            return
         rates = barostat.box_p / barostat.W
         rate_tensor = self.config.rate_tensor(rates)
         active_normals = self.config.active_normal_components
@@ -176,7 +220,8 @@ class MomentumOp(Operator):
             )
             rate_tensor = rate_tensor + mtk_rate * cp.eye(3)
 
-        state.p = solve_linear_evolution(
+        state.p = _configured_evolution(
+            self.config,
             -rate_tensor,
             state.p,
             dt,
@@ -263,3 +308,11 @@ class MTTKNPT(Ensemble):
         total_virial = results[VIRIAL] + state.kinetic_virial
         conversion = pressure_from_eVA3(1.0, unit)
         return total_virial / state.volume * conversion
+
+
+# Definition-time identities for effect-aware preparation; later overrides remain opaque.
+_COMPILER_ORIGINALS = {
+    cls: (cls.apply, cls.modifies, cls.required_properties, cls.required_extensions, cls.planning_mode)
+    for cls in (BoxMomentumOp, MomentumOp, PositionOp, BoxOp)
+}
+_COMPILER_MOMENTUM_FORCES = MomentumOp._apply_forces

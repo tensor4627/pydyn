@@ -150,6 +150,7 @@ class ResolvedSimulationContext:
     target_stress: Mapping[str, float]
     target_stress_is_static: bool
     constraints: Sequence[ConstraintLike]
+    reference_target_temp: Optional[float] = None
 
     def get_target_stress(self, component: str, unit: str = "bar") -> float:
         """Return one resolved stress component in the requested unit."""
@@ -191,10 +192,13 @@ class SimulationContext:
             target_stress = self.target_stress.resolve(step=step, time=time)
             target_stress_is_static = self.target_stress.is_static
         return ResolvedSimulationContext(
-            target_temp=self.target_temp,
+            target_temp=(self.target_temp.value_at(step=step, time=time)
+                         if callable(getattr(self.target_temp, "value_at", None)) else self.target_temp),
             target_stress=target_stress,
             target_stress_is_static=target_stress_is_static,
             constraints=tuple(self.constraints),
+            reference_target_temp=(self.target_temp.value_at(step=0, time=0.)
+                                   if callable(getattr(self.target_temp, "value_at", None)) else self.target_temp),
         )
 
     def get_temperature(self, state: StateLike) -> float:
@@ -204,3 +208,12 @@ class SimulationContext:
     def particle_dof(self, state: StateLike) -> int:
         """Return particle thermal degrees of freedom after constraints."""
         return particle_dof(state, self.constraints)
+
+
+# Original implementations eligible for native execution.
+_RESIDENT_RESOLVERS = (SimulationContext.resolve, TargetStress.resolve)
+
+_RESIDENT_THERMAL_METHODS = {
+    cls: (cls.get_temperature, cls.particle_dof)
+    for cls in (SimulationContext, ResolvedSimulationContext)
+}

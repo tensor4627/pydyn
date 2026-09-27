@@ -108,3 +108,7 @@ __all__ = [
     "PiecewiseConstant",
     "as_schedule",
 ]
+
+
+# Original implementations eligible for native execution.
+_RESIDENT_SCHEDULE_VALUES = {Constant: Constant.value_at, LinearRamp: LinearRamp.value_at}

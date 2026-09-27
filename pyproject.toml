@@ -22,5 +22,8 @@ cuda12 = ["cupy-cuda12x>=11.0"]
 [tool.setuptools.packages.find]
 include = ["pydyn*"]
 
+[tool.setuptools.package-data]
+"pydyn.dynamics" = ["native/CMakeLists.txt", "native/*.h", "native/*.cpp", "native/*.cu"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

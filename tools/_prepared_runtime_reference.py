@@ -1,0 +1,204 @@
+"""Frozen d050176 prepared interpreter, for tests/benchmarks only."""
+from contextlib import ExitStack
+from pydyn.forces.planning import compile_force_plan, plan_signature
+from pydyn.dynamics.ensembles.base import Ensemble
+
+
+def function(value):
+    return getattr(value, '__func__', value)
+
+
+def configuration(value):
+    from pydyn.dynamics.ensembles.barostat import BarostatConfig
+    if type(value) is BarostatConfig:
+        return (id(value), value.components, value.couple, value.component_taus,
+                tuple((k, id(v)) for k, v in sorted(vars(value).items()) if callable(v)))
+    if isinstance(value, (str, int, float, bool, type(None))):
+        return value
+    if isinstance(value, (tuple, list)):
+        return tuple(configuration(v) for v in value)
+    return id(value)
+
+
+def layout(value):
+    if not hasattr(value, 'shape') or not hasattr(value, 'dtype'):
+        return type(value)
+    return (type(value), value.shape, str(value.dtype), getattr(value, 'strides', None),
+            getattr(getattr(value, 'device', None), 'id', None))
+
+
+def state_layout(state):
+    fields = tuple((k, layout(getattr(state, k, None))) for k in
+                   ('r', 'p', 'box', 'm', 'atomic_number', 'pbc'))
+    extensions = tuple((k, type(v), tuple((name, layout(a)) for name, a in
+                       sorted(vars(v).items()) if hasattr(a, 'shape')))
+                       for k, v in sorted(getattr(state, '_extensions', {}).items()))
+    return state.N, fields, extensions
+
+
+def callback_key(obj):
+    import inspect
+    return (id(obj), tuple((name, id(inspect.getattr_static(obj, name, None))) for name in
+            ('apply', 'update', '__call__', 'before_step', 'after_step', 'geometry_changed')))
+
+
+def evaluator_key(evaluator):
+    if evaluator is None:
+        return None
+    registry = getattr(evaluator, 'registry', None)
+    routes = None if registry is None else (
+        id(registry), id(registry.default_model),
+        tuple((k, id(v), id(function(v.compute))) for k, v in sorted(registry._providers.items())),
+        id(function(getattr(registry.default_model, 'compute', None))))
+    return (id(evaluator), id(function(evaluator.compute)), routes,
+            id(getattr(evaluator, 'bias', None)),
+            evaluator_key(evaluator.base) if hasattr(evaluator, 'base') else None)
+
+
+def trusted_evaluator(evaluator):
+    if evaluator is None:
+        return True
+    import sys
+    from pydyn.forces.evaluator import ForceEvaluator
+    module = sys.modules.get('pydyn.sampling.integrations.pydyn')
+    if module is not None and type(evaluator) is module.BiasedForceEvaluator:
+        return 'compute' not in vars(evaluator) and trusted_hook(evaluator.bias) and trusted_evaluator(evaluator.base)
+    if type(evaluator) is not ForceEvaluator or 'compute' in vars(evaluator):
+        return False
+    registry = evaluator.registry
+    providers = [registry.default_model, *registry._providers.values()]
+    classes = tuple(getattr(sys.modules.get('pydyn.forces.'+m), name, None) for m, name in
+                    [('nep_force','NEPForceModel'),('emt_force','EMTForceModel')])
+    return all(p is None or (type(p) in classes and 'compute' not in vars(p)) for p in providers)
+
+
+def signature(sim):
+    ops = sim.ensemble.op_list
+    return (id(sim.ensemble), id(function(sim.ensemble.step)), sim.dt,
+            id(function(sim.context.resolve)),
+            plan_signature(ops), tuple((id(function(op.apply)), id(function(getattr(op, '_apply_forces', None))),
+                evaluator_key(getattr(op, 'force_evaluator', None)),
+                tuple((k, configuration(getattr(op, k, None))) for k in
+                      ('config', 't_tau', 'tchain', 'tloop', 'pchain', 'ploop')))
+                for op, _ in ops),
+            tuple(callback_key(h) for h in sim.hooks),
+            tuple(callback_key(u) for u in sim.updaters),
+            tuple(callback_key(o) for o in sim.observers),
+            tuple(callback_key(c) for c in sim.context.constraints), state_layout(sim.state))
+
+
+def trusted_hook(hook):
+    # Public/custom hooks are barriers even when they inherit a built-in class.
+    import sys
+    module = sys.modules.get('pydyn.sampling.integrations.pydyn')
+    cls = getattr(module, 'PyGASForceModel', None)
+    return cls is not None and type(hook) is cls and not any(
+        name in vars(hook) for name in ('before_step', 'after_step', 'geometry_changed'))
+
+
+def trusted_operator(op):
+    from pydyn.dynamics.ensembles import npt, nhc, base
+    return type(op) in (npt.BoxMomentumOp, npt.MomentumOp, npt.PositionOp, npt.BoxOp,
+                       nhc.MTTKNPTBarostatOp, nhc.NoseHooverChainThermostatOp,
+                       base.PositionOp, base.MomentumOp) and 'apply' not in vars(op)
+
+
+class ExecutionPlan:
+    def __init__(self, sim):
+        self.sim = sim
+        self.expected = signature(sim)
+        self.generic = function(sim.ensemble.step) is not Ensemble.step
+        self.nodes = []
+        self.optimized = []
+        self.fallbacks = []
+        if self.generic:
+            self.fallbacks.append('Custom ensemble.step: original execution retained')
+            return
+        planned = compile_force_plan(sim.ensemble.op_list)
+        from tools._prepared_fusion_reference import compile_fragment
+        fused = compile_fragment(sim)
+        index = 0
+        while index < len(planned):
+            op, scale = sim.ensemble.op_list[index]
+            changed = getattr(op, 'modifies', None)
+            geometry = frozenset({'r', 'box'} if changed is None else {'r', 'box'}.intersection(changed))
+            count = 1
+            apply = op.apply
+            if fused is not None and index == 3:
+                apply = fused
+                geometry = frozenset({'r'})
+                count = 2
+                self.optimized.append('NPT momentum half-step + position full-step')
+            callbacks = tuple(getattr(h, 'geometry_changed') for h in sim.hooks
+                              if geometry and callable(getattr(h, 'geometry_changed', None)))
+            self.nodes.append((apply, scale, planned[index].requests, geometry, callbacks,
+                               not trusted_operator(op) or not trusted_evaluator(getattr(op, 'force_evaluator', None))))
+            if not trusted_operator(op):
+                self.fallbacks.append(type(op).__name__ + ': opaque Python operator')
+            index += count
+        self.optimized.insert(0, 'Prepared force requests and operator dispatch')
+        if fused is None:
+            self.fallbacks.append('NPT fusion unavailable for this sequence/configuration/hooks/storage')
+
+    def validate(self):
+        if signature(self.sim) != self.expected:
+            raise RuntimeError('Prepared simulation structure/layout changed; call prepare() again')
+
+    def execute(self, state, context, dt):
+        if self.generic:
+            if self.sim.hooks:
+                self.sim.ensemble.step(state, context, dt, hooks=self.sim.hooks)
+            else:
+                self.sim.ensemble.step(state, context, dt)
+            self.validate()
+            return
+        for apply, scale, requests, geometry, callbacks, opaque in self.nodes:
+            with ExitStack() as scopes:
+                for evaluator, properties in requests.items():
+                    scopes.enter_context(evaluator.planned_requests(state, properties))
+                apply(state, context, dt * scale)
+            if opaque:
+                self.validate()
+            for callback in callbacks:
+                callback(state, context, geometry)
+                if not trusted_hook(getattr(callback, '__self__', None)):
+                    self.validate()
+        for constraint in context.constraints:
+            constraint.apply(state, context)
+            self.validate()
+
+
+def custom_conditions(context):
+    from pydyn.context import SimulationContext, TargetStress
+    from pydyn.schedules import Constant, LinearRamp
+    if type(context) is not SimulationContext or 'resolve' in vars(context):
+        return True
+    target = context.target_stress
+    if target is None:
+        return False
+    if type(target) is not TargetStress or 'resolve' in vars(target):
+        return True
+    return any(type(s.source) not in (Constant, LinearRamp) for s in target._schedules.values())
+
+
+from contextlib import contextmanager
+from unittest.mock import patch
+
+@contextmanager
+def runtime_path(path):
+    from pydyn.dynamics import _execution
+    if path == 'reference':
+        def reference_plan(sim, *, backend="auto"):
+            if backend != "auto":
+                raise ValueError("Frozen interpreter does not support device graphs")
+            plan = ExecutionPlan(sim)
+            plan.backend = "auto"
+            plan.captured = []
+            plan.buffer_bytes = 0
+            return plan
+        with patch.object(_execution, 'ExecutionPlan', new=reference_plan):
+            yield
+    elif path == 'generated':
+        yield
+    else:
+        raise ValueError(path)

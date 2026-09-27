@@ -82,3 +82,8 @@ class NVTNoseHoover(Ensemble):
         )
         conserved_energy = potential_energy + state.kinetic_energy + thermostat_energy
         return float(conserved_energy)
+
+
+_COMPILER_BERENDSEN = (BerendsenTemperatureOp.apply, BerendsenTemperatureOp.modifies,
+    BerendsenTemperatureOp.required_properties, BerendsenTemperatureOp.required_extensions,
+    BerendsenTemperatureOp.planning_mode, BerendsenTemperatureOp._MIN_SCALE, BerendsenTemperatureOp._MAX_SCALE)

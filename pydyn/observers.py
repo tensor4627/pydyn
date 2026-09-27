@@ -19,7 +19,7 @@ def initialize_observers(observers):
 
 def notify_observers(observers, driver):
     """Notify all observer callables with a simulation-like driver."""
-    for obs in observers:
+    for obs in due_observers(observers, driver.step_count):
         obs(driver)
 
 
@@ -58,6 +58,25 @@ class Observer:
     def finalize(self):
         """Clean up observer resources."""
         pass
+
+
+class CallbackObserver(Observer):
+    """Call ``callback(sim)`` after every ``interval`` completed steps.
+
+    Register plain Python functions with ``Simulation.attach``. The explicit
+    interval lets either execution backend schedule the next Python boundary.
+    Return values are ignored; resources captured by the function remain the
+    caller's responsibility.
+    """
+
+    def __init__(self, callback, interval=1):
+        super().__init__(interval)
+        if not callable(callback):
+            raise TypeError("callback must be callable")
+        self.callback = callback
+
+    def observe(self, sim):
+        self.callback(sim)
 
 
 def _ensure_parent(filename):
@@ -241,3 +260,42 @@ class CheckpointWriter(Observer):
         atoms = sim.state.to_atoms()
         _ensure_parent(self.filename)
         write(self.filename, atoms, format=self.file_format, append=False)
+
+
+# Original implementations eligible for native execution.
+_RESIDENT_INTERVAL_CALL = Observer.__call__
+
+_CALLBACK_OBSERVE = CallbackObserver.observe
+
+
+def scheduled_interval(observer):
+    """Return a verified interval, or None for opaque per-step observers.
+
+    The function inside CallbackObserver is still an opaque Python boundary.
+    Only its schedule is known; its effects must be checked after invocation.
+    """
+    known = (CallbackObserver, TableLogger, ConsoleLogger, HistoryRecorder,
+             StateValidator, TrajectoryWriter, CheckpointWriter)
+    call = getattr(observer, '__call__', None)
+    if (type(observer) not in known or '__call__' in vars(observer)
+            or getattr(call, '__func__', call) is not _RESIDENT_INTERVAL_CALL):
+        return None
+    if type(observer) is CallbackObserver:
+        observe = observer.observe
+        if ('observe' in vars(observer)
+                or getattr(observe, '__func__', observe) is not _CALLBACK_OBSERVE):
+            return None
+    interval = observer.interval
+    if isinstance(interval, bool) or not isinstance(interval, Integral):
+        raise TypeError("interval must be a positive integer")
+    if interval <= 0:
+        raise ValueError("interval must be a positive integer")
+    return int(interval)
+
+
+def due_observers(observers, completed_step):
+    """Yield callbacks in registration order without skipping opaque code."""
+    for observer in observers:
+        interval = scheduled_interval(observer)
+        if interval is None or completed_step % interval == 0:
+            yield observer

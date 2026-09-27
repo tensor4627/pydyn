@@ -319,6 +319,13 @@ class _NoseHooverChainKernel(Operator):
         """
         dt2 = dt / 2
         dt4 = dt / 4
+        if (type(self) is NoseHooverChainThermostatOp
+                and not {'_twice_kinetic_energy', '_scale_momenta'} & vars(self).keys()):
+            factor = _chain_kernels.atomic_chain_step(
+                state, thermostat, self.tchain, tdof, kT, dt, Constants.mv2_to_e)
+            if factor is not None:
+                self._scale_momenta(state, factor)
+                return
         ke_current = self._twice_kinetic_energy(state)
         if _chain_kernels.compatible(thermostat.eta, thermostat.p_eta,
                                      thermostat.Q, ke_current):
@@ -403,7 +410,7 @@ class _NoseHooverChainKernel(Operator):
         Q = arrays["Q"]
         if not bool(cp.all(Q > 0)):
             raise ValueError("Thermostat chain masses must be strictly positive")
-        kT_tau2 = Constants.kB * context.target_temp * self.t_tau**2
+        kT_tau2 = Constants.kB * (getattr(context, "reference_target_temp", None) or context.target_temp) * self.t_tau**2
         expected_Q = cp.zeros(self.tchain + 1, dtype=Q.dtype)
         expected_Q[0] = dof * kT_tau2
         expected_Q[1:self.tchain] = kT_tau2
@@ -481,7 +488,8 @@ class NoseHooverChainThermostatOp(_NoseHooverChainKernel):
             p_eta=p_eta,
             t_tau=self.t_tau,
             tchain=self.tchain,
-            reference_target_temp=context.target_temp,
+            reference_target_temp=(getattr(context, "reference_target_temp", None)
+                                   if getattr(context, "reference_target_temp", None) is not None else context.target_temp),
             particle_dof=dof,
         )
 
@@ -555,3 +563,22 @@ class TSPINNoseHooverChainThermostatOp(_NoseHooverChainKernel):
             reference_target_temp=context.target_temp,
             spin_dof=dof,
         )
+
+# Capture original specialization methods when classes are defined, so prepared
+# native dispatch cannot silently bypass later class/instance overrides.
+_NATIVE_CHAIN_METHOD_NAMES = (
+    'apply', '_integrate_step', '_integrate_p_eta_j', '_integrate_p_xi_j',
+    '_twice_kinetic_energy', '_scale_momenta', '_degrees_of_freedom',
+    '_make_extension', '_validate_target_temperature', '_validate_runtime_domain',
+    '_validate_chain_structure',
+)
+_NATIVE_CHAIN_ORIGINALS = {
+    cls: {name: getattr(cls, name, None) for name in _NATIVE_CHAIN_METHOD_NAMES}
+    for cls in (NoseHooverChainThermostatOp, MTTKNPTBarostatOp, TSPINNoseHooverChainThermostatOp)
+}
+
+
+_COMPILER_ORIGINALS = {
+    cls: (cls.apply, cls.modifies, cls.required_properties, cls.required_extensions, cls.planning_mode)
+    for cls in (MTTKNPTBarostatOp, NoseHooverChainThermostatOp, TSPINNoseHooverChainThermostatOp)
+}

@@ -1,0 +1,102 @@
+"""Frozen d050176 NPT fragment, used only by reference tooling."""
+import cupy as cp
+import numpy as np
+from pydyn.constants import Constants
+from pydyn.forces.properties import FORCES
+from pydyn.dynamics.ensembles import npt, nhc
+from pydyn.dynamics.ensembles.barostat import BarostatConfig
+
+_COEFFICIENTS = cp.RawKernel(r'''
+extern "C" __global__ void fused_coefficients(const double* p, const double* w,
+    int ax, int ay, int az, int count, long long n, double dtp, double dtr, double* out) {
+    int axis=threadIdx.x; if(axis>=3) return;
+    int index=axis==0?ax:(axis==1?ay:az);
+    double rate=index<0?0.0:p[index]/w[index];
+    double correction=0.0;
+    for(int k=0;k<count;++k) correction+=p[k]/w[k];
+    correction/=(double)(count*n);
+    double z=-(rate+correction)*dtp;
+    out[axis]=exp(z);
+    out[3+axis]=fabs(z)<1e-12?1.0+z/2.0+z*z/6.0:expm1(z)/z;
+    z=rate*dtr;
+    out[6+axis]=exp(z);
+    out[9+axis]=fabs(z)<1e-12?1.0+z/2.0+z*z/6.0:expm1(z)/z;
+}
+''', 'fused_coefficients', options=('--fmad=false',))
+_FLOW = cp.ElementwiseKernel(
+    'float64 p, float64 r, float64 force, raw float64 mass, raw float64 c, '
+    'float64 dtp, float64 dtr, float64 force_scale', 'float64 new_p, float64 new_r', r'''
+    int axis=i%3;
+    new_p=p*c[axis];
+    double b=force_scale*force;
+    new_p+=(dtp*b)*c[3+axis];
+    new_r=r*c[6+axis];
+    b=new_p/mass[i/3];
+    new_r+=(dtr*b)*c[9+axis];
+''', 'pydyn_fused_npt_momentum_position', options=('--fmad=false',))
+
+
+def supported(config, state, barostat, forces=None):
+    if (type(config) is not BarostatConfig or 'rate_tensor' in vars(config)
+            or not config.components or config.components != tuple(c for c in ('x','y','z') if c in config.components)):
+        return False
+    n=state.N;count=len(config.components)
+    specs=[(state.r,(n,3)),(state.p,(n,3)),(state.m,(n,)),(state.box,(3,3)),
+           (barostat.box_p,(count,)),(barostat.W,(count,))]
+    if forces is not None:specs.append((forces,(n,3)))
+    return n>0 and all(type(a) is cp.ndarray and a.dtype==cp.float64 and a.shape==shape
+        and a.flags.c_contiguous and a.device.id==cp.cuda.runtime.getDevice() for a,shape in specs)
+
+
+def flow(config,state,barostat,forces,dtp,dtr):
+    if not supported(config,state,barostat,forces):return None
+    axes=[config.components.index(a) if a in config.components else -1 for a in ('x','y','z')]
+    coefficients=cp.empty(12,dtype=cp.float64)
+    _COEFFICIENTS((1,),(32,),(barostat.box_p,barostat.W,*(np.int32(a) for a in axes),
+        np.int32(len(config.components)),np.int64(state.N),np.float64(dtp),np.float64(dtr),coefficients))
+    return _FLOW(state.p,state.r,forces,state.m,coefficients,dtp,dtr,Constants.e_to_mv2)
+
+
+_TYPES=(nhc.MTTKNPTBarostatOp,nhc.NoseHooverChainThermostatOp,npt.BoxMomentumOp,
+        npt.MomentumOp,npt.PositionOp,npt.BoxOp,npt.MomentumOp,npt.BoxMomentumOp,
+        nhc.NoseHooverChainThermostatOp,nhc.MTTKNPTBarostatOp)
+_APPLIES=tuple(cls.apply for cls in _TYPES)
+_MOMENTUM_FORCES=npt.MomentumOp._apply_forces
+_SCALES=(.5,.5,.5,.5,1.,1.,.5,.5,.5,.5)
+
+
+def compile_fragment(sim):
+    from tools._prepared_runtime_reference import trusted_hook, trusted_evaluator, function
+    if type(sim.ensemble) is not npt.MTTKNPT:return None
+    ops=sim.ensemble.op_list
+    if len(ops)!=len(_TYPES) or any(type(op) is not cls or scale!=expected
+            or function(op.apply) is not original for (op,scale),cls,expected,original
+            in zip(ops,_TYPES,_SCALES,_APPLIES)):
+        return None
+    if any(not trusted_hook(h) for h in sim.hooks):return None
+    momentum,position=ops[3][0],ops[4][0]
+    if not trusted_evaluator(momentum.force_evaluator):return None
+    config=momentum.config
+    if position.config is not config or function(momentum._apply_forces) is not _MOMENTUM_FORCES:return None
+    barostat=sim.state.get_extension('mttk_barostat',required=True)
+    if not supported(config,sim.state,barostat):return None
+    # Compile/launch on unrelated small arrays. Never evaluate a real force,
+    # mutate real state, or commit any sampling history during preparation.
+    from types import SimpleNamespace
+    dummy=SimpleNamespace(N=2,r=cp.zeros((2,3)),p=cp.zeros((2,3)),m=cp.ones(2),box=cp.eye(3))
+    chain=SimpleNamespace(box_p=cp.zeros_like(barostat.box_p),W=cp.ones_like(barostat.W))
+    flow(config,dummy,chain,cp.zeros((2,3)),.001,.002)
+    cp.cuda.get_current_stream().synchronize()
+    position_dt=sim.dt
+    def apply(state,context,dtp):
+        chain=state.get_extension('mttk_barostat',required=True)
+        if not supported(config,state,chain):
+            momentum.apply(state,context,dtp);position.apply(state,context,position_dt)
+            return
+        result=momentum.force_evaluator.compute(state,context,properties=[FORCES])
+        outputs=flow(config,state,chain,result[FORCES],dtp,position_dt)
+        if outputs is None:
+            momentum._apply_forces(state,context,dtp,result[FORCES]);position.apply(state,context,position_dt)
+            return
+        state.p,state.r=outputs
+    return apply

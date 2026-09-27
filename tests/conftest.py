@@ -9,6 +9,9 @@ import pytest
 import sys
 import cupy as cp
 
+# Native CUDA checks require real Torch, independent of the shared Torch mocks.
+collect_ignore = ["gpu_checks/native"]
+
 # Create mock torch and submodules to avoid import errors
 # 创建模拟 torch 和子模块以避免导入错误
 class MockModule:
