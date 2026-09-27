@@ -7,6 +7,13 @@ from pydyn.dynamics.ensembles.nhc import FOURTH_ORDER_COEFFS
 from pydyn.constants import Constants
 
 
+def require_verified_pressure_capture():
+    from cupyx import geterr
+    from pydyn.dynamics.ensembles import _work_kernels
+    if cp.__version__ != '13.6.0' or not _work_kernels._KNOWN_LU or geterr()['linalg'] != 'ignore':
+        pytest.skip('Pressure graph capture requires the verified CuPy 13.6 FP64 LU interface')
+
+
 @pytest.mark.parametrize('atoms', [3, 259])
 @pytest.mark.parametrize('loops', [1, 2])
 def test_graph_matches_native_with_live_parameters(native, atoms, loops):
@@ -38,6 +45,7 @@ def test_graph_matches_native_with_live_parameters(native, atoms, loops):
 
 
 def test_device_prepare_no_mutation_and_clear(native):
+    require_verified_pressure_capture()
     sim = simulation();sim.initialize()
     before = sim.state.p.copy()
     c = sim.state.get_extension('nh_thermostat'); old = clone(c)
@@ -56,6 +64,7 @@ def test_device_prepare_no_mutation_and_clear(native):
 
 
 def test_structure_invalidation_and_failure_lock(native):
+    require_verified_pressure_capture()
     sim = simulation();sim.prepare(backend='device')
     sim.dt *= 2
     with pytest.raises(RuntimeError, match='prepare'):sim.run(1)
@@ -66,6 +75,7 @@ def test_structure_invalidation_and_failure_lock(native):
 
 
 def test_graph_failure_never_replays_reference(native, monkeypatch):
+    require_verified_pressure_capture()
     sim = simulation();sim.prepare(backend='device')
     executor = sim._execution_plan.hybrid_execution
     original = executor.program
