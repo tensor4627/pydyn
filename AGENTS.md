@@ -62,6 +62,12 @@
 - Agents may create branches, commits, pushes, and merge requests for requested work. Complete relevant verification and fixes, update the merge request, then hand off for review.
 - Do not merge, enable automatic merging, or push directly to `main`; the project owner performs the merge.
 
+## Development branch flow
+
+- `main-dev` carries ordinary PyDyn acceleration without the `pydyn.sampling` package; `sampling-dev` carries the sampling runtime and the same core acceleration.
+- Put reusable core changes on `main-dev` first, then merge them into `sampling-dev`. Keep sampling-only changes on `sampling-dev`. Split mixed commits by behavior, tests and documentation before porting their core portion.
+- Verify both branches independently. Never merge `sampling-dev` into `main-dev`.
+
 ## Force cache invariants
 
 - Shared neighbors are explicit and trajectory-local. Collect component cutoffs
