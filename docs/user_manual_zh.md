@@ -1,5 +1,15 @@
 # PyDyn 用户手册
 
+## 显式加速动力学
+
+构造 `Simulation` 后调用 `sim.prepare()`，可启用实例专属的算子调度和受支持的 NPT、恒温器 CUDA 片段。`sim.prepare(backend="device")` 请求实验性的 resident 算子循环；返回报告区分完整 `resident` 执行、带受检 Python 边界的 `hybrid` 执行和 `fallback`。默认 `auto` 后端保留 prepared Python/CuPy 路径。`sim.prepare(optimize=False)` 清除计划。预热使用独立数组，不会推进已初始化轨迹。
+
+device 路径需要可选原生扩展、匹配的 CUDA/Torch 构建、受支持的内置算子和力提供者，以及 FP64 设备数组。普通 NEP 运行不会加载 sampling 包；自定义或不受支持的操作保留受检 Python 路径。解释速度结果前，应检查报告并与普通路径比较完整 MD 步。原生 graph 提交次数不是 kernel 次数；计划和 graph 指针不写入 checkpoint，恢复后应重新 prepare。
+
+`sim.attach(callback, interval=100)` 在总完成步数 100、200 等调用 `callback(sim)`，不会在第 0 步自动调用。普通、prepared 和 resident 路径使用相同的注册顺序。应在 prepare 前注册回调，修改注册后重新 prepare。受支持的显式间隔允许 resident 路径运行到下一次回调边界。
+
+不可变的 `pydyn.dynamics.compiler` pointwise API 可组合受支持的 FP64 状态表达式。[不依赖私有模型的示例](../examples/dynamics/operator-compiler/run.py)展示生成区域并与独立 kernel 比较。力请求、几何发布、归约与未知回调仍是边界；生成区域覆盖率本身不是完整步加速证据。
+
 ## 加速 HotPP 简明教程
 
 ### 1. 准备环境和模型

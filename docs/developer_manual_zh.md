@@ -10,6 +10,14 @@ eager 权重。检查缓存复用、原位坐标更新、`publish_fresh_cache`�
 记录模型、结构和代码哈希，机器相关结果不入库。分段小体系短跑不替代性能测速
 或长时间系综分布验证。
 
+## Prepared 与 resident 执行约定
+
+`pydyn.dynamics._execution` 将算子结构和路由冻结在实例专属计划中。公共 run、直接 step 入口及不透明回调之后重新验证结构；数值数组与热力学目标保持实时读取。生成调用序列仅绑定内部数值名称，保留力请求作用域、算子顺序、几何通知和异常退出。原生 pointwise 降低只接受不可变的受支持程序，不编译任意用户源码。未知算子形成显式 Python 边界，在确认游标继续前完整失效并验证 provider；部分步骤失败后锁定轨迹。
+
+可选 resident 后端拥有设备状态缓冲区，使用独立数据预热，仅捕获受支持的内置 graph 节点。普通力提供者的资格检查不得为此导入 `pydyn.sampling` 或 Torch。共享 NEP 候选邻居适配器要求三维全周期和版本化 ABI；不受支持的 provider 继续执行受检 Python 请求。报告应区分实际执行的原生区域、hybrid 边界及 fallback；graph 提交数不能写成 CUDA kernel 数。checkpoint 恢复后重新建立计划，不恢复 graph 指针。分别验证普通与原生完整步骤、续算和 provider 缓存。
+
+`_native_npt` 需设置 `PYDYN_BUILD_NATIVE_NPT=1` 和对应 GPU 的 `CUDA_ARCHES` 构建。`_native_device` 还需使用当前 Python/Torch 工具链，通过 `PYDYN_WITH_TORCH=ON` 单独 CMake 构建；源码变化后使用全新构建目录。二进制与测速结果不纳入版本库。默认安装不依赖 sampling 包。
+
 ## 原生 NEP 后端约定
 
 `pydyn/forces/native/nep_bridge.cu` 持有 GPUMD NEP 对象和 GPU 缓冲区，

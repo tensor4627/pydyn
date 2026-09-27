@@ -26,7 +26,16 @@
 - Agents may create branches, commits, pushes, and merge requests for requested work. Complete relevant verification and fixes, update the merge request, then hand off for review.
 - Do not merge, enable automatic merging, or push directly to `main`; the project owner performs the merge.
 
+## Development branch flow
+
+- `main-dev` carries ordinary PyDyn acceleration without the `pydyn.sampling` package; `sampling-dev` carries the sampling runtime and the same core acceleration.
+- Put reusable core changes on `main-dev` first, then merge them into `sampling-dev`. Keep sampling-only changes on `sampling-dev`. Split mixed commits by behavior, tests and documentation before porting their core portion.
+- Verify both branches independently. Never merge `sampling-dev` into `main-dev`.
+
 ## Force cache invariants
+
+- The legacy `CudaNeighborList` extension launches on CUDA's default stream. Bridge nondefault CuPy streams before coordinate search and after output conversion.
+- Candidate rows and images may persist until rebuild, while distances and exact geometry validity must be refreshed against current coordinates and cell. Native NEP applies its physical cutoffs to the whole candidate graph, including skin and larger shared requests. Preserve every image edge, row capacity and current-stream ownership.
 
 - Shared neighbors are explicit and trajectory-local. Collect component cutoffs
   before execution, build at max cutoff plus skin, and preserve full/half and
@@ -61,6 +70,9 @@
 - Property planning may expand requests only within explicitly declared read-before-write operators and provider input lifetimes; preserve operation order, time coefficients, and opaque predictor evaluations.
 
 ## Dynamics package boundaries
+
+- Prepared execution is explicit and instance-local. Freeze operator structure and routing, but keep numeric arrays and thermodynamic targets live. Revalidate at public run/direct-step entry and after opaque callbacks; preserve request scopes, operation order, geometry notifications, failure locking and checkpoint restoration without plans.
+- Plain provider eligibility must work without importing the optional sampling or Torch stack. Native resident execution owns its buffers, warms up independent data, and reports resident, hybrid and fallback coverage separately. Unknown operators remain checked Python boundaries; graph submissions are not kernel counts or throughput evidence.
 
 - Fused chain kernels preserve fourth-order weights, subloops, dummy endpoints,
   operator order and device-owned checkpoint state. Keep the reference recurrence

@@ -1,5 +1,7 @@
 # PyDyn Examples
 
+`dynamics/operator-compiler/run.py` demonstrates supported immutable pointwise CUDA programs and compares generated regions with independent kernels. It uses no private model. Run on a GPU with `python examples/dynamics/operator-compiler/run.py --steps 10`; the damping expression is a composition example, not an equilibrium thermostat.
+
 For a small accelerated HotPP NVE/NVT/NPT run, use
 [`hotpp_dynamics.py`](hotpp_dynamics.py). It accepts an eager trained model,
 defaults to 20 steps with pauses, and writes thermodynamic data plus a final
