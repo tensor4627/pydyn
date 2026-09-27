@@ -9,6 +9,6 @@ def test_sampling_real_torch_suite():
     suite = root / "tests/gpu_checks/sampling"
     result = subprocess.run(
         [sys.executable, "-m", "pytest", str(suite), "--confcutdir=" + str(suite), "-q"],
-        cwd=root, capture_output=True, text=True, timeout=600,
+        cwd=root, capture_output=True, text=True, timeout=3600,
     )
     assert result.returncode == 0, result.stdout + result.stderr

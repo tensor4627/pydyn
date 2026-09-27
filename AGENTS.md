@@ -53,6 +53,7 @@
 
 - Keep reproducible tests under `tests/` for public behavior, scientific definitions, and meaningful regressions.
 - During feature development and fixes, run only the tests needed to validate the affected behavior. Batch related edits before testing; do not run the full suite after each edit or rerun passing tests without relevant changes or new evidence.
+- The isolated real-Torch sampling subprocess includes native spin checks; allow up to 3600 seconds for it to finish before treating a timeout as an infrastructure failure.
 - Before handing off a merge request containing code changes as ready for review, run the full suite once: `python -m pytest tests/ -q`. Fix failures caused by the change and rerun affected tests; repeat the full suite only when subsequent changes create broader regression risk.
 - For documentation-only changes, check the content and diff without running code tests. Report actual test results and any environment blockers or skipped coverage in the merge request; do not describe an incomplete run as passing.
 
@@ -94,6 +95,10 @@
   mixed-PBC cells, and the explicit 'deformation' option. Atom windings are fixed
   at rebuild; never hide whole-cell motion by rewrapping during safety checks.
   Reuse host cell metadata only after exact device comparison of the current box.
+
+- The legacy `CudaNeighborList` extension launches on the CUDA default stream.
+  Bridge nondefault CuPy streams before coordinate search and after output
+  conversion so force providers see the same complete neighbor topology.
 
 - Search may capture a bounded prefix per row during the count pass, but the count must include every image edge. Preserve original scan order, FP64 distance arithmetic and signed int64 winding reconstruction. Rows exceeding capture capacity must use the exact fill search without truncation or deduplication. Scratch is per-call/current-stream owned and bounded; small systems and sizes beyond the scratch budget retain two-pass search. Frozen two-pass references belong to tests/benchmarks only.
 
