@@ -308,3 +308,20 @@ def test_dynamics_concrete_exports_match_implementations():
             assert getattr(dynamics, cls.__name__) is cls
         """
     )
+
+
+def test_ufm_models_are_lazy_public_exports():
+    run_import_check(
+        """
+        import sys
+        import pydyn
+        import pydyn.forces as forces
+        assert "cupy" not in sys.modules
+        assert "torch" not in sys.modules
+        assert "pydyn.forces.ufm_force" not in sys.modules
+        assert "UFMParameter" in pydyn.__all__
+        assert "UFMForceModel" in forces.__all__
+        assert pydyn.UFMParameter is forces.UFMParameter
+        assert pydyn.UFMForceModel is forces.UFMForceModel
+        """
+    )

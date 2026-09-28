@@ -689,3 +689,17 @@ PyDyn 内部保持一套统一的单位约定，并在边界处进行转换。
   2D 薄层，只能使用 `x`、`y` 等面内分量，并可选择使用 `xy`。
 - 以不同的恒温器或恒压器配置复用 `State` 可能引发 `ValueError`。
   在开始物理设置不同的模拟之前，请移除或重新创建相应的模拟状态扩展。
+
+
+## Uhlenbeck--Ford 参考势
+
+`UFMForceModel` 计算截断内的 `U(r)=-epsilon*log(1-exp(-(r/sigma)**2))`，
+提供能量、原子力和 virial，单位为 eV 和 Å。每个无序原子序数对必须显式给出
+`UFMParameter(epsilon=..., sigma=..., cutoff=..., shifted=...)`，不使用隐式混合规则。
+参数不可变且要求正值。可传入覆盖全部截断的半邻居表，或通过
+`SharedNeighborList.bind({"reference": ufm}, skin=...)` 显式绑定。
+
+`UFMParameter.scaled(p=..., temperature=..., sigma=...)` 在构造时一次性设置
+`epsilon=p*kB*temperature`，默认 `cutoff=4*sigma`；参数温度不跟随恒温器变化。
+默认不平移能量。`shifted=True` 减去截断处能量，使能量连续到零，但不改变截断内
+的力与 virial，也不平滑截断处的力。零距离处对数发散，重叠原子会报错。

@@ -707,3 +707,31 @@ input boundary when convenient.
 - Reusing a `State` with a different thermostat or barostat configuration can
   raise a `ValueError`. Remove or recreate the relevant state extension before
   starting a physically different run.
+
+
+## Uhlenbeck--Ford reference potential
+
+`UFMForceModel` supplies energy, atomic forces and virial for the pair potential
+`U(r) = -epsilon * log(1 - exp(-(r/sigma)**2))` inside its cutoff.
+It uses eV and Angstrom. Each unordered atomic-number pair needs explicit
+parameters; no mixing rule is inferred. Parameters are immutable and positive.
+
+```python
+from pydyn import UFMForceModel, UFMParameter, ForceEvaluator
+from pydyn.neighbors import SharedNeighborList
+
+ufm = UFMForceModel(None, {
+    (1, 1): UFMParameter(epsilon=1.0, sigma=1.4, cutoff=5.6, shifted=True),
+})
+SharedNeighborList.bind({"reference": ufm}, skin=0.5)
+evaluator = ForceEvaluator.from_model(ufm)
+```
+
+Alternatively pass a half neighbor list covering every pair cutoff to the
+constructor. `UFMParameter.scaled(p=..., temperature=..., sigma=...)` sets
+`epsilon = p*kB*temperature` once at construction and defaults to `cutoff=4*sigma`.
+The parameter temperature does not follow a thermostat ramp.
+The default `shifted=False` uses the unshifted cutoff. `shifted=True` subtracts
+`U(cutoff)` so energy approaches zero at the cutoff; the interior force and
+virial are unchanged, and the force itself is not smoothed at the cutoff.
+The potential diverges logarithmically at zero distance; overlaps are rejected.

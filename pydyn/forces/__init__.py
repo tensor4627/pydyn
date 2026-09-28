@@ -35,6 +35,8 @@ _LAZY_EXPORTS = {
     "OptimizedMiaoForceModel": ".hotpp_force",
     "HeisenbergForceModel": ".heisenberg_force",
     "LandauHeisenbergForceModel": ".landau_heisenberg_force",
+    "UFMParameter": ".ufm_force",
+    "UFMForceModel": ".ufm_force",
 }
 
 
@@ -49,6 +51,8 @@ def __getattr__(name):
 
 
 __all__ = [
+    "UFMParameter",
+    "UFMForceModel",
     "NEPForceModel",
     "ForceModel",
     "ForceEvaluator",
