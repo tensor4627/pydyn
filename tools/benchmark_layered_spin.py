@@ -4,18 +4,9 @@ Use a GPU compute node. Alternate auto/device in five processes each on one GPU.
 EMT-containing SpinNVT/NPT results are not large GPU production benchmarks.
 """
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import time
-
-
-def digest(path):
-    with Path(path).open('rb') as handle:
-        checksum = hashlib.sha256()
-        for block in iter(lambda: handle.read(1024 * 1024), b''):
-            checksum.update(block)
-        return checksum.hexdigest()
 
 
 def main():
@@ -33,6 +24,7 @@ def main():
     import torch
     import pydyn
     from tools._spin_fixture import make
+    from tools.benchmark_sampling_pairs import digest
     root=Path(__file__).resolve().parents[1]
     if Path(pydyn.__file__).resolve().parent!=root/'pydyn':
         raise RuntimeError('Imported package differs from benchmark checkout')

@@ -208,7 +208,7 @@ def test_checked_pairs_reject_image_disagreement():
 
 
 def test_direct_pairs_are_lazy_and_match_frozen_reference(monkeypatch):
-    from tools._minimum_pairs_reference import filtered_minimum_pairs
+    from tools._sampling_pairs_reference import filtered_minimum_pairs
     atoms = bulk('GaN', 'zincblende', a=4.5, cubic=True).repeat(3)
     atoms.cell[1, 0] = .8
     state = State().from_atoms(atoms)
@@ -238,7 +238,7 @@ def test_direct_pairs_are_lazy_and_match_frozen_reference(monkeypatch):
 @pytest.mark.parametrize('distance', [np.nextafter(3., 0.), 3., np.nextafter(3., np.inf)])
 def test_direct_pairs_cutoff_boundary_and_candidate_capacity(distance):
     from ase import Atoms
-    from tools._minimum_pairs_reference import filtered_minimum_pairs
+    from tools._sampling_pairs_reference import filtered_minimum_pairs
     atoms = Atoms('Ga4', positions=[[0,0,0],[distance,0,0],[0,4,0],[10,10,10]], cell=[30]*3, pbc=True)
     state = State().from_atoms(atoms)
     requests = {'pairs': NeighborRequest(3., image_mode='minimum', max_neighbors=1), 'large': 6.}

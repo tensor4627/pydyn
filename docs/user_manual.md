@@ -1,5 +1,25 @@
 # PyDyn User Manual
 
+## Readable Python frontend and notebooks
+
+Start with the [frontend reference (Chinese)](python_frontend_zh.md) and [executable notebook](../examples/notebooks/md_frontend.ipynb). The default Cu/EMT example needs a CUDA CuPy environment but no private model. Its optional NEP/sampling route loads unchanged model artifacts; EMT is a teaching case, not a resident-backend benchmark.
+
+Register a plain function with `sim.attach(callback, interval=100)`. It receives `callback(sim)` after completed steps 100, 200, etc., after updaters and sampling commit, in registration order. There is no implicit step-zero call. Intervals span multiple `run()` calls. Register before `prepare()`, or prepare again after changing registrations, intervals or callback identities. Existing observer objects remain supported. A known explicit schedule lets resident execution batch until the next callback; opaque legacy observers remain per-step boundaries. Retain `.copy()`/`State.copy()` for array history and notify caches after external numerical edits.
+
+
+## Explicit preparation (experimental)
+
+Python assembly remains unchanged. After constructing a `Simulation`, call `report = sim.prepare()` before `sim.run(nsteps)` to prepare instance-local operator dispatch and supported normal-only MTTK NPT momentum/position fusion. Existing simulations remain on the generic path unless preparation is requested. `sim.prepare(optimize=False)` clears the plan.
+
+The optional native NPT prototype moves the normal-only momentum/position, cell and second-momentum affine fragments, plus built-in thermostat/barostat chain substep loops, into C++/CUDA executors. Build it with `PYDYN_BUILD_NATIVE_NPT=1 CUDA_ARCHES=80 python -m pip install .` (choose `CUDA_ARCHES` for your GPU/toolkit), then call `sim.prepare()` as before. The report identifies native selection; without the extension, preparation retains CuPy fusion. Generic `run()` remains unchanged. Native chain dispatch has shown a small complete-step gain in paired short tests; gains depend on workload and device, and this prototype remains experimental. This is not a complete native NPT loop: force evaluation, neighbors, sampling and callbacks retain their existing execution. Atomic kinetic energy still uses the original CuPy sum on every substep; custom chain implementations retain Python dispatch. Installed extensions that fail to load raise their build/import error instead of silently falling back.
+
+Preparation initializes an uninitialized simulation using its normal initializers and initialization callbacks. Beyond that initialization it does not advance time, change physical state or commit bias history. Kernel warmup uses unrelated temporary arrays. The returned dictionary contains `prepare_seconds`, `optimized` and `fallbacks`; fallback entries describe unsupported fragments, not failed physics checks. Preparation cost may outweigh savings for short runs. Supported plans also report `Generated fixed operator call sequence`; this removes per-node interpretation and empty request scopes while preserving checked Python callback boundaries. Large plans retain interpreted dispatch.
+
+Prepared execution freezes operator order, time coefficients, timestep, provider routing, callback identities, specialization configuration and state array layouts. After changing these, call `prepare()` again; stale plans raise before continuing. Coordinates, momenta, cell, forces and supported thermodynamic target values remain runtime inputs, including exact validation of in-place geometry changes. Public `run()` validates structure at entry; standalone `step()` validates each call; opaque callback boundaries are checked again. Prefer `run(nsteps)` when measuring prepared throughput.
+
+Custom operators, ensemble overrides, shear barostats and unsupported arrays keep generic execution where needed. The first fused fragment requires built-in NEP/EMT providers (optionally wrapped by the built-in sampling bridge); arbitrary Python force providers remain checked barriers. Existing safety checks and sampling commit order are retained. Plans are not serialized: restore a checkpoint into a fresh simulation, then call `prepare()` again. This is an opt-in experimental execution mode, not a general Python JIT or a promise of native performance.
+
+
 English | [中文](user_manual_zh.md)
 
 An optional [accelerated HotPP NVE example](../examples/hotpp_optimized_nve.py)
@@ -11,16 +31,6 @@ PyDyn is a CuPy/CUDA dynamics, Monte Carlo, and minimization framework for atomi
 cell, and spin degrees of freedom. It is currently a research-code style
 project: examples are the best starting point, and the public API is still
 being tightened.
-
-## Explicit accelerated dynamics
-
-After constructing a `Simulation`, call `sim.prepare()` to enable instance-local operator dispatch and supported NPT/thermostat CUDA fragments. `sim.prepare(backend="device")` requests the experimental resident operator loop; the returned report distinguishes complete `resident` execution, `hybrid` execution with checked Python boundaries, and `fallback`. The default `auto` backend retains the prepared Python/CuPy path. `sim.prepare(optimize=False)` clears a plan. Preparation uses independent warmup arrays and does not advance an initialized trajectory.
-
-The device route requires the optional native extension, a compatible CUDA/Torch build, supported built-in operators and providers, and FP64 device storage. Plain NEP runs do not load the sampling package. Unsupported custom operations keep explicit checked Python execution. Check the report and compare full steps against the ordinary path before interpreting speed measurements; native graph submissions are not kernel counts. Plans and graph pointers are not checkpoints, so prepare again after restoring a simulation.
-
-Use `sim.attach(callback, interval=100)` for a callback after completed steps 100, 200, and so on. Registration and ordering are shared by ordinary, prepared and resident execution; there is no automatic step-zero call. Register callbacks before preparation or prepare again after changing them. Explicit supported schedules permit native batching up to the next callback.
-
-The immutable `pydyn.dynamics.compiler` pointwise API can compose supported FP64 state expressions. The [model-free example](../examples/dynamics/operator-compiler/run.py) shows generated regions and compares them with independent kernels. Force requests, geometry publication, reductions and unknown callbacks remain boundaries. Generated coverage alone does not establish complete-step speedup.
 
 ## Accelerated HotPP quick start
 
@@ -156,16 +166,28 @@ sampling integration and its examples are developed separately on `sampling`.
 The service builds one full candidate list at the largest requested cutoff plus
 skin. It refreshes geometry once per distinct configuration, filters on GPU for
 each cutoff/full-or-half request, and reuses identical views and CSR conversions.
-Filtering reuses master distances and compacts each mask once. NEP reads CSR
-directly, avoiding a repeated query and per-step capacity download.
+Filtering reuses master distances and compacts each mask once. Rebuild the NEP
+library to enable direct candidate CSR consumption: integer periodic images and
+rows persist until rebuilding, and NEP applies its original physical cutoffs.
+NEP-only queries avoid per-step filtered CSR and Cartesian-offset construction;
+other consumers' views are generated on demand. Older libraries still work.
+The default Verlet cell policy is now `"lammps"`: box-corner motion reduces the
+available skin before checking atom displacement. Both NEP's automatic list and
+`SharedNeighborList` use this default. Choose the former affine policy explicitly
+with `VerletCudaNeighborList(..., cell_policy="deformation")` or
+`SharedNeighborList.bind(components, cell_policy="deformation")`.
+The LAMMPS mode retains the affine bound for changing small/multiple-image or
+mixed-PBC cells. It adopts a rebuilding rule, not LAMMPS's search code; the CUDA
+cell-list search and explicit-image contracts remain PyDyn's implementation.
 Verlet safety checks govern rebuilding; "once" does not mean once for the whole
 trajectory. Cell deformation, wrapping, PBC, atom count/order and species remain
 part of correctness checks. Returned arrays are read-only by contract. Use one
 service per trajectory and bind before running; incompatible sampling geometry
 or capacity still raises an error rather than silently dropping neighbors.
 
-The current PyDyn Verlet implementation still reads the small box/PBC on the
-host for validation and deformation bounds, once per geometry refresh. The NEP
+PyDyn Verlet reads the small box on the host only when it changes, for validation
+and deformation bounds; device-resident PBC still needs a host read. Exact GPU
+cache comparison and fused neighbor safety checks still detect in-place edits. The NEP
 external interface itself needs no host box. Filtering, snapshots and native
 layout conversion also cost time, so sharing is not automatically faster than
 GPUMD. Widely separated cutoffs increase candidate memory; measure the actual
@@ -707,3 +729,184 @@ input boundary when convenient.
 - Reusing a `State` with a different thermostat or barostat configuration can
   raise a `ValueError`. Remove or recreate the relevant state extension before
   starting a physically different run.
+
+
+## Native pyGAS sampling (sampling branch)
+
+Install the optional workflow dependencies with `pip install -e ".[sampling,cuda12]"`
+in a matching Python 3.10+ CUDA environment. PyDyn's base package remains lightweight;
+CV/model imports load Torch on demand. This branch bundles pyGAS main, with the exact
+source commit in `pydyn/sampling/upstream.json`; no sibling checkout is needed.
+
+Define CVs and biases with `pydyn.sampling.base` (the upstream Python procedure API).
+`PyGASForceModel` accepts a Python `torch.nn.Module`, a `.pt`, a `.pt2`, or a manifest.
+Python modules are privately copied, converted to FP64 and scripted in memory;
+they do not require an intermediate model file. Export with
+`pydyn.sampling.base.artifact.export_model_bundle` for deployment. AOTI artifacts
+retain their exact Torch/CUDA/C++ ABI/device/shape checks; failures never trigger
+an implicit TorchScript fallback.
+
+```python
+from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator
+from pydyn.forces.evaluator import ForceEvaluator
+from pydyn.dynamics import Simulation, VelocityVerlet
+from pydyn.neighbors.cuda_neighbor import CudaNeighborList
+
+config = SamplingConfig(mode="static", atomic_numbers=tuple(map(int, atoms.numbers)),
+                        cv_size=1, neighbor_rc=cutoff, max_neighbors=capacity)
+bias = PyGASForceModel(cv_bias_model, config,
+                      CudaNeighborList(len(atoms), capacity, cutoff), log_dir=log_dir)
+evaluator = BiasedForceEvaluator(ForceEvaluator.from_model(physical_model), bias)
+sim = Simulation(state, context, dt_ps, initializers,
+                 VelocityVerlet(evaluator), hooks=[bias])
+sim.run(steps)
+```
+
+The complete CLI example is `examples/nep_sampling.py`: NEP + a user-defined
+mean-directed-neighbor-distance umbrella. Supply structure/model/library/output,
+center (angstrom), stiffness (eV/angstrom^2), cutoff (angstrom), temperature (K),
+dt (ps), max-neighbors and steps explicitly. This engineering CV has a hard
+neighbor cutoff and is not a universal production CV. Physical and bias E/F/virial
+are added; every force consumer must use the same biased evaluator.
+
+The example defaults to `--neighbor-mode shared`. Before initialization, bind
+`SharedNeighborList.bind({"nep": physical_model, "sampling": bias}, skin=0.3)`
+(import from `pydyn.neighbors`) to share one maximum-cutoff candidate graph.
+Use `--neighbor-mode pydyn` or `gpumd` for independent-search comparisons.
+Each consumer still validates its geometry and capacity.
+The built-in sampling view performs those checks in the shared service. Set
+`debug_neighbor_checks=True` on `PyGASForceModel` to also use the strict adapter
+and runtime input checks when diagnosing a neighbor mismatch.
+
+Supported modes are cvonly/static/metad/wtmetad/opes with standard NVE,
+Nose-Hoover or Berendsen NVT and MTTK NPT. Specify deposit_interval for MetaD/WTMetaD;
+OPES pace and parameters belong to the model. Use full PBC, CUDA FP64 geometry,
+right-handed cells with heights > 2 * bias cutoff, and at most momentum-only COM
+constraints. Legacy `CudaNeighborList` searches in FP32; shared PyDyn Verlet
+geometry uses FP64, while native NEP retains its own mixed precision.
+Optimized Verlet, spin, embedded MC, stochastic restart, multiple walkers and
+native FFS/path stopping are not part of this adapter; monitor construction/export
+and GPUMD FFS/path workflows remain available in the bundled upstream tools.
+
+Use `save_checkpoint(sim, bias, path, physical_id=...)` and `load_checkpoint` from
+`pydyn.sampling`. Identify the actual physical potential/parameters, preferably by
+SHA256. Restore fresh objects with `initializer=[]` and the same settings. Checkpoints
+pair MD state, thermostat/barostat state, committed history and current force packet.
+Use a fresh log directory per restart. `GASCVlog.txt` keeps bias/CV/mean-force columns;
+`GASCVsteps.txt` supplies their step numbers. Hills alone are not a complete restart.
+
+`pydyn-sampling gui` (or `python -m pydyn.sampling gui`) launches the bundled graph
+editor. The same CLI provides `reweight`, `opes-reweight`, and `opes-flooding`.
+The graph editor builds and exports models; execute PyDyn with the Python API above.
+Use explicit workspace/output paths, keeping runs under ignored `workspace/<task>/`.
+Repository agent workflows live in `agents/skills`: start native MD with
+`pydyn-sampling`, model/export/analysis with `pygas-workflow`, and GPUMD deployment
+with `gpumd-gpu-sampling-wsl`. Their scripts and templates use the bundled namespace.
+
+### Paired sampling-neighbor short benchmark
+
+Run `python -m tools.benchmark_sampling_pairs --help` from a source checkout on a GPU compute node. The tool compares the current candidate-pairs path with the frozen pre-optimization filtered path in independent processes; it does not add a production neighbor-mode option. Supply your structure, NEP library/potential, saved CV artifact and a JSON object of `SamplingConfig` fields. Atom order is taken from the structure and checked against `atomic_numbers` when provided. The engineering alternative is `--gan-repeat 3 --umbrella 2.0 0.2` instead of `--structure` and `--cv-model`; it requires a Ga/N potential, static mode and one CV, and does not reproduce a production workload.
+
+Use `--comparison geometry` to compare the fused sampling lifecycle guard with its frozen `512adb8` implementation; both paths use candidate pairs. The default `--comparison pairs` continues to compare filtered versus candidate pairs. Each report names its comparison, and the geometry diagnostic measures exact coordinate/cell checks separately from snapshot copying.
+
+```bash
+python -m tools.benchmark_sampling_pairs --structure structure.xyz --model nep.txt --library build/nep/libpydyn_nep.so --cv-model bias.pt --sampling-config sampling.json --temperature 300 --dt 0.001 --ensemble npt --t-tau 0.1 --p-tau 1.0 --pressure 0 --skin 0.3 --output benchmarks/pairs-comparison
+```
+
+Times and damping constants are in ps, pressure in GPa, temperature in K, and skin/cutoff in angstrom. For a static one-CV model, `sampling.json` can contain `{"mode":"static","cv_size":1,"neighbor_rc":3.0,"max_neighbors":64,"log_interval":100}`; scientific settings must match the actual model. For MetaD/WTMetaD supply `deposit_interval` and enough `history_capacity` for warmup plus measurement; OPES capacities and model parameters must match the artifact. Velocities are generated deterministically from `--seed` and the requested temperature, with COM momentum removed; structure velocities are not used.
+
+Defaults are 20 warmup steps, 200 measured steps and five paired repetitions. The output directory must be new. Sampling file output is disabled unless `--write-logs` is supplied; then the configured log interval applies. Full-step acceptance uses uninstrumented block wall time. Separate diagnostic runs report inclusive/exclusive wall stages, actual candidate-CSR calls, per-step p95 and probe overhead. Diagnostic p95 includes synchronization overhead. Memory fields distinguish sampled device usage, CuPy pools and Torch allocations; they are not an exact per-process total peak. Raw results, identities and background GPU load stay under the ignored output directory. This tool compares PyDyn paths, not standalone GPUMD full-step performance.
+
+`Simulation.prepare(backend="device")` explicitly selects the experimental resident backend. `backend="auto"` keeps the existing prepared execution path. The optional `_native_device` extension links LibTorch from the active Python Torch environment; build `pydyn/dynamics/native` with `-DPYDYN_WITH_TORCH=ON`, the active `Python_EXECUTABLE`, and the target `CUDA_ARCHES`. Rebuild the NEP bridge for candidate ABI version 1. Missing optional extensions retain a reported fallback; installed incompatible binaries are errors. Reports distinguish `resident`, `hybrid`, and `fallback`, and list native segments, Python/readback boundaries, buffers and preparation time.
+
+The native loop supports standard normal MTTK NPT, contiguous FP64 state, full PBC, shared neighbors and original pyGAS `pairs_v1` TorchScript artifacts in static mode, with the configured CV dimension. Load the same original `.pt` used by GPUMD; no model re-export, masked conversion or pyGAS upstream edit is required. PyDyn supplies DLPack-owned position/cell views and a zero-copy slice of valid pairs. C++ reads the edge count to size the Tensor, then calls the original forward/backward without replacing CV, bias or virial formulas. This model segment is dynamic and is not CUDA-graph captured. The verified CuPy 13.6 BLAS/LU restriction remains. Stateful deposition modes, compiled non-TorchScript artifacts, legacy masked artifacts and unsupported configurations retain explicit Python execution.
+
+In device mode `sim.state` keeps its identity, but its arrays are live views of backend-owned storage. Save history with `.copy()` or `State.copy()`. Preparing, preparing again, or `prepare(False)` may rebind arrays; previously saved raw array references are not guaranteed to track current state. Public returns, callbacks and checkpoint boundaries expose valid state with stream dependencies. In-place numeric edits are supported there. Same-layout replacement arrays are imported and rebound at the next entry; normal continuous execution does not import state each step. Changes to shape, dtype, device, species, PBC, operator structure or frozen model/configuration require preparation again. Concurrent edits from other threads/streams are unsupported. Historical results and checkpoints retain independent storage.
+
+Constant and linear temperature/pressure schedules are resolved inside the native loop. Temperature ramps retain the chain masses established from the reference temperature at time zero; each substep uses the current scheduled target. Callbacks registered with `attach` and recognized built-in observers return to Python at their intervals; unknown legacy observers remain per-step Python boundaries. Logs and callbacks preserve commit-before-observation ordering. A failed segment locks the trajectory without replaying a reference step. `prepare(False)` publishes and detaches state before clearing the plan. Graphs, pointers and buffers never enter checkpoints; restore the same model artifact and prepare again. This backend remains explicit and experimental; benchmark complete steps before claiming a throughput improvement.
+
+Reported `buffer_bytes` counts resident CuPy storage and captured CuPy pools only. Torch graph pools, candidate graphs, NEP and driver allocations are excluded; measure peak memory separately.
+
+For native-loop benchmarks, `tools.benchmark_native_execution` additionally accepts `--stepwise` and `--observer-interval N` to measure public-entry and built-in scalar-history handoff costs in separate runs. Fixed-capacity masking can increase model arithmetic and memory despite reducing submissions; resident execution is not a throughput guarantee.
+
+Model-specific umbrella CUDA kernels and recognition have been removed from the MD backend. Existing masked artifacts remain readable through the Python compatibility path; they are never silently converted to original models. Compare engines using the identical original model file and matching LibTorch builds; report model execution and MD/input-handoff costs separately.
+
+### Composable pointwise CUDA compilation
+
+`Simulation.prepare()` now lowers supported operators from `ensemble.op_list` into FP64 CUDA regions. The order and time coefficient of each operator remain authoritative; compilation does not require a named ensemble or a fixed splitting sequence. Original base `PositionOp` and supported `MomentumOp` implementations can participate. To describe a custom component-local update once for both standalone and fused execution:
+
+```python
+from pydyn.dynamics.compiler import PointwiseOp, PointwiseProgram, Store, field, timestep, exp
+
+damping = PointwiseOp(PointwiseProgram((
+    Store("p", field("p") * exp(-0.2 * timestep())),
+)), label="Example damping")
+# Insert damping into ensemble.op_list with the desired time coefficient.
+report = sim.prepare()
+for region in report["operator_compilation"]:
+    print(region["operator_indices"], region["kind"], region["reason"])
+```
+
+This damping expression illustrates composition; it is not an equilibrium thermostat. `field("r")` and `field("p")` denote the current Cartesian component, and `field("m")` its atom's mass. Stores execute in order and can update `r` or `p`. Expressions support arithmetic, `exp`, `expm1`, `sqrt` and explicit `fma`. There are no cross-atom accesses or implicit Python tracing. Programs are immutable; replacing a program or changing the operator structure requires preparing again. Standalone `PointwiseOp` requires nonaliasing contiguous FP64 CuPy arrays on the current device.
+
+Reports include generated CUDA source and a hash for each kernel, along with preserved boundaries. Force requests, geometry notifications, unsupported operators and code-size limits split regions. Reductions, NEP, original pyGAS models and Python callbacks retain their existing execution paths. These pointwise regions use the prepared dispatcher; explicit device preparation can instead lower supported NPT compositions to the native operator program described below. Neither coverage nor kernel count alone establishes complete-step acceleration. `prepare(False)` clears the prepared plan. A runnable independent-versus-fused example is [operator-compiler/run.py](../examples/dynamics/operator-compiler/run.py).
+
+### Native NPT programs compiled from operator lists
+
+With `prepare(backend="device")`, supported normal-only MTTK NPT operators now form an ordered native instruction program from `ensemble.op_list`. All ten standard entries are covered: pressure chains, thermostats, pressure drives, momentum, position and box updates. The compiler preserves each entry's time coefficient and inserts explicit force and geometry boundaries. Momentum and position use separate native instructions; the additional fusion did not establish a complete-step benefit. Chains and pressure drives use captured reductions and their existing numerical kernels; they are not collapsed into one global kernel.
+
+The native loop follows the prepared instruction list rather than fixed operator positions. Splitting a momentum, position or drive update into multiple entries, changing coefficients, and changing the number of thermostat entries can therefore remain native when each entry meets the supported contracts. Reordering still defines the user's integration scheme; the compiler does not certify its physical suitability. Changes after preparation require preparing again. `report["operator_compilation"]` shows original indices, instruction kinds and substep lengths. Force requests are coalesced only across declared operations that preserve the known providers' geometry inputs; actual force reuse still checks exact geometry.
+
+This execution IR supports the identified built-in normal NPT primitives, continuous FP64 storage, the checked shared NEP bridge and the original static `pairs_v1` pyGAS artifact. Unknown operators, overridden methods/configuration, shear, custom hooks or unsupported model modes retain explicit fallback paths. Custom observers retain their Python boundaries. Arbitrary Python/CUDA conversion is not provided. Checkpoints contain physical/model state, not compiled instructions or graph pointers. The default `auto` backend retains the local prepared path.
+
+The lowering itself uses operator metadata, but the original pyGAS adapter still validates built-in ensemble types: use a supported built-in NPT container when composing its operator list. A plain `Ensemble` remains rejected at sampling initialization.
+
+### Custom pointwise nodes in resident NPT
+
+Insert an explicit `PointwiseOp` into the built-in NPT `op_list`, then call `prepare(backend="device")`. Supported immutable state-only component expressions become individual native graph instructions, with their own time coefficients and ordered stores. For example, a store of `p * exp(-0.1 * timestep())` to `p` at coefficient 0.3 demonstrates damping; it is not an equilibrium thermostat. The preparation report lists each `pointwise` node's CUDA source, hash and read/write fields.
+
+These nodes cannot call arbitrary Python, providers or cross-atom reductions. Coordinate writes invalidate geometry at the original boundary; momentum-only writes do not add unrelated force requests. A final geometry change must still be followed by an original force request, otherwise the full native route explicitly falls back. No additional physical evaluation is invented for compilation. Programs, metadata and layouts are frozen; numeric edits and same-layout replacements follow the resident boundary contract. Rebuild the optional extension for instruction ABI 4. The original pyGAS model, NEP checks and default auto route remain unchanged.
+
+### Native ordinary atomic MD
+
+`prepare(backend="device")` also accepts the built-in `VelocityVerlet`, `NVTNoseHoover` and `NVTBerendsen` operator lists, including supported reordered/split entries. These lists use the same native instruction loop as NPT, with shared-neighbor NEP and optional original static `pairs_v1` pyGAS. NVE/NVT do not require a pressure-chain extension. Constant and linear temperature schedules remain runtime inputs. `auto` is unchanged; unsupported/custom implementations retain their original dispatch. Rebuild the optional device extension for instruction ABI 4.
+
+The preparation report distinguishes complete resident execution from paths with Python boundaries. Ordinary MD retains exact geometry checks, independent physical/bias forces, callback order and cross-mode sampling checkpoints. A same-layout array replacement at a public boundary is imported into owned storage; replacing a State extension requires preparing again.
+
+### Spin operator plans
+
+`TSPINNVE`, `TSPINNVT`, `SpinLLG`, `SpinNVTNoseHoover` and normal-only `SpinMTTKNPT` can use `prepare(backend="device")` with native numerical nodes and explicit Python provider/RNG boundaries. The report says `hybrid`, identifies each operator and lists boundary reasons; the normal driver still performs completed-step callbacks in their original order. This mode does not extend pyGAS to spin sampling.
+
+Freeze the active spin mask/DOF while a plan is installed. Numeric spins, momenta and valid inertias may change at public boundaries; layout, operator/configuration or extension-object changes require preparation again. SIB preserves its two magnetic requests, one shared noise draw and independent predictor. Plans are not checkpoints, and no general stochastic-spin restart format is introduced. Treat this as explicit experimental execution: native node coverage alone does not establish faster full steps.
+
+Spin timing fixtures are explicit: `benchmark_layered_spin --fixture bulk32` uses the 32-site validation system; `--fixture pair` uses a two-site system to bound the reference Heisenberg provider’s expensive axis-unique comparisons. Each paired run uses the same fixture and parameters. Neither tiny-fixture result establishes large-system throughput. Canonical-spin cross-mode state restoration is tested with independently owned `State.copy()` snapshots; it does not add a new disk checkpoint format.
+
+### Custom operator registration and local Python boundaries
+
+`pydyn.dynamics.compiler.register_pointwise(MyOperator, program)` registers an exact class with a static state-only `PointwiseProgram`. Declare `planning_mode="read_then_write"`, matching `modifies`, and empty property/extension requests. The registrant guarantees equivalence to `apply()` for every instance. Mutable instance parameter lowering is not supported; construct individual `PointwiseOp` programs instead. Subclasses do not inherit registration. Overridden implementations/effects fall back, and re-registration invalidates prepared plans. No user CUDA/Python source strings are compiled.
+
+An unknown operator in a device hybrid plan becomes a local Python node while supported neighbors remain native. The node blocks property lookahead, fully invalidates provider results before/after invocation, retains time coefficients and geometry notifications, and imports supported array replacements before resuming. Partial failures lock the trajectory even if the plan is subsequently cleared. Custom whole-step methods, sampling configurations rejected by their adapter, and lists with no native nodes retain their original route. Local fallback is neither arbitrary Python compilation nor a speedup guarantee.
+
+Use `format_execution_plan(sim.prepare(backend="device"))` to inspect native/Python nodes, reasons, provider routes, half-open instruction ranges and graph submission counts. Graph counts are not CUDA kernel counts or timings. Continuous NEP and hybrid execution share the pointwise registry; complex reduction/spin adapters remain built-in. Previously rejected cross-node fusion is not restored.
+
+```python
+from pydyn.dynamics.ensembles.base import Operator
+from pydyn.dynamics.compiler import (
+    PointwiseProgram, Store, field, register_pointwise, format_execution_plan,
+)
+
+class ScaleMomentum(Operator):
+    planning_mode = "read_then_write"
+    modifies = ("p",)
+
+    def apply(self, state, context, dt):
+        state.p *= 0.99
+
+register_pointwise(
+    ScaleMomentum,
+    PointwiseProgram((Store("p", field("p") * 0.99),)),
+)
+# Insert explicitly at the desired position in your simulation's op_list.
+sim.ensemble.op_list.insert(1, (ScaleMomentum(), 1.0))
+print(format_execution_plan(sim.prepare(backend="device")))
+```

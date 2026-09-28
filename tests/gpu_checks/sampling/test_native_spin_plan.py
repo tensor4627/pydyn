@@ -36,11 +36,6 @@ def compare(a,b):
 
 @pytest.mark.parametrize('kind',['tspin_nve','tspin_nvt','llg','spin_nvt','spin_npt'])
 def test_layered_spin_trajectory(kind):
-    if kind == 'spin_npt':
-        from cupyx import geterr
-        from pydyn.dynamics.ensembles import _work_kernels
-        if cp.__version__ != '13.6.0' or not _work_kernels._KNOWN_LU or geterr()['linalg'] != 'ignore':
-            pytest.skip('Pressure graph capture requires the verified CuPy 13.6 FP64 LU interface')
     a,b = make(kind),make(kind)
     a.initialize();b.initialize()
     initial = {(name,key):value.copy() for name,ext in b.state.iter_extensions()
@@ -89,11 +84,6 @@ def test_empty_canonical_domain():
 
 @pytest.mark.parametrize('kind',['tspin_nve','tspin_nvt','llg','spin_nvt','spin_npt'])
 def test_no_runtime_python_numerical_apply(kind):
-    if kind == 'spin_npt':
-        from cupyx import geterr
-        from pydyn.dynamics.ensembles import _work_kernels
-        if cp.__version__ != '13.6.0' or not _work_kernels._KNOWN_LU or geterr()['linalg'] != 'ignore':
-            pytest.skip('Pressure graph capture requires the verified CuPy 13.6 FP64 LU interface')
     import cProfile
     sim = make(kind);sim.prepare(backend='device')
     forbidden = {op.apply.__func__.__code__ for op,_ in sim.ensemble.op_list}

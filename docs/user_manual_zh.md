@@ -1,14 +1,24 @@
 # PyDyn 用户手册
 
-## 显式加速动力学
+## Python 前端与 Jupyter 示例
 
-构造 `Simulation` 后调用 `sim.prepare()`，可启用实例专属的算子调度和受支持的 NPT、恒温器 CUDA 片段。`sim.prepare(backend="device")` 请求实验性的 resident 算子循环；返回报告区分完整 `resident` 执行、带受检 Python 边界的 `hybrid` 执行和 `fallback`。默认 `auto` 后端保留 prepared Python/CuPy 路径。`sim.prepare(optimize=False)` 清除计划。预热使用独立数组，不会推进已初始化轨迹。
+入口见 [Python 前端参考](python_frontend_zh.md) 和 [可执行 notebook](../examples/notebooks/md_frontend.ipynb)。默认 Cu＋EMT 小算例无需私有模型，但仍需要 CUDA／CuPy；可选 NEP＋sampling 路径加载原始模型产物。EMT 用于教学，不作为常驻后端性能算例。
 
-device 路径需要可选原生扩展、匹配的 CUDA/Torch 构建、受支持的内置算子和力提供者，以及 FP64 设备数组。普通 NEP 运行不会加载 sampling 包；自定义或不受支持的操作保留受检 Python 路径。解释速度结果前，应检查报告并与普通路径比较完整 MD 步。原生 graph 提交次数不是 kernel 次数；计划和 graph 指针不写入 checkpoint，恢复后应重新 prepare。
+通过 `sim.attach(callback, interval=100)` 注册普通函数；函数接收 `callback(sim)`，在完成步 100、200 等执行，位于 updater 和采样提交之后，按注册顺序调用。不自动调用第 0 步，间隔跨多次 `run()` 累计。请在 `prepare()` 前注册；修改注册表、间隔或回调身份后重新准备。显式间隔让常驻后端运行到下一回调再交给 Python；旧未知 observer 仍保留逐步调用。保存历史使用 `.copy()`／`State.copy()`，外部数值修改后通知缓存。
 
-`sim.attach(callback, interval=100)` 在总完成步数 100、200 等调用 `callback(sim)`，不会在第 0 步自动调用。普通、prepared 和 resident 路径使用相同的注册顺序。应在 prepare 前注册回调，修改注册后重新 prepare。受支持的显式间隔允许 resident 路径运行到下一次回调边界。
 
-不可变的 `pydyn.dynamics.compiler` pointwise API 可组合受支持的 FP64 状态表达式。[不依赖私有模型的示例](../examples/dynamics/operator-compiler/run.py)展示生成区域并与独立 kernel 比较。力请求、几何发布、归约与未知回调仍是边界；生成区域覆盖率本身不是完整步加速证据。
+## 显式运行前准备（实验功能）
+
+Python 组装方式不变。创建 `Simulation` 后，在 `sim.run(nsteps)` 前调用 `report = sim.prepare()`，即可准备实例内算子执行计划及支持的法向 MTTK NPT 动量/位置融合。未调用准备接口时保持通用路径；`sim.prepare(optimize=False)` 清除计划。
+
+可选的原生 NPT 原型将法向配置下的动量/位置、晶胞、第二段动量演化及内置温压控链的子步循环交给 C++/CUDA 执行器。使用 `PYDYN_BUILD_NATIVE_NPT=1 CUDA_ARCHES=80 python -m pip install .` 构建（按 GPU 和工具链选择 `CUDA_ARCHES`），再照常调用 `sim.prepare()`。准备报告标明是否选中原生片段；未构建扩展时保留 CuPy 融合，普通 `run()` 默认路径不变。原生链分派在配对短测中已显示小幅完整步收益；收益依赖算例和设备，继续作为实验功能。这还不是完整的原生 NPT 循环：力计算、邻居、sampling 和回调继续走现有流程。原子动能仍在每个子步使用原有 CuPy 求和；自定义链实现保留 Python 分派。已安装但无法加载的扩展会报告构建/导入错误，不会静默回退。
+
+未初始化的模拟会先执行原有初始化器和初始化回调。除此之外，准备过程不推进时间、不修改物理状态、不提交偏置历史；内核预热使用独立临时数组。返回字典包含 `prepare_seconds`、`optimized` 和 `fallbacks`；回退说明表示该片段不支持优化，不代表跳过物理检查。短轨迹的收益可能不足以抵消准备成本。支持的计划会报告 `Generated fixed operator call sequence`：消除逐节点解释及空请求作用域，保留带检查的 Python 回调边界；超长计划继续解释执行。
+
+准备模式冻结算子顺序、时间系数、时间步长、提供者路由、回调身份、特化配置及状态数组布局。修改这些结构后必须重新 `prepare()`，否则旧计划会报错。坐标、动量、晶胞、力和支持的温压目标值仍为运行时输入，原位几何修改仍接受精确检查。公开 `run()` 在入口检查结构，单独 `step()` 每次检查，不透明回调边界再次检查；测速应优先使用 `run(nsteps)`。
+
+自定义算子、ensemble 覆盖、剪切控压和不支持的数组保留必要的通用执行。首个融合片段要求内置 NEP/EMT 提供者，可外包内置采样桥；任意 Python 力提供者仍作为带检查的边界。安全检查和采样提交顺序不变。计划不写入 checkpoint：恢复到新模拟后再次调用 `prepare()`。此功能默认关闭，不是任意 Python 自动 JIT，也不保证原生性能。
+
 
 ## 加速 HotPP 简明教程
 
@@ -172,13 +182,22 @@ neighbors = SharedNeighborList.bind({"nep": nep, "hotpp": hotpp}, skin=0.3)
 
 服务按最大 cutoff 加 skin 建立完整候选表，同一构型只刷新一次几何，再在 GPU
 按各 cutoff 和 full／half 要求筛选；相同需求复用视图及 CSR 转换。
-筛选复用主表距离，只压缩一次掩码；NEP 直接读取 CSR，避免重复查询及逐步容量下载。
+筛选复用主表距离，只压缩一次掩码。重新编译 NEP 动态库后，会直接消费候选 CSR，
+整数周期像和行起点保持到下次重建，由 NEP 按原生物理 cutoff 筛选。
+只有 NEP 的查询不再逐步生成筛选 CSR 和笛卡尔偏移，其他消费者的视图按需生成；旧库仍兼容。
+Verlet 默认变盒策略现为 `"lammps"`：用盒子角点移动量扣减可用 skin，再检查原子位移。
+NEP 自动创建的邻居表和 `SharedNeighborList` 均采用这个默认值。需要旧仿射策略时，
+使用 `VerletCudaNeighborList(..., cell_policy="deformation")`，或在
+`SharedNeighborList.bind(components, cell_policy="deformation")` 中显式指定。
+小盒子多周期像或混合 PBC 在变盒时仍采用仿射安全界。这里采用的是 LAMMPS 重建规则，
+CUDA cell-list 搜索及显式周期像接口仍为 PyDyn 实现，并非移植整个 LAMMPS 邻居模块。
 “一次”指同一构型共享，整个轨迹仍按 Verlet 安全条件重建。变盒、坐标包裹、PBC、
 原子数／顺序和元素变化均须校验。返回数组按只读约定使用，每个轨迹独占服务；
 sampling 自身的几何和容量限制仍保留，不能静默截断或合并不同周期像。
 
-当前 PyDyn Verlet 仍会在每次几何刷新时读取小型盒子／PBC 到主机，用于验证和
-形变安全界；NEP 外部求值入口本身不再需要主机盒子。筛选、快照及原生格式转换
+PyDyn Verlet 仅在盒子改变时读取到主机，用于验证和形变安全界；GPU 上的 PBC
+仍须下载。精确 GPU 缓存比较与合并的邻居安全检查仍检测原位修改。
+NEP 外部求值入口本身不再需要主机盒子。筛选、快照及原生格式转换
 仍有开销，共享不保证比 GPUMD 更快。cutoff 相差很大时最大候选表会占更多内存，
 应以实际任务短跑决定统一共享还是分组共享。
 
@@ -689,3 +708,185 @@ PyDyn 内部保持一套统一的单位约定，并在边界处进行转换。
   2D 薄层，只能使用 `x`、`y` 等面内分量，并可选择使用 `xy`。
 - 以不同的恒温器或恒压器配置复用 `State` 可能引发 `ValueError`。
   在开始物理设置不同的模拟之前，请移除或重新创建相应的模拟状态扩展。
+
+
+## 原生 pyGAS 采样（sampling 分支）
+
+在匹配的 Python 3.10+ CUDA 环境中运行 `pip install -e ".[sampling,cuda12]"`。
+本分支内置 pyGAS main，来源提交记录在 `pydyn/sampling/upstream.json`，无需兄弟仓库。
+基础包保持轻量；导入 CV/模型时才加载 Torch。
+
+通过 `pydyn.sampling.base` 使用上游的 CV、偏置和 procedure API。
+`PyGASForceModel` 可以接收 Python `torch.nn.Module`、`.pt`、`.pt2` 或 manifest。
+Python 模型会被独立复制、转换为 FP64，并在内存中 script，无须手工导出中间文件。
+需要部署时调用 `pydyn.sampling.base.artifact.export_model_bundle`。
+`.pt2` 严格检查 Torch/CUDA/C++ ABI、设备和尺寸范围；失败不会自动回退 `.pt`。
+
+```python
+from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator
+from pydyn.forces.evaluator import ForceEvaluator
+from pydyn.dynamics import Simulation, VelocityVerlet
+from pydyn.neighbors.cuda_neighbor import CudaNeighborList
+
+config = SamplingConfig(mode="static", atomic_numbers=tuple(map(int, atoms.numbers)),
+                        cv_size=1, neighbor_rc=cutoff, max_neighbors=capacity)
+bias = PyGASForceModel(cv_bias_model, config,
+                      CudaNeighborList(len(atoms), capacity, cutoff), log_dir=log_dir)
+evaluator = BiasedForceEvaluator(ForceEvaluator.from_model(physical_model), bias)
+sim = Simulation(state, context, dt_ps, initializers,
+                 VelocityVerlet(evaluator), hooks=[bias])
+sim.run(steps)
+```
+
+完整命令行示例为 `examples/nep_sampling.py`：NEP 势与用户定义的平均有向邻居距离 umbrella。
+显式提供 structure/model/library/output、center（Å）、stiffness（eV/Å²）、cutoff（Å）、
+temperature（K）、dt（ps）、max-neighbors 和 steps。这个工程 CV 带硬邻居截断，
+不是通用生产 CV。物理势与偏置的 E/F/维里相加，全部力消费者必须共用上述 evaluator。
+
+示例默认 `--neighbor-mode shared`。从 `pydyn.neighbors` 导入 `SharedNeighborList`，
+在初始化前调用 `SharedNeighborList.bind({"nep": physical_model, "sampling": bias}, skin=0.3)`，
+即可共享最大截断的候选近邻图。使用 `--neighbor-mode pydyn` 或 `gpumd` 对照独立搜索。
+各组件的几何和容量检查仍然保留。
+内置采样视图由共享服务集中执行这些检查。排查近邻差异时，可为 `PyGASForceModel`
+设置 `debug_neighbor_checks=True`，启用适配器和 runtime 的严格输入检查路径。
+
+支持 cvonly/static/metad/wtmetad/opes，以及标准 NVE、Nose-Hoover/Berendsen NVT、
+MTTK NPT。MetaD/WTMetaD 必须显式给出 deposit_interval；OPES 的 pace 等参数由模型定义。
+要求全 PBC、CUDA FP64 几何、右手晶胞，各晶胞高度严格大于两倍偏置截断；约束仅支持
+移除质心动量。旧 `CudaNeighborList` 使用 FP32；共享 PyDyn Verlet 几何使用 FP64，
+原生 NEP 仍保留自身的混合精度，不能声称全流程 FP64。
+本适配层不支持 optimized Verlet、spin、嵌入 MC、随机重启、多 walker 或原生 FFS/path 停止；
+上游的 monitor 构造/导出及 GPUMD FFS/path 工作流仍由内置工具提供。
+
+使用 `pydyn.sampling` 的 `save_checkpoint(sim, bias, path, physical_id=...)` 与
+`load_checkpoint`。physical_id 应标识实际势和参数，推荐 SHA256。用全新对象、
+`initializer=[]` 和相同配置恢复。检查点配对保存 MD、恒温/恒压扩展、已提交历史与当前力包。
+每个 restart segment 使用新日志目录。`GASCVlog.txt` 保留 bias/CV/mean-force 列，
+对应完整步号位于 `GASCVsteps.txt`；单独高斯日志不是完整重启。
+
+`pydyn-sampling gui`（或 `python -m pydyn.sampling gui`）启动内置图编辑器，
+同一 CLI 提供 `reweight`、`opes-reweight`、`opes-flooding`。
+图编辑器负责构建和导出模型，PyDyn 执行使用上述 Python API。
+显式指定 workspace/output，将运行产物放在忽略的 `workspace/<task>/`。
+仓库 agent 技能位于 `agents/skills`：原生 MD 使用 `pydyn-sampling`，模型/导出/分析
+使用 `pygas-workflow`，GPUMD 部署使用 `gpumd-gpu-sampling-wsl`；脚本和模板已使用内置命名空间。
+
+### 采样邻居配对短测
+
+在 GPU 计算节点、源码仓库根目录运行 `python -m tools.benchmark_sampling_pairs --help`。工具在独立进程中比较当前候选图直出 pairs 与冻结的旧过滤路径，不增加生产邻居模式选项。显式提供结构、NEP 势和动态库、CV 产物以及包含 `SamplingConfig` 字段的 JSON 文件。元素顺序由结构确定，若配置包含 `atomic_numbers` 则必须一致。工程替代夹具可用 `--gan-repeat 3 --umbrella 2.0 0.2` 代替 `--structure` 和 `--cv-model`，要求支持 Ga/N 的势、static 模式和单个 CV，不能据此复现生产任务性能。
+
+使用 `--comparison geometry` 可比较融合采样生命周期检查与冻结的 `512adb8` 实现，两条路径都使用候选 pairs。默认 `--comparison pairs` 仍比较旧过滤路径与候选 pairs。报告标明比较类型，几何诊断分别记录精确坐标/晶胞检查和快照复制的耗时。
+
+```bash
+python -m tools.benchmark_sampling_pairs --structure structure.xyz --model nep.txt --library build/nep/libpydyn_nep.so --cv-model bias.pt --sampling-config sampling.json --temperature 300 --dt 0.001 --ensemble npt --t-tau 0.1 --p-tau 1.0 --pressure 0 --skin 0.3 --output benchmarks/pairs-comparison
+```
+
+时间及阻尼常数单位为 ps，压力为 GPa，温度为 K，skin/cutoff 为 Å。单 CV 静态模型的 `sampling.json` 示例为 `{"mode":"static","cv_size":1,"neighbor_rc":3.0,"max_neighbors":64,"log_interval":100}`，科学参数必须匹配实际模型。MetaD/WTMetaD 须提供 `deposit_interval` 和足以容纳预热及计时步沉积的 `history_capacity`；OPES 容量及模型参数也须匹配。初始动量按 `--seed` 和指定温度确定性生成并去除质心动量，不使用结构文件中的速度。
+
+默认预热 20 步、计时 200 步、五组配对重复，输出目录须不存在。默认不写采样日志；提供 `--write-logs` 后按配置的日志间隔输出。完整步验收使用无分项探针的区间墙钟时间；另起诊断运行记录包含/扣除子调用的阶段时间、候选 CSR 实际调用数、逐步 p95 和探针开销。诊断 p95 包含同步开销。显存字段区分采样到的设备用量、CuPy 池和 Torch 分配量，并非精确的单进程总峰值。原始报告、身份信息和 GPU 背景负载保存在忽略目录。该工具比较 PyDyn 的新旧路径，不测独立 GPUMD 的完整步性能。
+
+`Simulation.prepare(backend="device")` 显式启用实验性常驻后端；默认 `backend="auto"` 保持原准备路径。可选 `_native_device` 扩展链接当前 Python Torch 环境的 LibTorch：构建 `pydyn/dynamics/native` 时设置 `-DPYDYN_WITH_TORCH=ON`、当前 `Python_EXECUTABLE` 和目标 `CUDA_ARCHES`，并重建提供候选 ABI v1 的 NEP 桥接库。缺少可选扩展会报告回退，已安装但不兼容的二进制明确报错。准备报告区分 `resident`、`hybrid` 和 `fallback`，列出原生片段、Python/回读边界、缓冲区及准备成本。
+
+原生循环支持标准法向 MTTK NPT、连续 FP64 状态、全三维 PBC、共享邻居，以及 static 模式下原始 pyGAS `pairs_v1` TorchScript 产物，CV 维数由配置指定。直接加载 GPUMD 使用的同一个原始 `.pt`，不需要重新导出、转换成 masked 模型或修改 pyGAS 上游。PyDyn 用 DLPack 持有坐标和晶胞视图，C++ 回读有效边数后建立 pairs 的零复制切片，调用模型原有前向和自动求导，不替换 CV、偏置或 virial 公式。动态模型段不捕获 CUDA Graph。仍限定于已核验的 CuPy 13.6 BLAS/LU 配置；沉积模式、非 TorchScript 编译产物、旧 masked 产物及不支持的配置保留明确的 Python 路径。MD 后端已移除 umbrella 专用内核和模型识别。比较引擎应使用同一原始模型文件和匹配的 LibTorch，分别报告模型执行、输入交接与 MD 耗时。
+
+设备模式下 `sim.state` 身份不变，数组是后端存储的实时视图；历史须使用 `.copy()` 或 `State.copy()` 保存。准备、重新准备及 `prepare(False)` 可能重新绑定数组，此前保存的裸数组引用不保证代表当前状态。公开返回、回调和 checkpoint 边界通过流依赖暴露有效状态，支持此时的原位数值修改。同布局替换数组在下次进入时导入并重新绑定；正常连续运行不逐步导入状态。形状、dtype、设备、种类、PBC、算子结构或冻结的模型配置变化要求重新准备。不支持其他线程或流并发修改。历史结果与 checkpoint 仍独立持有存储。
+
+常量和线性温压调度在原生循环内解析。温度斜坡保持时间零参考温度对应的链质量，各子步使用当前目标温度。`attach` 注册的回调和已识别的内置 observer 按间隔返回 Python，旧未知 observer 保留逐步 Python 边界；日志及回调保持先提交再观察的顺序。片段失败后锁定轨迹，不重放参考步骤。`prepare(False)` 发布并分离状态后清除计划。checkpoint 不保存图、指针或工作区，须用同一模型产物恢复并重新准备。该模式保持显式实验定位，吞吐收益以完整步实测为准。
+
+报告中的 `buffer_bytes` 仅统计常驻 CuPy 存储及 CuPy 捕获池，不含 Torch 图池、候选图、NEP 或驱动分配；峰值显存须独立测量。
+
+原生循环短测工具 `tools.benchmark_native_execution` 支持 `--stepwise` 和 `--observer-interval N`，分别测量逐步公开入口与内置标量历史 observer 的交接成本。固定容量屏蔽可能增加模型计算及显存，即使减少提交也不保证提高吞吐。
+
+### 可组合的逐原子 CUDA 编译
+
+`Simulation.prepare()` 会根据 `ensemble.op_list` 将受支持的算子转换为 FP64 CUDA 片段。算子顺序和时间系数仍由 `op_list` 决定，不要求指定系综名称或固定积分序列。基础类的原始 `PositionOp` 和受支持的 `MomentumOp` 可参与融合。自定义逐分量计算通过同一份描述生成独立或融合内核：
+
+```python
+from pydyn.dynamics.compiler import PointwiseOp, PointwiseProgram, Store, field, timestep, exp
+
+damping = PointwiseOp(PointwiseProgram((
+    Store("p", field("p") * exp(-0.2 * timestep())),
+)), label="Example damping")
+# 按需要的时间系数把 damping 加入 ensemble.op_list。
+report = sim.prepare()
+for region in report["operator_compilation"]:
+    print(region["operator_indices"], region["kind"], region["reason"])
+```
+
+该阻尼表达式仅演示组合，不代表平衡系综恒温器。`field("r")`、`field("p")` 表示当前笛卡尔分量，`field("m")` 表示其所属原子的质量。Store 按顺序执行，可修改 `r` 或 `p`；表达式支持四则运算、`exp`、`expm1`、`sqrt` 和显式 `fma`，不支持跨原子访问或任意 Python 自动追踪。程序描述不可变；替换程序或修改算子结构后须重新准备。独立执行 `PointwiseOp` 要求当前设备上连续、无存储重叠的 FP64 CuPy 数组。
+
+准备报告给出生成的 CUDA 源码、哈希和分段原因。求力、几何通知、不支持的算子及代码规模上限会形成边界。归约、NEP、原始 pyGAS 模型和 Python 回调保留现有执行路径。这些逐原子片段使用准备后分派器；显式选择设备后端时，受支持的 NPT 组合可转换为下述原生算子程序。覆盖率或内核数量本身不代表完整步加速。`prepare(False)` 清除准备计划。可运行的独立／融合对照见 [operator-compiler/run.py](../examples/dynamics/operator-compiler/run.py)。
+
+### 从算子列表编译原生 NPT 程序
+
+`prepare(backend="device")` 现在可将受支持的法向 MTTK NPT 算子从 `ensemble.op_list` 转为有序原生指令表。标准十个算子全部覆盖：压力链、恒温链、压力驱动、动量、位置和晶胞更新。编译器保留每项时间系数，插入明确的求力及几何通知边界，动量与位置使用独立原生指令，额外合并未确认完整步收益，已清理。链和压力驱动使用捕获的归约及已有数值内核，整步并未合成一个大核。
+
+原生循环按指令表执行，不再依赖固定算子下标。因此，将动量、位置或压力驱动拆成多个子步、修改系数、改变恒温算子的数量，在每项都满足支持条件时仍可原生执行。重排定义的是用户自己的积分方案，编译器不保证其物理适用性。准备后再修改结构须重新准备。`report["operator_compilation"]` 给出原始下标、指令类型和子步长。仅跨越明确保持已知提供者几何输入的算子合并求力请求；实际力结果复用仍检查精确几何。
+
+该执行 IR 支持已识别的内置法向 NPT 原语、连续 FP64 存储、共享邻居 NEP 接口和原始静态 `pairs_v1` pyGAS 产物。未知算子、覆盖方法／配置、剪切、自定义 hook 及不支持的模型模式保留明确回退；自定义 observer 保留 Python 交接。它不是任意 Python/CUDA 自动转换器。checkpoint 保存物理及模型状态，不保存指令表或图指针。默认 `auto` 后端仍走局部准备路径。
+
+转换器本身读取算子元数据，但原始 pyGAS 适配器仍检查内置系综类型：组合列表时应使用受支持的内置 NPT 容器。普通 `Ensemble` 仍在采样初始化阶段被拒绝。
+
+### 将自定义逐原子算子接入原生 NPT
+
+显式 `PointwiseOp` 现在可以直接插入内置 NPT 的 `op_list`，并由 `prepare(backend="device")` 编译为原生指令节点。例如，在组装好的 `sim` 上：
+
+```python
+from pydyn.dynamics.compiler import PointwiseOp, PointwiseProgram, Store, field, timestep, exp
+
+op = PointwiseOp(PointwiseProgram((
+    Store("p", field("p") * exp(-0.1 * timestep())),
+)), label="Example damping")
+sim.ensemble.op_list.insert(4, (op, 0.3))
+report = sim.prepare(backend="device")
+print(report["execution_type"], report["fallbacks"])
+sim.run(100)
+```
+
+阻尼仅演示自定义组合，不是平衡系综恒温器。只有显式、不可变、纯状态逐分量表达式进入原生路径；不能读取任意 Python 状态、调用提供者或跨原子归约。每个节点保留自己的子步长及顺序写入语义，不重新引入跨动量／位置的额外融合。报告中的 `pointwise` 节点给出源码、哈希与读写字段。
+
+写 `r` 会在原时点使几何结果失效；仅写 `p` 不增加无关求力。最后一次几何变化之后仍须存在原列表中的求力节点，否则整段明确回退，不为优化额外插入物理求值。结构、程序、元数据和布局修改均需重新准备；同布局数组替换与原位修改遵守常驻状态边界契约。原始 pyGAS 模型、NEP及其检查保持原样。扩展需重编译到指令ABI 4，默认auto路径不变。
+
+### 普通原子 MD 的原生执行
+
+`prepare(backend="device")` 也支持内置 `VelocityVerlet`、`NVTNoseHoover` 和 `NVTBerendsen` 的算子列表及受支持的拆分、重排组合。它们与 NPT 共用原生指令循环，使用共享邻居 NEP，可选原始静态 `pairs_v1` pyGAS；NVE/NVT 无需压力链扩展。常量及线性温度调度仍是运行时输入。`auto` 不变，不支持或自定义实现保留原路径。可选设备扩展需重编译至指令 ABI 4。
+
+准备报告区分连续常驻执行与含 Python 交接的路径。普通 MD 保留精确几何检查、独立物理力／偏置力、回调顺序及 sampling 跨模式 checkpoint。公开边界上的同布局数组替换会导入后端存储；替换 State 扩展对象需要重新准备。
+
+### 自旋算子计划
+
+`TSPINNVE`、`TSPINNVT`、`SpinLLG`、`SpinNVTNoseHoover` 及法向 `SpinMTTKNPT` 可使用 `prepare(backend="device")`，通过原生数值节点执行，并在提供者／RNG 处明确交回 Python。报告标记为 `hybrid`，逐算子列出节点和交接原因；整步完成后的回调仍由原驱动按原顺序执行。本模式不扩展 pyGAS 的自旋采样支持域。
+
+计划有效期间活动自旋掩码／自由度须固定。自旋数值、动量和有效惯量可在公开边界修改；布局、算子／配置或扩展对象变化须重新准备。SIB 保留两次磁力请求、一次共享噪声及独立预测态。执行计划不是 checkpoint，本轮未引入通用随机自旋续算格式。该模式仍显式、实验性启用；原生节点覆盖不等于完整步加速。
+
+自旋测速明确区分夹具：`benchmark_layered_spin --fixture bulk32` 使用 32 位点验证体系，`--fixture pair` 使用双位点体系，限制 Heisenberg 参考提供者昂贵的逐轴去重比较开销。每组两条路径的夹具和参数完全相同，小夹具结果不能外推大体系吞吐。Canonical spin 的跨模式状态恢复使用独立持有的 `State.copy()` 快照验证，不新增磁盘 checkpoint 格式。
+
+### 注册自定义算子与局部 Python 交接
+
+`pydyn.dynamics.compiler.register_pointwise(MyOperator, program)` 将一个精确算子类注册为静态、仅访问状态的 `PointwiseProgram`。类须声明 `planning_mode="read_then_write"`，`modifies` 与程序写集合一致，属性请求与扩展请求为空。注册者保证原 `apply()` 对所有实例与 IR 等价；当前不支持从可变实例参数生成代码，含参数算子可直接构造独立的 `PointwiseOp`。子类不继承注册，覆盖方法或元数据回退，重新注册使已有准备计划失效。注册不接受 CUDA/Python 源码字符串。
+
+设备混合计划中的未知算子现在保留为局部 Python 节点，其前后受支持节点继续原生执行。未知节点阻断属性预取，调用前后对提供者执行完整结果失效，保留原时间系数、几何通知和数组替换导入；校验成功后才继续下一条指令。中途异常锁定轨迹，不允许清除计划后重放。自定义整步方法、被采样适配器拒绝的配置以及全列表均不可编译时仍保留原路径。此功能不代表任意 Python 自动编译，也不保证混合执行更快。
+
+用 `format_execution_plan(sim.prepare(backend="device"))` 查看原生／Python 节点、回退原因、提供者路由、指令区间与图提交数。指令区间右端不包含在内；图提交数不是 CUDA 核数量，也不是测速。连续 NEP 路径与混合路径使用同一个逐原子注册定义，原生复杂归约与自旋适配仍由内置实现维护。本轮不恢复此前没有收益的跨节点融合。
+
+```python
+from pydyn.dynamics.ensembles.base import Operator
+from pydyn.dynamics.compiler import (
+    PointwiseProgram, Store, field, register_pointwise, format_execution_plan,
+)
+
+class ScaleMomentum(Operator):
+    planning_mode = "read_then_write"
+    modifies = ("p",)
+
+    def apply(self, state, context, dt):
+        state.p *= 0.99
+
+register_pointwise(
+    ScaleMomentum,
+    PointwiseProgram((Store("p", field("p") * 0.99),)),
+)
+# Insert explicitly at the desired position in your simulation's op_list.
+sim.ensemble.op_list.insert(1, (ScaleMomentum(), 1.0))
+print(format_execution_plan(sim.prepare(backend="device")))
+```

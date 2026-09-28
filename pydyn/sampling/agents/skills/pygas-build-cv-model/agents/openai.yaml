@@ -1,0 +1,4 @@
+interface:
+  display_name: "Build pyGAS CV Model"
+  short_description: "Build zero-bias CV dual artifacts"
+  default_prompt: "Use $pygas-build-cv-model to build and test a zero-bias CV-only model."

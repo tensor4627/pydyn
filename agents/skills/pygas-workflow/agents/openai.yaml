@@ -1,0 +1,4 @@
+interface:
+  display_name: "pyGAS Workflow Router"
+  short_description: "Route complete dual-backend pyGAS workflows"
+  default_prompt: "Use $pygas-workflow to plan and execute this pyGAS sampling task end to end."

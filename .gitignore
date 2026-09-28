@@ -1,4 +1,6 @@
 # User defined
+/workspace/
+/pydyn/sampling/workspace/
 test/
 .vscode
 .vs
@@ -141,3 +143,7 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# Notebook-local inputs and generated runs
+/examples/notebooks/inputs/
+/examples/notebooks/workspace/

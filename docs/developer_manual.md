@@ -1,18 +1,34 @@
 # PyDyn Developer Manual
 
+[Operator compilation, fusion and adapter development](#operator-compilation-fusion-and-adapter-development)
+
+## Explicit callback schedules
+
+`Simulation.attach(callback, interval)` wraps `callback(sim)` in `CallbackObserver`. `scheduled_interval` and `due_observers` in `pydyn.observers` are the common scheduling authority for generic/prepared drivers and native chunk boundaries. Only exact supported observer implementations have skippable schedules; unknown objects and overridden dispatch keep their per-step semantics. Recognizing the schedule never makes the callback trusted: prepared structure checks and resident state publication still follow each invocation. The structural signature includes callback registration, interval, wrapped callable identity and dispatch implementation; arbitrary mutable closure contents remain runtime data. Preserve total-step scheduling, registration order, no implicit step-zero event, commit-before-observe and failure locking. Do not change the numerical kernels to implement frontend scheduling. See the [frontend reference](python_frontend_zh.md) and notebook for public behavior.
+
+
+## Prepared dynamics execution
+
+Prepared sequences of at most 128 nodes/requests now lower to a fixed Python call sequence built from numeric binding names, never user-provided source text. Bound request methods retain nested context-manager lifetimes; nodes without requests create no `ExitStack`. Hook trust decisions are made during preparation, while opaque callbacks still validate structure after returning. Large sequences retain the interpreter. The normal-only NPT fragment prepares static axis/count/time arguments once and checks all current arrays and returned forces once before launch; no device-array pointers, geometry validity or force validity are cached. `tools/_prepared_runtime_reference.py` and `_prepared_fusion_reference.py` freeze the earlier interpreter/fragment for paired benchmarking. Count Python calls separately from throughput timing; generated Python calls are still Python, not a native MD loop.
+
+The optional `_native_npt` extension owns only static normal-axis/count/time metadata and Python allocator/type references. Each call obtains and checks current plain contiguous FP64 CuPy arrays and device before allocating independent outputs; no device pointers or coefficients survive calls. One CUDA launch per affine fragment computes ordered coefficients in block shared memory and then updates owned arrays with FMA contraction disabled. Cell and position results publish at their original separate geometry-notification boundaries; forces are requested in existing scopes and unsupported returned storage reuses that packet in the CuPy fallback. Kernels follow the current CuPy stream. Warmup uses separate dummy states, launch errors propagate to ordinary trajectory failure handling, and the executor never enters a checkpoint. Standard sequence/configuration/provider checks gate selection; physical force kernels remain outside this prototype. `tools._native_execution_reference.native_path(False)` disables native selection only in test tooling. `python -m tools.benchmark_native_execution` compares separately requested generic/CuPy/affine-only/native routes using supplied velocities and records actual native launch counts; collect fresh-process paired repeats and keep `--profile`/`--diagnostic` runs separate from unprobed timing.
+
+The optional native chain executor binds fourth-order substep times during preparation. The barostat executes the complete recurrence in one current-stream CUDA launch; the atomic thermostat dispatches its substeps from C++, recomputes kinetic terms from current momenta, and calls the original CuPy sum for each substep. Kinetic `pow(p, 2.0)` is compiled separately with default CuPy-compatible FMA flags; chain recurrences disable FMA. Scratch is owned per call, and all current arrays are checked before writing. Original validation, dynamic targets/DOF, dummy endpoints and in-place chain ownership remain unchanged. Overridden chain helper methods fall back and become opaque boundaries; changing them or fourth-order weights invalidates a prepared plan. Warmup touches dummy state only. `tools._native_chains_reference.chain_path(False)` disables chain selection during preparation for an affine-only benchmark baseline; native chain counters verify actual execution independently of binary presence. The auto backend is not a complete C++ simulation loop, and reduced Python dispatch alone is not evidence of throughput improvement.
+
+Prepared native thermostat loops may combine momentum scaling with generation of the next substep's kinetic terms. Round and publish each updated FP64 momentum before `pow(p, 2.0)/m`; retain one unchanged CuPy sum per substep and fresh scratch per call. The final substep only scales. No kinetic energy is carried analytically between substeps. The cell-drive kernel may add physical and kinetic virial per element before component extraction, removing the temporary total tensor. Built-in component extraction is deferred until fallback; custom component callbacks retain their original order. Unsupported storage retains the ordinary expressions.
+
+`Simulation.prepare()` builds an instance-owned plan through `pydyn.dynamics._execution`; `compile_force_plan` still only expands property requests and never certifies cache validity. Prepared nodes bind operator dispatch, existing request scopes and geometry notifications. Public run entry, direct step entry and opaque callback boundaries validate structural signatures; unsupported ensemble overrides invoke their original step method. Scalar targets and array contents remain live inputs. No persistent pointers or compiled plan state enter checkpoints.
+
+Normal-only built-in MTTK NPT may lower the first adjacent momentum/position pair into `pydyn.dynamics._npt_fusion`. One coefficient kernel and one flow kernel preserve the original half/full time coefficients, unit conversions, ordered MTK correction and FP64 arithmetic with FMA contraction disabled. Outputs own their storage. Force layout fallback uses `MomentumOp._apply_forces` with the packet already obtained, avoiding another force evaluation. Other force providers and unknown hooks remain barriers. Warmup uses scratch states only. Dynamic neighbor preparation, provider snapshots, chain evolution and bias commit remain independent.
+
+Validate prepared/generic trajectories and deposited-history cross-mode restoration at existing tolerances. Benchmark generic, prepared dispatch only and fused preparation with fresh identical initial states; disable fusion only through tooling patches. Record preparation cost separately from uninstrumented complete-step measurements and do not infer throughput gains from an isolated fragment or a median shift within dispersion. This first implementation remains explicit and experimental.
+
+
 English | [中文](developer_manual_zh.md)
 
 This manual describes the architecture and extension conventions for PyDyn.
 It is written for contributors adding force models, ensembles, state
 extensions, minimizers, observers, or examples.
-
-## Prepared and resident execution contracts
-
-`pydyn.dynamics._execution` freezes operator structure and routing in an instance-local plan. Public run/direct-step entry and opaque callbacks revalidate structure; numeric arrays and thermodynamic targets remain live. Generated call sequences bind only internal numeric names and retain request scopes, operation order, geometry notifications and exception unwinding. Native pointwise lowering accepts immutable supported programs, never arbitrary user source text. Unknown operators become explicit Python boundaries with provider invalidation and checked cursor acknowledgment; failed partial steps lock the trajectory.
-
-The optional resident backend owns device state buffers, performs independent warmup, and captures only supported built-in graph nodes. Plain providers must remain eligible without importing `pydyn.sampling` or Torch merely for eligibility checks. The shared NEP candidate adapter requires full 3D periodicity and versioned ABI; unsupported providers retain checked Python requests. Native reports distinguish actual executed regions, hybrid boundaries and fallback, and graph submissions must not be described as CUDA kernel counts. Checkpoint restoration creates a new plan rather than restoring graph pointers. Verify ordinary and native complete steps, continuation and provider cache behavior separately.
-
-For `_native_npt`, build with `PYDYN_BUILD_NATIVE_NPT=1` and a GPU-specific `CUDA_ARCHES`. `_native_device` is an additional optional CMake build with `PYDYN_WITH_TORCH=ON`; use the active Python/Torch toolchain and a fresh build directory after source changes. Binaries and benchmark results stay untracked. Default installation does not require the sampling package.
 
 ## Native NEP backend
 
@@ -79,6 +95,15 @@ overflow is rejected. Floating-point accumulation order can differ from GPUMD.
 The Python candidate cutoff has a small outward FP32 guard; native filtering
 retains the model cutoff. Keep separate periodic images, including self images.
 
+The optional `pydyn_nep_compute_candidates` ABI replaces Cartesian offsets with
+int64 image triples and a device FP64 row-major cell. Exact built-in Verlet lists
+and shared views use this route when available; older libraries and arbitrary
+providers retain the filtered-offset route. Candidate CSR rows and integer images
+persist until topology rebuild. The native packer computes current image offsets
+with the same non-FMA FP64 arithmetic, then applies the original FP32 type-dependent
+radial/angular cutoffs. It must filter the entire candidate graph (including skin
+and larger shared requests); candidate capacity remains a safe allocation bound.
+
 `SharedNeighborList.bind` gathers every explicit `NeighborRequest` before
 attaching views and rejects unsupported or already-running components. A
 trajectory-local master Verlet graph uses max cutoff plus skin. Exact geometry
@@ -97,6 +122,9 @@ identical geometry. Box changes revalidate cell constraints without requiring a
 topology rebuild. Host box validation/transfer remains. Unknown providers retain
 independent checks; a method name or user-provided trust flag is insufficient.
 
+Filtered geometry is materialized lazily: a NEP-only candidate query never builds
+Cartesian offsets, selection masks or filtered CSR. Other consumers still get
+their requested exact-cutoff views from the same validated graph.
 The built-in NEP shared path obtains CSR in one service query; arbitrary external
 providers retain bounds/type validation. Sorted centers provide row boundaries
 directly by GPU search. CSR capacity is the master candidate maximum recorded at
@@ -105,8 +133,34 @@ no per-step capacity scalar download is required. Empty rows and neighbors
 crossing a cutoff during Verlet reuse must preserve this bound. Exact geometry
 matching remains at consumer boundaries to detect unannounced in-place edits.
 
-The external NEP call never needs a host box; the current PyDyn Verlet service
-still downloads box/PBC for validation and deformation bounds. Do not describe
+Geometry-only snapshots fuse exact FP64 coordinates, integer species and cell
+comparison into one scan/reduction, retaining exact parameter/PBC/type checks.
+Unsupported layouts use the general comparator; no approximate matching or
+mutation-token assumption is allowed. Neighbor validation separately fuses
+finite geometry, species, unchanged-cell displacement and cell-change flags into
+one scan/status read.
+The default `cell_policy="lammps"` uses a corner-motion skin budget on fully
+periodic cells whose reference and current perpendicular heights strictly exceed
+twice the candidate radius. For axis-aligned boxes the fixed zero origin makes
+the lo-corner motion zero; use the hi-corner displacement. For general cells use
+the sum of the two largest of the eight corner displacements. Clamp the remaining
+skin at zero and rebuild at/above the guarded half-skin threshold. This implements
+the rule described by LAMMPS `Neighbor::check_distance`, with PyDyn's conservative
+roundoff guard and optional out-of-schedule safety checks.
+
+Retain build-time atom windings and compare motion after subtracting their
+current-minus-reference image offsets in a fused GPU scan. Do not rewrap each new
+position for the check: that could conceal whole-cell jumps. No periodic dimensions
+means only Cartesian atom motion matters. Small/multiple-image and mixed-PBC cells
+fall back to the affine bound; a single-cell corner bound must not be applied to
+arbitrary image multiplicities or unbounded nonperiodic fractional coordinates.
+`cell_policy="deformation"` selects the former affine rule everywhere, and
+`"rebuild"` rebuilds on every cell change. Shared services forward the selected
+policy to their master. All policies use the same search, canonical image ordering,
+exact snapshots and native NEP candidate ABI.
+The external NEP call never needs a host box; the PyDyn Verlet service downloads
+the box only when changed, for validation and deformation bounds. Host PBC is
+read directly; device PBC still requires a download. Do not describe
 the complete route as free of CPU transfers or synchronization. Search sharing
 does not imply faster total MD: filtering, snapshots, CSR/SoA conversion and
 explicit-image kernels must also be timed. Opaque backends need a real external
@@ -126,6 +180,59 @@ That command launches GPU work; run it deliberately, with background load
 recorded. Native parity tests validate the adapter rather than an independent
 NEP implementation. No performance result on an older driver establishes the
 timing of a changed upstream driver.
+
+### NPT + sampling performance work
+
+The baseline below was recorded against `6d1a464`; implementation status is listed separately. User-reported RTX 5090 timings for complete NPT + sampling steps
+are 13.195 ms for PyDyn Shared and approximately 6.147 ms for native
+GPUMD/GPU-Sampling. These measurements have not been independently reproduced.
+The reported NEP, neighbor and cache/snapshot probes are 4.227, 2.036 and
+0.684 ms respectively; their nesting must be established before attributing or
+adding costs. The native complete-step timing uses a different probe setup.
+
+1. **Paired diagnostics are available.** `python -m tools.benchmark_sampling_pairs` runs independent new/old trajectories with matching inputs, alternating their order. Uninstrumented complete-step timing is separate from synchronized diagnostic runs. Diagnostics record inclusive/exclusive wall stages and count actual `pydyn_nep_compute_candidates` versus filtered-CSR calls; they fail if the candidate route is inactive. The report records library/model/source identities, repeat dispersion, diagnostic p95 and probe overhead. These are wall measurements, not isolated CUDA kernel durations. Memory sampling distinguishes device usage (including other processes), CuPy pool usage and Torch allocation peaks; it does not establish exact total per-process peak memory. Reproduce the original production workload before attributing its historical gap.
+2. **Candidate-to-sampling pairs are implemented.** `NeighborView.find_minimum_pairs` refreshes the shared candidate graph and applies the sampling cutoff directly. FP64 displacement and squared-distance arithmetic matches the ordinary filter, with FMA contraction disabled. A fused pass computes selection and minimum-image validity; stable compaction preserves the rebuild-time order and produces int64 pairs, with duplicate/capacity checks completed before publication (see item 16 for the row-local path). Capacity counts active sampling edges, not the larger master graph. Distinct images are never silently deduplicated. Only successful checked results enter the exact-geometry/request cache. Ordinary filtered views and Cartesian offsets remain lazy for other consumers. Geometry changes require new distance filtering even without a rebuild; public APIs and the sampling ABI are unchanged.
+3. **Sampling lifecycle comparisons are fused.** On contiguous FP64 arrays on the current CUDA device, the bias guard compares its owned coordinate/cell snapshots in one GPU scan/reduction and reads one host status. It still compares exact values on every invocation, including in-place edits; unsupported layouts retain the separate `array_equal` fallback. NaN remains unequal, and the check follows the current CuPy stream. Snapshot ownership and creation times are unchanged. `--comparison geometry` benchmarks this guard against the frozen `512adb8` separate checks while using candidate pairs for both trajectories; diagnostics include guard and snapshot-copy costs. Cross-provider snapshot reuse remains pending: it requires an explicit internal lifetime preserving cell/species/PBC and parameter invalidation, unknown-provider checks, rollback and restart safety. A step index alone is insufficient because NPT substeps change geometry.
+4. **Diagonal NPT affine flow is fused.** Built-in normal-only barostat configurations (isotropic, anisotropic or selected normal axes) use FP64 componentwise exponential evolution for positions, momenta and cell rows. The private dispatch derives diagonality from the configuration, not an approximate device-value check; shear components, custom configurations and unsupported dtypes retain `solve_linear_evolution` and its symmetric eigensolve. The fused kernels preserve the zero-rate `exprel` limit, negative substeps, MTK correction, current CuPy stream and independent output ownership. They do not change splitting, chain recurrence, force planning or checkpoint state. `tests/test_npt_linear_flow.py` compares scalar analytic solutions, the spectral reference, directional trajectories and fallbacks; real NEP sampling tests compare deposited-history trajectories and restarts at existing tolerances. The follow-up implementations in items 5–16 reduce candidate ordering, output validation, NPT coefficient preparation, exact comparison, atomic kinetic preparation, cell-momentum drive arithmetic, cell-bin preparation, bounded search capture, output stream handoff, static-work gradient postprocessing, stable bin-local ordering and row-local sampling compaction. Snapshot creation and cross-provider lifetime sharing are separate remaining investigations; evaluate further changes against independent uninstrumented full-step controls.
+
+5. **Candidate rebuild sorting is segmented by center.** The count/fill cell search already emits contiguous center rows. For maximum row lengths up to 1024, a block-local bitonic sort orders each fresh row by `(j,Sx,Sy,Sz)` with signed int64 images and retains all duplicate keys and distinct images. The resulting CSR boundaries are reused until rebuild. Longer rows keep the global lexicographic sort. This private in-place operation accepts only owned search outputs, never borrowed views; it does not alter search geometry, guards, skin, capacities, rebuild schedules or exact snapshot invalidation. `tools/_neighbor_sort_reference.py` retains the old global sort for independent paired trajectories, and `tests/test_candidate_sort.py` checks empty rows, block boundaries, large signed images, duplicate retention and fallback.
+
+6. **Sampling output bookkeeping avoids repeated host transfers.** For same-device plain CUDA tensors, contiguous FP64 outputs of at most 131072 elements are packed into at most 1 MiB of temporary storage and checked with one finite reduction. Larger or heterogeneous outputs retain individual reductions with batched scalar-flag readback. Failed packed checks recheck original tensors to locate the first invalid field. Required output shapes/dtypes/devices are still checked, CPU/mixed-device/subclass tensors retain serial validation, and the first failing field is reported in dictionary order. No validity is cached: both speculative evaluation and commit recheck mutable outputs. The adapter reuses its fixed virial permutation only on the same device and CUDA stream; converted virials still own their reordered storage. Histories, clones, transaction order and checkpoint content are unchanged. `tools/_sampling_outputs_reference.py` retains serial checks and per-call index creation for regression and complete-step benchmarks.
+
+7. **Normal-only NPT flow prepares axis coefficients directly.** Supported built-in configurations with contiguous FP64 operands compute three exponential/exprel pairs from box momentum and mass in one small kernel. A second kernel applies box, position or momentum evolution without constructing a rate matrix, velocity array or scaled-force array. Momentum retains the ordered normal-rate sum and the `active_count * N` MTK denominator, including inactive axes; source division/unit conversion precedes multiplication by timestep and exprel. Coefficients are fresh on every call, never reused across geometry/state updates. Shear/custom configurations, overridden rate builders and unsupported layouts retain the matrix/spectral paths. `tools/_npt_coefficients_reference.py` restores matrix preparation for paired trajectory and benchmark checks.
+
+8. **Exact geometry comparison reduces to a status flag.** Checked contiguous FP64 force-cache and sampling snapshots use a parallel block comparison and a per-call status scalar, avoiding a full boolean mask followed by a separate reduction. Floating equality remains numeric: NaN never matches and signed zeros match. Same-dtype integer species retain all bits; PBC, parameter, extension, dtype, shape and device checks stay at their existing boundaries. Unsupported storage retains generic comparison, and every call initializes its own flag on the current stream. `tools/_geometry_reduction_reference.py` retains the former mask reductions for paired validation.
+
+9. **Atomic thermostat preparation fuses elementwise kinetic terms.** Built-in NHC operators with supported contiguous FP64 arrays calculate `pow(p, 2.0)/m` in one elementwise kernel, retain the same CuPy sum, and perform the post-sum energy conversion inside the following chain kernel. Every fourth-order substep recomputes kinetic energy from current momenta; no value is carried between substeps. Chain weights, recurrence, dummy endpoint, scaling, validations and checkpoints remain unchanged. Custom operators, instance overrides and unsupported storage retain the original preparation. `tools/_thermostat_kinetic_reference.py` provides that preparation for paired validation.
+
+10. **Cell-momentum drive arithmetic is fused.** The checked built-in path retains the existing total/kinetic virial, static external-work gradient and dynamic-cell volume calculations. One small kernel then extracts normal or symmetric shear components, subtracts external work (or volume times a dynamic target), applies the ordered active-normal MTK correction and configured coupling, and updates cell momentum with FMA disabled. Static nonhydrostatic work is never replaced by instantaneous pressure. Unknown configurations, component/coupling overrides and unsupported arrays retain the original component arithmetic. Inputs remain borrowed read-only; only the existing cell momentum is updated. `tools/_npt_drive_reference.py` provides the unfused arithmetic for exact component tests and full-trajectory benchmarks.
+
+11. **Cell-bin preparation fuses winding and bin arithmetic.** The existing FP64 fractional-coordinate and Cartesian wrapping matrix products are retained. A checked kernel combines finite/range validation with integer winding generation, then a separate kernel preserves subtraction, scaling, floor, clipping and int64 cell-ID packing with FMA disabled. The bin kernel also counts internally generated, clipped IDs into a bounded int64 histogram, avoiding generic bincount range readbacks; arbitrary IDs retain generic validation. Invalid fractional coordinates still fail before a graph is published; status storage belongs to each call and the current stream. Fully periodic bounds are constant zero/one, so unused extrema need no device reduction/readback; mixed and nonperiodic cells retain actual extrema. Unsupported storage and bin ranges use the original array operations. Search distance arithmetic, periodic-image enumeration, sorting, cutoffs, skin and rebuild rules are unchanged; item 12 describes count-pass capture and conditional fill. `tools/_cell_prepare_reference.py` retains the original preparation for exact graph and trajectory comparisons.
+
+12. **Search captures a bounded row prefix during counting.** For 128–65,536 atoms, the count kernel retains up to 64 neighbor/image records per atom in at most 64 MiB of current-stream scratch while continuing to count every edge. Rows within capacity are packed directly into CSR in the original scan order; overflowing rows use the original exact fill search. Explicit images, FP64 cutoff arithmetic, signed int64 winding reconstruction, sorting and rebuild rules are unchanged. Smaller systems and larger scratch requirements retain two-pass search. `tools/_cell_capture_reference.py` freezes the prior two-pass builder for exact graph and trajectory checks. This trades temporary memory for avoiding repeated distance calculations; it does not introduce a neighbor-count limit.
+
+13. **Sampling output stream handoff is grouped.** After the existing Torch virial reorder, exact contiguous FP64 tensors on the current shared CUDA device establish one producer-to-consumer event dependency if the streams differ. Each output then transfers through its own DLPack capsule, retaining Torch storage ownership, borrowed bias/force aliases and independently owned reordered virial. Equal streams need no event. Tensor subclasses, alternate layouts/dtypes/devices and conjugate/negative views retain the generic per-tensor conversion. Model, finite-value and commit checks are unchanged; no host readiness token or unmanaged pointer is introduced. `tools/_output_handoff_reference.py` retains individual stream negotiation for controlled tests and benchmarks.
+
+14. **Static external-work gradient postprocessing is fused.** The checked contiguous FP64 path retains CuPy's original pivoted LU factorization, then combines determinant sign/log/exp postprocessing and the two 3×3 products in one current-stream kernel. It preserves singular status, the tensor external-work model, live pressure/sigma mutations and independent output ownership; zero target pressure never bypasses the calculation. Unknown LU signatures or result layouts, explicit linear-algebra error checking, custom work objects and unsupported storage retain the original expression. The frozen expression in `tools/_work_gradient_reference.py` supports matrix, nonhydrostatic/shear trajectory and deposited-history restart comparisons. Full-step paired timings, rather than the matrix microbenchmark, determine acceptance.
+
+15. **Cell contents use stable bin-local ordering.** Trusted internally generated IDs, counts and offsets first scatter atom indices into bins; a current-stream bitonic sort then restores ascending atom index within every bin. This produces the same order as the original stable global `argsort`, so candidate scan order and bounded-capture prefixes are unchanged. Scratch and output belong to the call. Bins exceeding 1024 entries or unsupported index ranges retain global sorting; empty tables return owned empty int32 storage. `tools/_cell_bin_reference.py` preserves the prior builder for exact graphs and independent trajectory comparisons. Arbitrary external CSR is not accepted by this private producer shortcut.
+
+16. **Minimum-image pairs compact by candidate CSR row.** The checked path scans each row in candidate order, packs selection bits and computes active counts while checking explicit-image MIC consistency, duplicates across warp chunks and active-row capacity. Only row counts undergo a prefix scan. The error word is outside that scan; total size and error status share one host read before allocating/publishing pairs. A second kernel emits int64 pairs in original order without a global selected-edge index array. FP64 distance arithmetic, exact geometry snapshots and per-request caches remain unchanged. Missing canonical CSR rows or unsupported storage retain candidate-mask compaction; unknown providers keep their independent checks. `tools/_pair_compaction_reference.py` freezes the previous method for tests and benchmarks.
+
+Performance acceptance remains per change: report stable component reductions separately from uninstrumented complete-step results. A lower complete-step median within between-run variation is not confirmed throughput improvement. Small status-read or scalar-dispatch microbenchmarks alone do not justify changing snapshot ownership or removing exact comparisons. Cross-provider snapshot lifetime reuse remains a separate investigation.
+
+Acceptance requires native E/F/full-virial parity at existing tolerances,
+independent ASE `(i,j,S)` neighbor checks, cutoff crossings, empty lists and
+capacity failures, cell/image modes and supported fallbacks, in-place edits,
+real CV/bias NPT execution, hill deposition and checkpoint continuation.
+For performance, compare uninstrumented steady-state complete steps using the
+same inputs, NEP/CV artifacts, device, cutoffs/skin, ensemble, timestep and output
+cadence. Record warmup and GPU background load; run at least five paired repeats
+and report median/p95, force evaluations, rebuilds, candidate/active edge counts,
+synchronizations and memory use. Use exclusive-stage profiling or a CUDA timeline
+for diagnosis and report probe overhead separately. Kernel-only or NEP-only
+gains do not establish complete-step gains. Keep machine-specific raw reports
+and artifact hashes in ignored output directories, not in maintained docs.
 
 ## Real HotPP integration checks
 
@@ -699,6 +806,332 @@ Before handing off a change:
 - Examples and docs link to the new workflow.
 - Targeted tests and full `python -m pytest -q` have been run in a CUDA/CuPy
   environment.
+
+
+## Sampling integration and source synchronization
+
+`pydyn.sampling.base`, `.entrypoints` and `.tools` are deterministic imports from
+pyGAS **main**, recorded with source and relocated SHA256 hashes in `upstream.json`.
+`python tools/sync_pygas.py --source /path/to/pygas --ref main` reads Git blobs,
+never dirty worktree files. `--check` verifies the recorded local import; it does
+not contact the remote. The sync rejects local modifications before writing and
+requires explicit review of upstream deletions. Update the relocation function
+for packaging adaptations instead of editing imported files. Original generic
+`base`/`tools` packages are never injected into `sys.modules`. Skills are mirrored
+at the repository root for agents and as package resources for installed GUI tools.
+Upstream manuals under `upstream_docs` are source snapshots; the native contract
+is maintained here and in the user manual. Editor metadata, caches, egg-info and
+upstream binaries are excluded. Local prototype provenance is recorded separately
+in `integration_origin.json`; it is not represented as committed pyGAS main code.
+
+The native runtime accepts artifact paths or Python modules. Modules are copied
+and scripted in memory, and serialized bytes contribute to their checkpoint
+identity. BiasRuntime owns histories and OPES state; evaluate creates an owned,
+revision-tagged candidate and commit advances exactly one step. Initialization
+creates step-0 E/F/virial without MetaD deposition. Geometry notifications follow
+operators in their existing order, combining position and box changes until the
+next force request. Commit occurs after completed integration and before observers.
+Failure freezes hooked trajectories. The core driver imports no sampling algorithms.
+
+The additive evaluator preserves physical array ownership and uses provider
+invalidation APIs. Full-step checkpoints save both MD and sampling generations
+with a final SHA256 manifest, including the old-history force packet. Repeated
+queries and restarts must not deposit again. Unknown extensions, unsupported
+integrators, embedded updaters and geometry-changing constraints are rejected.
+Native NEP uses the default CUDA stream; the sampling bridge does not relax this.
+
+The sampling request declares minimum-image semantics and its capacity. Only an
+exact built-in `NeighborView` with that request may supply checked pairs. Its
+current-geometry validation replaces repeated adapter sorting/image inversion
+and runtime geometry-finiteness/index/capacity scans. The private runtime entry
+still enforces shape/device, total edge capacity, step/history and output checks;
+public `BiasRuntime.evaluate` always performs full input validation. Unknown
+providers and `debug_neighbor_checks=True` use the strict adapter/runtime path.
+Species are compared against a GPU copy of the configured atom order, avoiding
+per-evaluation downloads and Python tuple creation. Exact geometry guards and
+CUDA stream synchronization remain. Checked-vs-strict trajectories and full-state
+restarts are covered by `tests/gpu_checks/sampling/test_checked_neighbors.py`.
+
+The frozen `ae2ad15` filtered-pair implementation lives in `tools/_sampling_pairs_reference.py` for tests and benchmark subprocesses only. It is not a production fallback or runtime option. Regressions compare both paths against the strict adapter, independent ASE neighbors, cutoff/capacity boundaries, errors followed by repair, and deposited-history restarts. Set `PYDYN_PAIRS_MODEL`, `PYDYN_PAIRS_LIBRARY` and `PYDYN_PAIRS_STRUCTURE` to validate an available user potential with `tests/gpu_checks/sampling/test_nep_pairs.py`: the structure must support its explicit 3 A engineering CV. It checks native E/F/full-virial parity and candidate/filtered/strict NVE/NVT/NPT plus full-state MetaD continuation at existing tolerances. This does not establish long-time ensemble statistics.
+
+
+### GPU-Sampling ABI reference
+
+Inspected 2026-09-18: sibling GPUMD `GPU-Sampling-dev`, commit
+`3332787be85bb9d57af00c7518967f372a28bc27`, source paths
+`src/main_sampling/gas-metad.cu`, `gas-opes.cu`, `gas-model-runner.cu`.
+Uncommitted changes were confined to `FFS_src/FFS_WORKFLOW_MANUAL.md` and
+`FFS_src/remote-runner/`; those were preserved and do not affect this source check.
+Geometry is row-cell Angstrom FP64; edges are directed int64 pairs; outputs are
+scalar eV, eV/Angstrom force and nine virial values in
+xx,yy,zz,xy,xz,yz,yx,zx,zy order, mapped to PyDyn's full 3x3 tensor.
+GPUMD evaluates bias before adding a scheduled hill and skips deposition at step 0.
+OPES uses its separate eight-tensor state and explicit step ABI. Actual saved-model
+validation remains required; C++ source inspection is not an MD parity test.
+
+### Verification
+
+Set `PYDYN_NEP_MODEL` to a Ga/N potential and `PYDYN_NEP_LIBRARY` to the built
+backend to enable `tests/gpu_checks/sampling/test_nep_cache.py`. Its four-step
+MetaD/NPT regression compares the shared route against uncached GPUMD search,
+checks five physical evaluations and one type mapping, and checks restart
+agreement at absolute tolerance 1e-10. This is a short regression, not evidence
+of ensemble convergence or bitwise equality between neighbor backends.
+
+Run real Torch tests independently of `tests/conftest.py` mocks:
+`python -m pytest tests/gpu_checks/sampling --confcutdir=tests/gpu_checks/sampling -q`
+and `python -m pytest pydyn/sampling/upstream_tests -q`. The full PyDyn suite invokes
+the former in a subprocess. GPU dual-backend/restart acceptance is available as
+`python -m tests.gpu_checks.sampling.run_cuda workspace/TASK --dual` after workspace
+initialization. `--reuse-artifacts DIR` explicitly tests existing saved models.
+Use `audit_contracts` from the same module package for ABI boundaries and the C++
+loader. Store reports under workspace; short engineering tests do not establish
+production stability, scientific convergence or a speedup. AOTI export retains
+upstream OPES buffer-reuse safeguards and never weakens loading checks.
+
+### Resident device execution
+
+`_resident_state` allocates before publishing instance-owned state/extension buffers. Only boundary replacements are imported; two-way thermostat staging is removed. `_resident_execution` gates the supported configuration, binds DLPack-owned Torch views, compiles graph segments on independent warmup data, and publishes independent bias/history outputs at Python boundaries. `_native_device.ResidentProgram` releases the GIL around the NPT loop; its supported continuous run does not call Python `Simulation.step()`. Unknown callbacks remain explicit boundaries or use the existing prepared route. Configuration/layout/model changes invalidate the plan, while numeric array inputs stay live.
+
+The thermostat graph retains CuPy kinetic reductions and fourth-order substeps. A bounded cuBLAS bridge uses the verified FP64 GEMM selection and pivoted batched LU for kinetic virial and static-work gradients; it does not replace determinants or tensor external work with zero-pressure shortcuts. Affine kernels write only resident-owned outputs, preserve ordered MTK arithmetic, and disable FMA contraction. Native control reuses existing CUDA cell-bin/search/sort/pair kernels, signed integer images, strict cutoffs, capacity checks and exact snapshots. The controller retains the large-cell corner-motion skin rule, the small-cell affine bound, and the explicit deformation/rebuild policies. Nondefault rebuild schedules retain Python. NEP is called through candidate ABI v1 on the legacy default stream; borrowed physical forces remain separate from total/bias storage. Device-to-host geometry, allocation, rebuild and validation decisions are explicit C++ boundaries, not removed checks.
+
+Resident sampling is model-agnostic: the native executor loads the unchanged original static `pairs_v1` TorchScript model, invokes its forward/backward, and checks the configured CV dimension and all FP64 outputs before force composition and again at commit. Stable pair-prefix order, per-row capacity, integer images and duplicate checks remain in the neighbor controller. `sampling_handoff` reads only the device edge count and builds a narrow Tensor view; it does not copy pair storage. The original runtime state dictionary is passed unchanged, without injected mask/count fields. There is no model-name recognition, analytic umbrella derivative or model graph capture. DLPack owns the cross-framework storage and default-stream dependencies remain explicit. Snapshot validation and independent public/history results are preserved. Static models must not carry hidden mutable trajectory state; deposition models retain Python execution. At public boundaries the complete serialized model signature freezes custom attributes, tensors and methods without model-specific knowledge. Checkpoint identity/protocol are unchanged. Legacy `masked_pairs_v1` artifacts and the masked reference helper remain Python-only compatibility paths; never reinterpret them as original artifacts.
+
+Build the optional target using active-environment Torch CMake paths, CUDA and C++ ABI checks. Missing extensions may fall back; installed binary mismatches fail. The backend report must distinguish native coverage from per-step Python observers and other hybrid execution. Preparation never advances the trajectory or commits history. Clearing waits for in-flight work and detaches live state; restoration clears plans. Keep old staged-graph and native-chain baselines in isolated test checkouts. Measure unprobed blocks, synchronized diagnostics, cProfile and node-visible CUDA traces separately; count real NEP calls and copies, and report graph/allocator memory independently from logical buffers. No intermediate performance gate replaces complete-path validation.
+
+Native thermostat graph teardown synchronizes its own last-launch event before releasing Python-owned capture buffers; cross-stream replay also uses that same event, with no duplicate CuPy event lifetime.
+
+### Typed pointwise operator compiler
+
+`pydyn.dynamics.compiler` separates immutable expression IR, bounded CUDA emission, operator lowering and effect-based region partitioning. `PointwiseOp` uses the same program for standalone and prepared execution. The initial IR describes component-local FP64 arithmetic and ordered `r`/`p` stores; field names and intrinsics are a fixed alphabet, and labels never enter source code. Each program is limited to 32 stores, depth 32 and 256 expression nodes; a region is limited to 8 operators and a conservative 96-operation fusion budget. Oversized individual programs remain separate kernels. These limits bound generated code, not measured register occupancy or automatic tuning.
+
+Original base operators are recognized by exact type and definition-time method identity. Unknown providers and overridden operators remain checked external nodes. A force packet is acquired at the original first-node request boundary; later force/property requests split the region. Geometry-writing operators terminate regions when hooks are installed, preserving notification timing. Region fallback is permitted only before any region write, with an already acquired force packet consumed once. Pointwise custom programs have no provider calls or hidden hooks. The existing request scope can enclose the pure arithmetic after its first force request; no subsequent provider call is moved into it.
+
+Code generation uses explicit round-to-nearest FP64 intrinsics and disables implicit FMA contraction. The base momentum lowering explicitly retains its original kernel's FMA; host timestep/unit scaling remains ordered. C++17 hexadecimal literals preserve FP64 constants. Warmup uses independent scratch state; arrays and force pointers are rebound at each launch on the current CuPy stream. Overlapping spans, unsupported device/dtype/layout and missing forces are rejected before writes. Outputs update the same state arrays as the original base pointwise operators; borrowed physical force storage is never written. Program identity/configuration participates in prepared-plan validation. No compiled plan enters a checkpoint.
+
+Generated pointwise regions run through the prepared dispatcher. The device backend also provides the native NPT operator program described below, with existing reduction graphs and per-operator kernels as explicit nodes. Explicit state-only PointwiseOp programs can enter that native program as individual graph nodes; arbitrary Python operations and custom reductions still remain outside it. Kernel-count reductions alone are not complete-step throughput evidence.
+
+### Effect-bearing native NPT instruction IR
+
+`compiler/npt.py` lowers each recognized original operator to an immutable instruction carrying source indices and actual substep lengths. It does not match the MTTK ten-entry sequence. Momentum and position remain separate instructions; a prepare-time pass coalesces known NEP/static-bias requests within a geometry lifetime. Explicit geometry instructions invalidate the native packet; force instructions retain exact coordinate/cell checks. The C++ `ResidentProgram` executes validated opcodes without invoking Python operators inside a chunk. Graph slots, pressure-chain time arrays and drive coefficients are built from the actual list, including repeated entries and asymmetric pressure subloops. Global reductions retain the original CuPy capture order, unit conversions and per-substep kinetic recomputation.
+
+The optional device extension exposes `operator_plan_abi=4`; incompatible installed extensions require rebuilding. `configure_plan` validates opcodes/resources once and refuses replacement after installation or execution. Compilation/warmup uses independent scratch data, capture does not replay live state, and failures never replay a partially executed reference path. Native storage, model identity, stream handoff and checkpoint contracts remain those of the resident backend. Definition-time operator and barostat method identities prevent an override from silently taking a compiled route; rejected eligibility must not be bypassed by the legacy fixed-pattern resident route. That compatibility route is retained for unsupported integration combinations and test-only baseline comparisons, not exposed as a production performance switch.
+
+### Negative optimization results and cleanup policy
+
+These are historical paired comparisons, not cumulative gains across revisions. The fixture is GaN 27,648 atoms, NEP plus engineering umbrella, NPT 300 K / 0 GPa / 1 fs, skin 0.3 A; five fresh-process pairs, 20 warmup and 200 timed steps on one GPU. An unconfirmed result is workload-specific, not proof that an approach can never help.
+
+| Attempt | Complete-step evidence (ms/step) | Disposition |
+|---|---|---|
+| Stage thermostat state into a graph workspace | 7.004 to 6.983; standard deviations 0.027/0.040; 16 extra D2D copies per step | Remove the unused staging `ThermostatGraph`. Retain graphs bound directly to resident state. Fewer submissions alone do not justify restoring staging. |
+| Fuse momentum/position in the native NPT instruction table | Separate 5.055, fused 5.067; deviations 0.044/0.048 | Remove the lowering, second timestep field and interpreter branch; private instruction ABI is now 2. Standard NPT has 14 instructions including boundaries. Existing affine kernels used by auto/compatibility execution remain. |
+| Fixed Python call sequence / early local fusion alone | Generic 8.842, plan 9.047, fused 8.798; no confirmed gain | Do not repeat this as an independent speed project. Keep structural validation, force planning and fallback infrastructure used by subsequent backends. |
+| Mode-specific affine coefficients | Slower by 0.025–0.049 in all five pairs | Previously reverted; do not reintroduce the same specialization. |
+| Thermostat scale/next-terms and virial-add fusion | 7.032 to 7.014, below deviations 0.023/0.029 | No independent throughput claim. Keep the arithmetic currently reused by the effective resident backend; historical Python-dispatch results are not an ablation of that backend. Isolate dependencies and remeasure before removal. |
+| Analytic umbrella replacement / padded-capacity model path | Conflicts with the current original-pyGAS-model ownership boundary | Analytic implementation removed; retain original models and legacy protocol compatibility. Model replacement is not MD-engine acceleration. |
+| TorchScript graph optimization | Same-model GPUMD off 4.003, on 4.217 | Remains disabled. Reassess only with changed models/toolchains and restart validation. |
+
+Retain the composable native plan: about 5.067 versus specialized C++ 5.068 and Python dispatch 6.950. NVE/NVT pointwise compilation has separate positive evidence and is not removed because the extra NPT fusion failed to help. Existing safety checks, original models, auto-mode behavior and checkpoint compatibility remain intact.
+
+Before retrying a negative result, identify a changed premise such as removed state copies, bottleneck share, input size, model or toolchain. Freeze the reference, alternate same-GPU complete-step pairs, and separate probes/traces from throughput measurement. Confirm gains only when all five pairs improve and the median shift exceeds the larger between-run standard deviation. Keep raw reports and frozen experiments under ignored `benchmarks/`; do not add production switches for rejected routes.
+
+Explicit PointwiseOp uses opcode 8: bounded code generation compiles a standalone kernel, warms independent state, and captures submissions bound to resident arrays. C++ replays the graph without per-step Python apply/launch calls. Each segment retains its generated kernel and allocation pool. Resource slots and the force-reduction slot are recorded separately rather than inferring the last graph. Require original effect metadata and modifies descriptors; overrides cause fallback or invalidate an existing plan. Coordinate writes retain explicit geometry instructions; reduction/history boundaries are not crossed.
+
+### Ordinary atomic instructions (device ABI 4)
+
+The lowering stage separates operator semantics from resident state binding and NEP/optional-pyGAS adaptation. Atomic position and momentum use the existing FP64 pointwise generator, including the original explicit momentum FMA. The atomic NHC graph binds its own chain without a pressure extension. Berendsen captures the original power/sum/unit order and clips squared scaling before square root; zero kinetic temperature selects identity on device, without a new scalar D2H. Its target and DOF semantics must be built-in.
+
+Pressure resources are allocated only when needed. A no-bias NEP program skips pair selection and model evaluation, owns its physical-force copy and retains current geometry checks. The common native cursor requires acknowledgment after a Python boundary succeeds; it never replays a partial step after failure. All captured inputs must remain owned until the graph's last event completes.
+
+### Layered native operator coverage
+
+All 14 concrete built-in/explicit operators have native numerical nodes. A numerical node may contain a generated kernel or a captured sequence of existing kernels and reductions; this is not a claim that all operators fuse into one CUDA kernel. Full continuous resident execution covers shared-neighbor NEP with optional original static pyGAS in ordinary NVE/NHC NVT/Berendsen NVT and supported normal NPT. Magnetic providers and CuPy RNG remain checked Python boundaries, so all five spin combinations are reported as `hybrid`.
+
+| Concrete operator | Path | Remaining boundary or restriction |
+|---|---|---|
+| `base.PositionOp` | NVE/NVT | none within the NEP resident path |
+| `base.MomentumOp` | NVE/NVT | checked force boundary for other providers |
+| `BerendsenTemperatureOp` | Berendsen NVT | temperature validation in hybrid mode |
+| `NoseHooverChainThermostatOp` | NHC NVT/NPT | chain validation in hybrid mode |
+| `MTTKNPTBarostatOp` | normal NPT | temperature validation in hybrid mode |
+| `npt.BoxMomentumOp` | normal NPT | checked virial boundary for other providers |
+| `npt.MomentumOp` | normal NPT | checked force boundary for other providers |
+| `npt.PositionOp` | normal NPT | geometry hooks retain their positions |
+| `npt.BoxOp` | normal NPT | geometry hooks retain their positions |
+| `PointwiseOp` | supported atomic lists | explicit state-only IR; no arbitrary Python |
+| `TSPINDriftOp` | TSPINNVE/TSPINNVT (hybrid) | checked magnetic provider remains external |
+| `TSPINKickOp` | TSPINNVE/TSPINNVT (hybrid) | MAGNETIC_FORCES request |
+| `TSPINNoseHooverChainThermostatOp` | TSPINNVT (hybrid) | active-domain/chain validation |
+| `SIBSpinOp` | SpinLLG/SpinNVT/SpinNPT (hybrid) | one RNG draw, two magnetic requests, independent predictor |
+
+`_hybrid_execution` binds numerical graphs in the actual `op_list` order, then the same instruction cursor used by the continuous executor submits successive nodes until a Python boundary. Boundary records identify the original operator index, properties and real/predictor state. Python calls the original checked provider interface under the property-planning scope, imports allowed replacements, validates the frozen structure and acknowledges the boundary. Failure locks the cursor and trajectory; no reference replay is attempted. Time/step updates, updater calls, sampling commits and observers occur only after the complete step, in the driver’s original order. Unknown operators, overrides and custom ensemble steps retain their original implementation.
+
+Canonical spin masks and active DOF are frozen; changing them requires preparation again. Spins, momenta and checked positive finite inertias remain runtime inputs. Active rows retain their original ascending order, inactive rows remain unchanged, and every thermostat substep recomputes the original kinetic reduction. SIB retains the existing component formula, one `cupy.random.randn(N, 3)` call and the same noise for both field evaluations. Its predictor uses an independent `State.copy()`; no normalization formula is substituted. Captured prefactors, noise and predictor buffers remain owned throughout graph replay. A saved raw resident array is a live view; copy it to retain history.
+
+Graphs and cursor positions are never checkpoint payloads. Existing ordinary sampling checkpoints work across execution modes with unchanged model identity. This work does not add a spin sampling protocol or a general stochastic-spin checkpoint format. SIB segmented comparisons use the same initial CuPy random state; arbitrary random-trajectory bitwise restart is not claimed. Functional coverage and throughput are separate results: five paired full-step measurements must all improve, with a median difference larger than either route’s between-process standard deviation, before reporting a confirmed speedup. `tools/benchmark_native_execution.py` supports `--ensemble nve|nhc|berendsen|npt`; `tools/benchmark_layered_spin.py` reports actual magnetic-provider evaluations and Python handoff counts on a small, explicitly labeled fixture.
+
+Spin timing fixtures are explicit: `benchmark_layered_spin --fixture bulk32` uses the 32-site validation system; `--fixture pair` uses a two-site system to bound the reference Heisenberg provider’s expensive axis-unique comparisons. Each paired run uses the same fixture and parameters. Neither tiny-fixture result establishes large-system throughput. Canonical-spin cross-mode state restoration is tested with independently owned `State.copy()` snapshots; it does not add a new disk checkpoint format.
+
+Validate chain storage before capture or warmup, including when preparation follows a repaired input. Re-preparation refreshes canonical active DOF before freezing metadata; callers remain responsible for compatible chain state after changing the active domain. The small spin fixtures did not demonstrate throughput gains from hybrid execution. Native numerical coverage is retained as an explicit experimental capability, not promoted to the default.
+
+## Operator compilation, fusion and adapter development
+
+This chapter describes the current interfaces. Examples assume an existing `pydyn.dynamics.Simulation` named `sim`, before trajectory advancement, with a valid model, structure and GPU environment. They demonstrate interfaces, not new physical integration schemes. See the preceding coverage table for supported built-in operators.
+
+### 1. Select execution explicitly
+
+`op_list` remains the assembly interface. Entries are `(operator, coefficient)` and execute in list order with `sim.dt * coefficient`. Preparation does not select a different ensemble or reorder the algorithm.
+
+| Call | Purpose | Limit |
+|---|---|---|
+| No preparation | Original generic execution | Original operator/ensemble methods |
+| `prepare(optimize=True, backend="auto")` | Prepared dispatch and eligible pointwise fusion | May remain Python-driven |
+| `prepare(optimize=True, backend="device")` | Request resident state and native instructions | Actual result may be resident, hybrid or fallback |
+| `prepare(False)` | Publish state and clear the plan | Does not roll back the trajectory |
+
+```python
+from pydyn.dynamics.compiler import format_execution_plan
+
+report = sim.prepare(backend="auto")
+print(format_execution_plan(report))
+sim.run(1000)
+```
+
+Choose `device` to request the supported continuous native backend. It is not a more aggressive pointwise-fusion switch: native nodes may replay multiple kernels and reductions. Preparation performs normal initialization if necessary, but warmup/capture use independent data. Structure, registrations, coefficients, device or layout changes require preparation again; numerical values and supported schedules remain runtime inputs.
+
+### 2. Understand fusion and reports
+
+The pointwise planner combines adjacent eligible programs while preserving order and coefficients. A region currently accepts at most eight programs, with a conservative 96-expression-operation budget when appending another program. Subsequent force/property requests, opaque operators and position geometry notifications when hooks exist terminate regions. Reductions and neighbor traversal are outside this IR.
+
+| Report entry | Meaning |
+|---|---|
+| `fused_kernel` | Multiple pointwise programs in one generated kernel |
+| `standalone_kernel` | One generated pointwise program |
+| `native_numerical_nodes` | Native nodes, potentially containing multiple kernels |
+| `python_operator` | Local Python operator in a hybrid plan |
+| `boundary` | External boundary retained by the pointwise planner |
+| `execution_type` | Actual resident, hybrid or fallback coverage |
+| `instruction_range` | Half-open hybrid instruction range |
+| `graph_submissions` | Static per-step graph submissions for that hybrid node, not kernel counts |
+
+Continuous native reports also use instruction names such as `atomic_momentum` and `force_request`. Optional fields differ by backend; do not infer fixed graph slots. Fewer submissions do not establish a throughput gain.
+
+### 3. Define new pointwise operators directly
+
+Use one immutable program for standalone and compiled execution. This scaling example demonstrates the API; it is not a thermostat.
+
+```python
+from pydyn.dynamics.compiler import PointwiseOp, PointwiseProgram, Store, field
+
+scale = PointwiseOp(
+    PointwiseProgram((Store("p", field("p") * 0.99),)),
+    label="ScaleMomentum",
+)
+# Select the insertion point according to your actual integrator.
+sim.ensemble.op_list.insert(1, (scale, 1.0))
+report = sim.prepare(backend="device")
+```
+
+`field("r")` and `field("p")` load the current atom/component; `field("m")` loads its mass. Stores execute in tuple order and later statements see earlier writes. Supported public reads are r/p/m, writes are r/p, and `timestep()` is the local scaled timestep. Expressions support addition, subtraction, multiplication, division, negation, `exp`, `expm1`, `sqrt`, and explicit `fma`, with finite real constants. No arbitrary source strings, cross-atom indexing, reductions, RNG, neighbor traversal or spin-extension stores are supported.
+
+The internal IR has a force field for built-in momentum lowering; public `PointwiseOp` and `register_pointwise` reject programs reading force. Custom force consumers must retain the checked provider interface rather than capturing an old force pointer.
+
+```python
+from pydyn.dynamics.compiler import timestep
+
+drift = PointwiseOp(
+    PointwiseProgram((
+        Store("r", field("r") + timestep() * field("p") / field("m")),
+    )),
+    label="ReferenceDrift",
+)
+```
+
+Do not insert a second drift into an existing integrator without deriving the algorithm. Units are not inferred. Preserve force-to-momentum conversion and ordered FP64 arithmetic; explicit `fma` can round differently from separate multiply/add and must agree with the reference.
+
+### 4. Register an existing Python class
+
+```python
+from pydyn.dynamics.ensembles.base import Operator
+from pydyn.dynamics.compiler import register_pointwise
+
+class ScaleMomentum(Operator):
+    planning_mode = "read_then_write"
+    modifies = ("p",)
+    required_properties = ()
+    required_extensions = ()
+
+    def apply(self, state, context, dt):
+        state.p *= 0.99
+
+register_pointwise(
+    ScaleMomentum,
+    PointwiseProgram((Store("p", field("p") * 0.99),)),
+)
+sim.ensemble.op_list.insert(1, (ScaleMomentum(), 1.0))
+sim.prepare(backend="device")
+```
+
+The registrant guarantees numerical and side-effect equivalence for every instance. The framework checks method identity and effects, not mathematical equivalence. Writes must match `modifies`; property/extension requests must be empty. Registration matches exact classes only, does not propagate to subclasses, and re-registration invalidates plans. Overrides fall back or invalidate a prepared plan.
+
+Programs are class-level static definitions: they do not read mutable `self.factor` values. For per-instance constants, construct separate `PointwiseOp` programs, then prepare again after replacing a program. Keep unsupported runtime-dependent logic in Python. Registering a pointwise class does not require editing the C++ loop.
+
+### 5. Retain unsupported operations as local Python nodes
+
+```python
+class CustomMomentumOp(Operator):
+    planning_mode = "opaque"
+    modifies = ("p",)
+
+    def apply(self, state, context, dt):
+        state.p = state.p.copy() * 0.99
+```
+
+Unregistered operations become local Python nodes in eligible hybrid lists; supported neighbors remain native. Do not falsify metadata to force compilation. If mutations are unknown, use `modifies = None`, not an empty tuple. Opaque nodes terminate property lookahead and fully invalidate provider results before/after invocation. The framework validates/rebinds allowed replacements before acknowledging the cursor, retaining position/cell notifications for unknown mutations. Providers without invalidation support cannot enter this local hybrid route.
+
+```mermaid
+flowchart LR
+    A[Native nodes] --> B[Python boundary]
+    B --> C[Invalidate and call original apply]
+    C --> D[Invalidate, validate and rebind]
+    D --> E[Acknowledge and resume native nodes]
+    C --> F[Failure: lock trajectory, no replay]
+    D --> F
+```
+
+Mid-step boundaries do not advance time, commit history or call whole-step observers. Partial failures remain locked after clearing the plan. Resident arrays are live views; retain history with `.copy()` or `State.copy()`. No concurrent external writes are permitted. Graphs, pointers and cursor positions are not checkpoint payloads.
+
+Whole-step overrides, rejected sampling configurations, lists without native nodes and unsupported layouts still retain their original path. Hybrid boundaries cost time; coverage does not guarantee speedup on small systems.
+
+### 6. Extend complex native nodes
+
+Reductions, chains, spins and force adapters remain built-in implementations, outside the public static registry. Extend the existing instruction framework rather than adding ensemble-specific loops.
+
+| Source | Responsibility |
+|---|---|
+| `pydyn/dynamics/compiler/ir.py` | Immutable expressions, supported fields and size checks |
+| `pydyn/dynamics/compiler/registry.py` | Exact-class registration and effect/method checks |
+| `pydyn/dynamics/compiler/planner.py` | Pointwise lowering, signatures and fusion boundaries |
+| `pydyn/dynamics/compiler/codegen.py` | Ordered FP64 generation, layout preflight and launch |
+| `pydyn/dynamics/compiler/npt.py` | Actual-list atomic MD instruction lowering; historical filename |
+| `pydyn/dynamics/_hybrid_execution.py` | Numerical segments, Python boundaries and reports |
+| `pydyn/dynamics/_resident_execution.py` | Resident state and NEP/original static pyGAS connection |
+| `pydyn/dynamics/native/instruction_cursor.h` | Shared cursor, boundary acknowledgment and failure |
+
+Declare original implementation identities, state requirements, effects and request timing. Validate before mutation; compile/capture only independent scratch. Own captured inputs through the final graph event. Preserve CuPy/Torch/NEP stream and output ownership contracts. Version private binary interfaces when changed and reject incompatible extensions.
+
+### 7. Validate correctness and performance separately
+
+Run affected tests during development and the full suite once before delivery. Real GPU tests belong on allocated compute nodes with compatible extensions and parent/child access to the job's GPU.
+
+```bash
+python -m pytest tests/gpu_checks/sampling/test_operator_registry.py     --confcutdir=tests/gpu_checks/sampling -q
+python -m pytest tests/ -q
+```
+
+Cover identical-initial-state reference trajectories, coefficients, preparation side effects, registration/structure invalidation, array replacement, geometry notifications, opaque lookahead barriers and failure without replay. Use profiling/call counts to establish that native segments do not secretly invoke Python `apply()`. Retain tolerances and check force/virial definitions and ownership where relevant.
+
+For throughput, alternate five fresh-process pairs on one GPU with 20 warmup and 200 timed steps. Synchronize only interval boundaries; run probes, call profiling and timelines separately. Record preparation cost, actual force calls, Python boundaries, graph submissions and trajectory errors. Claim gains only when all pairs improve and the median shift exceeds the larger between-run standard deviation. Keep raw data under ignored `benchmarks/`. This interface extension does not supply a new fusion performance result or revive previously rejected optimizations.
 
 ### Optional execution adapters
 
