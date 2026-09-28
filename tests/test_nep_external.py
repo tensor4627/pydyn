@@ -10,7 +10,8 @@ from pydyn.neighbors import SharedNeighborList
 
 
 @pytest.mark.parametrize("repeat", [1, 2, 4])
-def test_pydyn_neighbors_match_native(repeat):
+@pytest.mark.parametrize("candidate_api", [False, True])
+def test_pydyn_neighbors_match_native(repeat, candidate_api):
     model,library = os.getenv("PYDYN_NEP_MODEL"), os.getenv("PYDYN_NEP_LIBRARY")
     if not model or not library: pytest.skip("set NEP Ga/N model and rebuilt library")
     try: external = NEPForceModel(model, library=library, neighbor_backend="pydyn")
@@ -18,6 +19,10 @@ def test_pydyn_neighbors_match_native(repeat):
         if "Rebuild" in str(e): pytest.skip(str(e))
         raise
     reference = NEPForceModel(model, library=library, neighbor_backend="gpumd")
+    if candidate_api and external._candidates is None:
+        pytest.skip("rebuild the library for candidate CSR")
+    if not candidate_api:
+        external._candidates = None  # exercise the older-library fallback
     atoms = bulk("GaN", "zincblende", a=4.5, cubic=True).repeat(repeat)
     atoms.positions += np.random.default_rng(13).normal(0,.012,atoms.positions.shape)
     state = State().from_atoms(atoms)
@@ -81,9 +86,56 @@ def test_two_nep_providers_share_geometry_and_csr():
         state = State().from_atoms(bulk("GaN", "zincblende", a=4.5, cubic=True).repeat(repeat))
         for provider in (a, b, reference):
             provider.compute(state)
+        if a._candidates is not None:
+            assert service._all is None  # NEP alone never requests a filtered view
         for name in ("potential_energy", "forces", "virial"):
             cp.testing.assert_allclose(a.results[name], reference.results[name], rtol=1e-6, atol=1e-5)
             cp.testing.assert_allclose(b.results[name], reference.results[name], rtol=1e-6, atol=1e-5)
         assert a.neighbor_list.find_csr(state) is b.neighbor_list.find_csr(state)
     assert service.geometry_count == 2
     assert service.rebuild_count == 2
+
+
+@pytest.mark.parametrize('shared', [False, True])
+def test_candidates_match_filtered_path_through_cutoff_crossings(shared):
+    from ase import Atoms
+    model, library = os.getenv('PYDYN_NEP_MODEL'), os.getenv('PYDYN_NEP_LIBRARY')
+    if not model or not library: pytest.skip('set NEP Ga/N model and rebuilt library')
+    fast = NEPForceModel(model, library=library, neighbor_backend='pydyn')
+    if fast._candidates is None: pytest.skip('rebuild for candidate CSR')
+    filtered = NEPForceModel(model, library=library, neighbor_backend='pydyn')
+    filtered._candidates = None
+    native = NEPForceModel(model, library=library, neighbor_backend='gpumd')
+    if shared:
+        service = SharedNeighborList({'nep':fast.neighbor_cutoff, 'larger':fast.cutoff+2.}, skin=.3)
+        fast.neighbor_list = service.view('nep')
+    state = State().from_atoms(Atoms('GaN', positions=[[0,0,0], [fast.cutoff+.02,0,0]],
+                                    cell=[30,30,30], pbc=True))
+    for distance in (fast.cutoff+.02, fast.cutoff-1e-6, fast.cutoff,
+                     fast.cutoff+.001, fast.cutoff-.02):
+        state.r[1,0] = distance
+        for provider in (fast, filtered, native): provider.compute(state)
+        for name in ('potential_energy', 'forces', 'virial'):
+            cp.testing.assert_array_equal(fast.results[name], filtered.results[name])
+            cp.testing.assert_allclose(fast.results[name], native.results[name], rtol=0, atol=3e-5)
+    master = service._master if shared else fast.neighbor_list
+    assert master.rebuild_count == 1
+
+
+def test_candidate_image_arithmetic_matches_filtered_with_changing_cell():
+    model, library = os.getenv('PYDYN_NEP_MODEL'), os.getenv('PYDYN_NEP_LIBRARY')
+    if not model or not library: pytest.skip('set NEP Ga/N model and rebuilt library')
+    fast = NEPForceModel(model, library=library, neighbor_backend='pydyn')
+    if fast._candidates is None: pytest.skip('rebuild for candidate CSR')
+    filtered = NEPForceModel(model, library=library, neighbor_backend='pydyn')
+    filtered._candidates = None
+    state = State().from_atoms(bulk('GaN', 'zincblende', a=4.5, cubic=True))
+    strain = cp.asarray([[1., .002, .001], [.001, .999, -.001], [0., .001, 1.001]])
+    for step in range(8):
+        state.r = state.r @ strain; state.box = state.box @ strain
+        state.r[-1, 0] += .001
+        if step == 3: state.r[0] += 3*state.box[1]
+        if step == 5: state.pbc[2] = False
+        fast.compute(state); filtered.compute(state)
+        for name in ('potential_energy', 'forces', 'virial'):
+            cp.testing.assert_array_equal(fast.results[name], filtered.results[name])

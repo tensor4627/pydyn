@@ -9,7 +9,10 @@ import cupy as cp
 import numpy as np
 
 from ._cell_list import build_candidates, smallest_stretch
+from ._candidate_sort import sort_candidate_rows
 from ._image_kernels import image_geometry
+from ._state_checks import scan_state, reduce_status
+from ._lammps_rebuild import corner_motion, single_image_cell, displacement_expired
 
 
 class VerletCudaNeighborList:
@@ -24,6 +27,9 @@ class VerletCudaNeighborList:
     can be missed. False explicitly selects unchecked LAMMPS-like intervals.
     Without explicit ``step``, the schedule counts neighbor queries.
 
+    Default ``cell_policy='lammps'`` subtracts box-corner motion from skin, then
+    checks atom motion in the image chosen at rebuild. Small/mixed-PBC cells
+    fall back to the affine bound to protect multiple images.
     ``cell_policy='deformation'`` uses a conservative affine stretch/nonaffine
     displacement bound; ``'rebuild'`` rebuilds on any cell change. These options
     do not change integrator restrictions. MN is never a truncation limit.
@@ -31,7 +37,7 @@ class VerletCudaNeighborList:
     csr_ordered = True
 
     def __init__(self, N, MN, cutoff, skin=0.15, *, every=1, delay=0,
-                 check=True, safety_check=True, cell_policy="deformation",
+                 check=True, safety_check=True, cell_policy="lammps",
                  list_type="full"):
         for name, value, minimum in (("N", N, 1), ("MN", MN, 1),
                                      ("every", every, 1), ("delay", delay, 0)):
@@ -46,8 +52,8 @@ class VerletCudaNeighborList:
             raise ValueError("delay must be zero or a multiple of every")
         if not isinstance(check, bool) or not isinstance(safety_check, bool):
             raise ValueError("check and safety_check must be bool")
-        if cell_policy not in ("deformation", "rebuild"):
-            raise ValueError("cell_policy must be 'deformation' or 'rebuild'")
+        if cell_policy not in ("lammps", "deformation", "rebuild"):
+            raise ValueError("cell_policy must be 'lammps', 'deformation' or 'rebuild'")
         if list_type not in ("full", "half"):
             raise ValueError("list_type must be 'full' or 'half'")
         self.N, self._capacity = int(N), int(MN)
@@ -69,6 +75,9 @@ class VerletCudaNeighborList:
         self.last_rebuild_reason = None
         self.rebuild_reasons = {}
         self.last_image_shifts = None
+        self._checked_box_gpu = None
+        self._checked_box = None
+        self._candidate_rows = None
 
     @property
     def cutoff(self):
@@ -102,20 +111,37 @@ class VerletCudaNeighborList:
             raise ValueError("Positions and cell must have floating dtype")
         if state.atomic_number.dtype.kind not in "iu":
             raise ValueError("Atomic numbers must have integer dtype")
-        if not bool(cp.isfinite(state.r).all() & cp.isfinite(state.box).all()):
-            raise ValueError("Geometry must be finite")
-        pbc = np.asarray(cp.asnumpy(cp.asarray(state.pbc)), dtype=bool)
-        if pbc.shape != (3,):
-            raise ValueError("state.pbc must have shape (3,)")
-        box = np.asarray(cp.asnumpy(state.box), dtype=np.float64)
-        det = np.linalg.det(box)
-        if not np.isfinite(det) or det <= 0 or np.linalg.cond(box) > 1e12:
-            raise ValueError("Cell must be finite, right-handed and well-conditioned")
         r = cp.ascontiguousarray(state.r, dtype=cp.float64)
         h = cp.ascontiguousarray(state.box, dtype=cp.float64)
+        have_cell = self._checked_box_gpu is not None and self._checked_box_gpu.device.id == r.device.id
+        have_ref = (self._reference_r is not None and self.N == state.N and self._device == r.device.id
+                    and self._reference_numbers.dtype == state.atomic_number.dtype)
+        guard = 64*np.finfo(float).eps*max(self.cutoff+self.skin,
+                    np.abs(self._reference_box).max() if have_ref else 1., 1.)
+        remaining = (self.cutoff + self.skin) - self.cutoff
+        threshold2 = max(0., (remaining-guard)/2)**2
+        flags = scan_state(r, h, self._checked_box_gpu if have_cell else h,
+                           self._reference_r if have_ref else r, state.atomic_number,
+                           self._reference_numbers if have_ref else state.atomic_number,
+                           have_cell, have_ref, threshold2, size=state.N)
+        self._scan_flags = int(reduce_status(flags))
+        self._scan_has_reference = have_ref
+        if self._scan_flags & 1:
+            raise ValueError("Geometry must be finite")
+        pbc = np.asarray(cp.asnumpy(state.pbc) if isinstance(state.pbc, cp.ndarray) else state.pbc, dtype=bool)
+        if pbc.shape != (3,):
+            raise ValueError("state.pbc must have shape (3,)")
+        if self._scan_flags & 8:
+            box = cp.asnumpy(h)
+            det = np.linalg.det(box)
+            if not np.isfinite(det) or det <= 0 or np.linalg.cond(box) > 1e12:
+                raise ValueError("Cell must be finite, right-handed and well-conditioned")
+            self._checked_box_gpu, self._checked_box = h.copy(), box
+        else:
+            box = self._checked_box
         return r, h, box, pbc
 
-    def _reason(self, state, r, box, pbc, step):
+    def _reason(self, state, r, h, box, pbc, step):
         if self._reference_r is None:
             return self._pending_reason
         if self._device != r.device.id:
@@ -124,7 +150,7 @@ class VerletCudaNeighborList:
             return "atom_count"
         if not np.array_equal(pbc, self._reference_pbc):
             return "pbc"
-        if not bool(cp.array_equal(state.atomic_number, self._reference_numbers)):
+        if not self._scan_has_reference or self._scan_flags & 2:
             return "species"
         changed_box = not np.array_equal(box, self._reference_box)
         if changed_box and self.cell_policy == "rebuild":
@@ -137,6 +163,22 @@ class VerletCudaNeighborList:
             return "scheduled"
         if not eligible and not self.safety_check:
             return None
+        if changed_box and self.cell_policy == "lammps":
+            # The elementary corner rule bounds shifts from one periodic cell.
+            # Preserve the proven affine bound for small/multiple-image cells.
+            radius = self.cutoff + self.skin
+            guard = 64*np.finfo(float).eps*max(radius, np.abs(box).max(), self._roundoff_scale, 1.)
+            if ((pbc.all() or not pbc.any()) and self._reference_single_image
+                    and single_image_cell(box, pbc, radius+guard)):
+                remaining = self.skin - (corner_motion(self._reference_box, box) if pbc.any() else 0.)
+                expired = remaining <= guard or bool(displacement_expired(
+                    r, self._reference_r, self._reference_winding, h, self._reference_h,
+                    max(0., (remaining-guard)/2)**2, size=state.N).any())
+                if expired:
+                    if not eligible:
+                        self.safety_rebuild_count += 1
+                    return "deformation"
+                return None
         stretch = 1.
         reference = self._reference_r
         if changed_box:
@@ -148,6 +190,8 @@ class VerletCudaNeighborList:
         guard = 64 * np.finfo(float).eps * max(self.cutoff + self.skin, np.abs(box).max(), 1.)
         if remaining <= guard:
             expired = True
+        elif not changed_box:
+            expired = bool(self._scan_flags & 4)
         else:
             dr = r - reference
             expired = bool(cp.any(cp.sum(dr * dr, axis=1) >= ((remaining - guard) / 2) ** 2))
@@ -163,14 +207,17 @@ class VerletCudaNeighborList:
         radius = np.nextafter(self.cutoff + self.skin + guard, np.inf)
         if not math.isfinite(radius * radius):
             raise ValueError("Neighbor radius squared is not representable in float64")
-        i, j, images, maximum = build_candidates(r, h, box, pbc, radius)
+        i, j, images, maximum, winding = build_candidates(r, h, box, pbc, radius)
         # Canonical topology order is reused until the next rebuild. Consumers
         # can form CSR without sorting the full edge list on every MD step.
-        if i.size:
-            order = cp.lexsort(cp.stack((images[:,2], images[:,1], images[:,0], j, i)))
-            i, j, images = i[order], j[order], images[order]
+        i, j, images, rows = sort_candidate_rows(i, j, images, state.N, maximum)
         self._idx_i, self._idx_j, self._images = i, j, images
+        self._candidate_rows = rows
         self._reference_r = r.copy()
+        self._reference_h = h.copy()
+        self._reference_winding = winding
+        self._roundoff_scale = scale
+        self._reference_single_image = single_image_cell(box, pbc, radius)
         self._reference_box, self._reference_pbc = box.copy(), pbc.copy()
         self._reference_numbers = state.atomic_number.copy()
         self._device, self.N = r.device.id, int(state.N)
@@ -195,6 +242,11 @@ class VerletCudaNeighborList:
             raise ValueError("View cutoff must be positive and <= master cutoff")
         if view_type not in ("full", "half"):
             raise ValueError("list_type must be 'full' or 'half'")
+        r, h = self.prepare_candidates(state, step=step)
+        return self._filter_candidates(r, h, view_cutoff, view_type, with_distances)
+
+    def prepare_candidates(self, state, *, step=None):
+        """Validate/update topology without materializing a filtered edge view."""
         if step is None:
             step = 0 if self._last_step is None else self._last_step + 1
         if isinstance(step, bool) or not isinstance(step, numbers.Integral) or step < 0:
@@ -202,12 +254,25 @@ class VerletCudaNeighborList:
         if self._last_step is not None and step < self._last_step:
             self.invalidate("step_reset")
         r, h, box, pbc = self._validate_state(state)
-        reason = self._reason(state, r, box, pbc, step)
+        # Metadata of this refresh, distinct from the older rebuild reference.
+        self.validated_box, self.validated_pbc = box, pbc
+        reason = self._reason(state, r, h, box, pbc, step)
         if reason is not None:
             self._rebuild(state, r, h, box, pbc, step, reason)
         else:
             self.reuse_count += 1
         self._last_step = int(step)
+        return r, h
+
+    def candidate_csr(self):
+        """Borrow full candidate CSR and integer images, stable until rebuild."""
+        if self._reference_r is None:
+            raise RuntimeError("Prepare the candidate graph before borrowing CSR")
+        if self._candidate_rows is None:
+            self._candidate_rows = cp.searchsorted(self._idx_i, cp.arange(self.N+1, dtype=cp.int32)).astype(cp.int64)
+        return self._idx_j, self._candidate_rows, self._images, max(1, self.candidate_max_neighbors)
+
+    def _filter_candidates(self, r, h, view_cutoff, view_type, with_distances):
         active, x, y, z, distance2 = image_geometry(
             r, h, self._idx_i, self._idx_j, self._images,
             view_cutoff ** 2, view_type == "half", size=self._idx_i.size)

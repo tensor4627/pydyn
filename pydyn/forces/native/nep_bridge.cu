@@ -40,8 +40,31 @@ __global__ void pack(int n, const double* r, double* out, Box argument) {
   out[n+i] = y - box.cpu_h[3]*a - box.cpu_h[4]*b - box.cpu_h[5]*c;
   out[2*n+i] = z - box.cpu_h[6]*a - box.cpu_h[7]*b - box.cpu_h[8]*c;
 }
+template<bool integer_images>
+void compute_external(Engine& e, const double* positions, const int* neighbors,
+  const long long* rows, const double* offsets, const long long* images,
+  const double* cell, int capacity) {
+  if (capacity<1 || (long long)e.n*capacity > INT_MAX/6)
+    throw std::runtime_error("External NEP neighbor capacity exceeds int32 plane indexing");
+  auto& data = e.nep.small_box_data;
+  if (e.nep.pydyn_external_capacity < capacity || data.NN_radial.size() != e.n) {
+    e.nep.pydyn_external_capacity = capacity;
+    data.NN_radial.resize(e.n); data.NN_angular.resize(e.n);
+    data.NL_radial.resize(e.n*capacity); data.NL_angular.resize(e.n*capacity);
+    data.r12.resize(6*e.n*capacity);
+  }
+  pydyn_pack_neighbors<integer_images><<<(e.n+127)/128,128>>>(e.n, e.nep.pydyn_external_capacity,
+    e.nep.pydyn_parameters(), e.types.data(), positions, neighbors, rows, offsets, images, cell,
+    data.NN_radial.data(), data.NL_radial.data(), data.NN_angular.data(),
+    data.NL_angular.data(), data.r12.data());
+  e.energy.fill(0.0); e.forces.fill(0.0); e.virial.fill(0.0);
+  e.nep.pydyn_compute_external(e.box,e.types,e.positions,e.energy,e.forces,e.virial);
+  CHECK(cudaGetLastError());
+}
 }
 extern "C" {
+// Versioned pointer contract for the optional resident host executor.
+int pydyn_nep_candidates_abi_version() { return 1; }
 const char* pydyn_nep_error() { return last_error.c_str(); }
 void* pydyn_nep_create(const char* path, int n) {
   try { return new Engine(path, n); }
@@ -55,23 +78,16 @@ int pydyn_nep_configure_types(void* ptr, const int* types) {
 int pydyn_nep_compute_external(void* ptr, const double* positions, const int* neighbors,
   const long long* rows, const double* offsets, int capacity) {
   try {
-    auto& e = *static_cast<Engine*>(ptr);
-    if (capacity<1 || (long long)e.n*capacity > INT_MAX/6)
-      throw std::runtime_error("External NEP neighbor capacity exceeds int32 plane indexing");
-    auto& data = e.nep.small_box_data;
-    if (e.nep.pydyn_external_capacity < capacity || data.NN_radial.size() != e.n) {
-      e.nep.pydyn_external_capacity = capacity;
-      data.NN_radial.resize(e.n); data.NN_angular.resize(e.n);
-      data.NL_radial.resize(e.n*capacity); data.NL_angular.resize(e.n*capacity);
-      data.r12.resize(6*e.n*capacity);
-    }
-    pydyn_pack_neighbors<<<(e.n+127)/128,128>>>(e.n, e.nep.pydyn_external_capacity,
-      e.nep.pydyn_parameters(), e.types.data(), positions, neighbors, rows, offsets,
-      data.NN_radial.data(), data.NL_radial.data(), data.NN_angular.data(),
-      data.NL_angular.data(), data.r12.data());
-    e.energy.fill(0.0); e.forces.fill(0.0); e.virial.fill(0.0);
-    e.nep.pydyn_compute_external(e.box,e.types,e.positions,e.energy,e.forces,e.virial);
-    CHECK(cudaGetLastError());
+    compute_external<false>(*static_cast<Engine*>(ptr), positions, neighbors,
+                            rows, offsets, nullptr, nullptr, capacity);
+    return 0;
+  } catch (const std::exception& e) { last_error=e.what(); return -1; }
+}
+int pydyn_nep_compute_candidates(void* ptr, const double* positions, const int* neighbors,
+  const long long* rows, const long long* images, const double* cell, int capacity) {
+  try {
+    compute_external<true>(*static_cast<Engine*>(ptr), positions, neighbors,
+                           rows, nullptr, images, cell, capacity);
     return 0;
   } catch (const std::exception& e) { last_error=e.what(); return -1; }
 }

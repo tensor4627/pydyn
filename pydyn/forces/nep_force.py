@@ -104,6 +104,10 @@ class NEPForceModel(ForceModel):
             self._configure_device_cell.argtypes = [ct.c_void_p] * 4
             self._configure_device_cell.restype = ct.c_int
         self._external = getattr(self._lib, "pydyn_nep_compute_external", None)
+        self._candidates = getattr(self._lib, "pydyn_nep_compute_candidates", None)
+        if self._candidates is not None:
+            self._candidates.argtypes = [ct.c_void_p]*6 + [ct.c_int]
+            self._candidates.restype = ct.c_int
         if neighbor_backend not in ("auto", "pydyn", "gpumd"):
             raise ValueError("neighbor_backend must be auto, pydyn or gpumd")
         self.neighbor_backend = ("pydyn" if self._external is not None else "gpumd") if neighbor_backend == "auto" else neighbor_backend
@@ -159,6 +163,16 @@ class NEPForceModel(ForceModel):
             self.type_mapping_count += 1
             self.configuration_count += 1
         from pydyn.neighbors.shared import NeighborView
+        from pydyn.neighbors import VerletCudaNeighborList
+        if self._candidates is not None and type(self.neighbor_list) in (NeighborView, VerletCudaNeighborList):
+            if type(self.neighbor_list) is NeighborView:
+                j, rows, images, capacity, cell = self.neighbor_list.find_candidate_csr(state)
+            else:
+                _, cell = self.neighbor_list.prepare_candidates(state)
+                j, rows, images, capacity = self.neighbor_list.candidate_csr()
+            self._check(self._candidates(self._engine.ptr, state.r.data.ptr, j.data.ptr,
+                                        rows.data.ptr, images.data.ptr, cell.data.ptr, capacity))
+            return
         if type(self.neighbor_list) is NeighborView:
             # Built-in service validates geometry and owns canonical int32 edges.
             # One query obtains CSR directly, without a second snapshot comparison
@@ -186,6 +200,10 @@ class NEPForceModel(ForceModel):
         offsets = cp.ascontiguousarray(offsets, dtype=cp.float64)
         if i.size and bool(cp.any((i<0)|(i>=state.N)|(j<0)|(j>=state.N))):
             raise ValueError("External neighbor indices out of range")
+        # CuPy bincount reduces its input even when minlength is specified.
+        # An empty graph still has N+1 zero row offsets and legal capacity one.
+        if not i.size:
+            return j, cp.zeros(state.N + 1, dtype=cp.int64), offsets, 1
         counts = cp.bincount(i, minlength=state.N)
         capacity = max(1, int(counts.max()))
         rows = cp.concatenate((cp.zeros(1, dtype=cp.int64), cp.cumsum(counts, dtype=cp.int64)))
@@ -314,3 +332,8 @@ class NEPForceModel(ForceModel):
         if publish:
             self.state = InputSnapshot(state, None, self.cache_state_fields,
                                        self.cache_context_fields, self.cache_parameter_key())
+
+
+# Private native-loop selection must never bypass overridden provider methods.
+_RESIDENT_ORIGINALS = {name: getattr(NEPForceModel, name) for name in
+                       ('compute', '_evaluate', '_compute_external', 'neighbor_request', 'cache_parameter_key')}

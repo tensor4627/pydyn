@@ -661,3 +661,11 @@ PyDyn 内部保持一套统一的单位约定，并在边界处进行转换。
   2D 薄层，只能使用 `x`、`y` 等面内分量，并可选择使用 `xy`。
 - 以不同的恒温器或恒压器配置复用 `State` 可能引发 `ValueError`。
   在开始物理设置不同的模拟之前，请移除或重新创建相应的模拟状态扩展。
+
+### 邻居列表默认重建策略
+
+`SharedNeighborList` 和 `VerletCudaNeighborList` 的默认 `cell_policy` 已从
+`"deformation"` 改为 `"lammps"`。足够大的全周期晶胞使用晶胞角点运动的 skin
+判据；非周期晶胞使用笛卡尔位移。小晶胞、多镜像和混合周期条件保留仿射安全
+回退。需要原有策略时，请显式传入 `cell_policy="deformation"`。重建时固定原子
+winding，整晶胞运动仍会触发安全检查。

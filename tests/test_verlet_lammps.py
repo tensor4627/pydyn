@@ -66,6 +66,31 @@ def test_multiple_box_crossings_and_nonintegral_bin_counts():
         assert nl.last_edge_count == 2
 
 
+def test_unchanged_box_is_not_downloaded_and_bad_geometry_cannot_reuse(monkeypatch):
+    state = state_of([[.1, 1, 1], [1.2, 1, 1]])
+    nl = VerletCudaNeighborList(2, 1, 1.5, skin=.3)
+    nl.prepare_candidates(state)
+    asnumpy = cp.asnumpy
+    downloads = []
+    def record(array, *args, **kwargs):
+        downloads.append(array)
+        return asnumpy(array, *args, **kwargs)
+    monkeypatch.setattr(cp, 'asnumpy', record)
+    state.r[1, 0] += .01
+    nl.prepare_candidates(state)
+    assert downloads == []
+    state.box[0,0] += .001
+    nl.prepare_candidates(state)
+    assert len(downloads) == 1 and downloads[0] is state.box
+    valid = state.r.copy()
+    state.r[-1, -1] = cp.nan
+    with pytest.raises(ValueError, match='finite'): nl.prepare_candidates(state)
+    state.r = valid
+    nl.prepare_candidates(state)
+    state.box[-1, -1] = cp.inf
+    with pytest.raises(ValueError, match='finite'): nl.prepare_candidates(state)
+
+
 def test_self_images_and_half_list_reconstruct_full_list():
     state = state_of([[.3, .2, .1]], cell=(1.5, 1.6, 1.7))
     nl = VerletCudaNeighborList(1, 1, 2.2, skin=.4)
@@ -127,7 +152,7 @@ def test_candidate_boundary_can_enter_cutoff_before_rebuild():
     [[0., -1., 0.], [1., 0., 0.], [0., 0., 1.]]])
 def test_safe_affine_cell_reuse_updates_offsets(f):
     state = state_of([[.1, .1, .1], [11.7, .2, .1]])
-    nl = VerletCudaNeighborList(2, 1, 2., skin=.6)
+    nl = VerletCudaNeighborList(2, 1, 2., skin=.6, cell_policy="deformation")
     old = assert_oracle(nl, state)
     old_copy = [cp.asnumpy(a).copy() for a in old]
     state.r = state.r @ cp.asarray(f)
