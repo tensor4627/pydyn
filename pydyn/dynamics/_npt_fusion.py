@@ -37,7 +37,9 @@ _FLOW = cp.ElementwiseKernel(
 
 
 def supported(config, state, barostat, forces=None):
-    if (type(config) is not BarostatConfig or 'rate_tensor' in vars(config)
+    from .ensembles.barostat import _COMPILER_METHODS
+    method = getattr(config, 'rate_tensor', None)
+    if (type(config) is not BarostatConfig or getattr(method, '__func__', method) is not _COMPILER_METHODS['rate_tensor']
             or not config.components or config.components != tuple(c for c in ('x','y','z') if c in config.components)):
         return False
     n=state.N;count=len(config.components)
@@ -113,8 +115,14 @@ def compile_fragment(sim, *, resident=False):
             if output is not None:
                 state.p,state.r=output
                 return
-            momentum._apply_forces(state,context,dtp,forces)
-            position.apply(state,context,position_dt)
+            def reference():
+                momentum._apply_forces(state,context,dtp,forces)
+                position.apply(state,context,position_dt)
+            if resident:
+                from ._native_execution import retain_storage
+                retain_storage(state, ('p', 'r'), reference)
+            else:
+                reference()
             return
         # One complete current-storage check, including the returned force.
         # Static axis/count/time argument construction belongs to preparation.
@@ -137,5 +145,6 @@ def compile_fragment(sim, *, resident=False):
         state.p,state.r=_FLOW(state.p,state.r,forces,state.m,coefficients,
                              dtp,position_dt,Constants.e_to_mv2)
     apply.native_executor=native
+    apply.first_index=next(index for index, (op, _) in enumerate(ops) if op is momentum)
     apply.native_nodes=remaining_nodes(sim,native) if native is not None else {}
     return apply

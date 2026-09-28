@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from ase.build import bulk
 
-from pydyn import State, SimulationContext, TargetStress
+from pydyn import State, SimulationContext
 from pydyn.dynamics import Simulation
 from pydyn.dynamics.ensembles import VelocityVerlet, NVTNoseHoover
 from pydyn.forces import ForceEvaluator, NEPForceModel
@@ -30,7 +30,7 @@ def make_plain():
         SharedNeighborList.bind({"nep": physical}, skin=.3)
         evaluator = ForceEvaluator.from_model(physical)
         ensemble = VelocityVerlet(evaluator) if kind == "nve" else NVTNoseHoover(.1, evaluator)
-        sim = Simulation(state, SimulationContext(target_temp=300., target_stress=TargetStress.constant({}, unit="GPa"), constraints=[]), .001, [], ensemble)
+        sim = Simulation(state, SimulationContext(target_temp=300., constraints=[]), .001, [], ensemble)
         return sim, physical
 
     yield make
@@ -61,3 +61,40 @@ def test_plain_native_matches_unprepared_steps(make_plain, kind):
     for name in ("r", "p", "box"):
         cp.testing.assert_allclose(getattr(reference.state, name), getattr(native.state, name), rtol=0, atol=1e-10)
     assert physical.evaluation_count > 0
+
+
+def test_midstep_native_failure_locks_without_advancing_counters(make_plain):
+    from pydyn.dynamics.compiler import PointwiseOp, PointwiseProgram, Store
+    from pydyn.dynamics.compiler.ir import literal
+    sim, _ = make_plain('nve')
+    overflow = PointwiseOp(PointwiseProgram((Store('r', literal(1e308) * literal(1e308)),)))
+    sim.ensemble.op_list.insert(-1, (overflow, 1.))
+    report = sim.prepare(backend='device')
+    assert report['execution_type'] == 'resident', report
+    with pytest.raises(ValueError, match='Geometry must be finite'):
+        sim.run(1)
+    assert sim._failed and sim.step_count == 0 and sim.time == 0.
+    with pytest.raises(RuntimeError, match='fresh checkpoint'):
+        sim.prepare(backend='device')
+
+
+def test_class_evaluator_override_preserves_checked_force_composition(make_plain, monkeypatch):
+    reference, _ = make_plain('nve')
+    compiled, _ = make_plain('nve')
+    original = ForceEvaluator.compute
+    calls = []
+    def doubled(self, *args, **kwargs):
+        values = dict(original(self, *args, **kwargs))
+        if 'forces' in values:
+            values['forces'] = values['forces'] * 2.
+            calls.append(1)
+        return values
+    monkeypatch.setattr(ForceEvaluator, 'compute', doubled)
+    report = compiled.prepare(backend='device')
+    assert report['execution_type'] != 'resident', report
+    reference.run(3)
+    compiled.run(3)
+    assert calls
+    for name in ('r', 'p', 'box'):
+        cp.testing.assert_allclose(getattr(reference.state, name), getattr(compiled.state, name),
+                                   rtol=0, atol=1e-10)

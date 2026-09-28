@@ -147,8 +147,13 @@ class SharedNeighborList:
             if self._master is None:
                 self._master = VerletCudaNeighborList(state.N, self.initial_capacity,
                     self.cutoff, skin=self.skin, list_type="full", cell_policy=self.cell_policy)
-            self._current_r, self._current_h = self._master.prepare_candidates(state)
+            self._master.prepare_candidates(state)
             self._snapshot = InputSnapshot(state, None, GEOMETRY_FIELDS, (), ())
+            # A numeric cache hit can come from another State, or from a
+            # replacement array. Never retain writable arrays from the caller.
+            owned = self._snapshot.values[0]
+            self._current_r = cp.ascontiguousarray(owned['r'], dtype=cp.float64)
+            self._current_h = cp.ascontiguousarray(owned['box'], dtype=cp.float64)
             self.geometry_count += 1
 
     def _find(self, state, name):

@@ -699,3 +699,17 @@ Before handing off a change:
 - Examples and docs link to the new workflow.
 - Targeted tests and full `python -m pytest -q` have been run in a CUDA/CuPy
   environment.
+
+### Optional execution adapters
+
+Core dynamics does not import optional integration packages to discover providers or hooks.
+Exact-class adapters register immutable trust checks and resident bindings; registrations
+are frozen in prepared signatures. Unknown subclasses and method overrides keep checked
+Python boundaries. Integrations own model serialization, history publication, geometry
+validation and log scheduling. Physical resident NEP has an empty model/history binding.
+
+Reference affine fallbacks copy returned arrays into resident buffers before the next
+captured node, and consume an acquired force packet once. Chain helper overrides keep
+the reference recurrence. CUDA source transformations check each expected token occurs
+exactly once; unknown layouts fail before capture. Temperature ramp chain masses use
+the reference target temperature while each substep resolves its current target.

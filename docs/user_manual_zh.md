@@ -192,6 +192,24 @@ PyDyn 是一个基于 CuPy/CUDA 的动力学、Monte Carlo 与最小化框架，
 晶胞和自旋自由度。它目前仍属于研究代码风格的项目：示例是最佳起点，
 公共 API 也仍在逐步完善。
 
+### 邻居列表默认重建策略
+
+`SharedNeighborList` 和 `VerletCudaNeighborList` 的默认 `cell_policy` 已从
+`"deformation"` 改为 `"lammps"`。足够大的全周期晶胞使用晶胞角点运动的 skin
+判据；非周期晶胞使用笛卡尔位移。小晶胞、多镜像和混合周期条件保留仿射安全
+回退。需要原有策略时，请显式传入 `cell_policy="deformation"`。重建时固定原子
+winding，整晶胞运动仍会触发安全检查。
+
+### 原生执行的回退和失败
+
+普通 NVE/NVT 的 resident 路径不要求设置压力目标。压力图仅支持经过验证的
+CuPy 13.6.0 FP64 LU 接口；其他版本、未知接口或开启 linalg 错误检查时保留
+经检查的 Python/CuPy 路径。该限制不影响普通 MD 的使用。
+
+执行前的配置检查失败，或完整步之后的无 hook 观察器异常，可以修正后重新
+`prepare()`。原生/混合步中途失败需要从独立检查点新建模拟；重新 prepare
+不能修复半步状态。原生计数器只记录成功完成提交校验的步，失败不会回滚数组。
+
 ## 动力学导入入口
 
 动力学驱动器、初始化器和系综统一从 `pydyn.dynamics` 导入，与

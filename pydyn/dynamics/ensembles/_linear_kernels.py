@@ -17,8 +17,10 @@ _affine = cp.ElementwiseKernel(
 def compatible(config, A, X, b):
     # Only the built-in configuration guarantees that these components cannot
     # generate off-diagonal rates. Never infer diagonality from a tolerance.
-    from .barostat import BarostatConfig
+    from .barostat import BarostatConfig, _COMPILER_METHODS
     return (type(config) is BarostatConfig
+            and getattr(config.rate_tensor, '__func__', config.rate_tensor)
+                is _COMPILER_METHODS['rate_tensor']
             and all(c in ('x', 'y', 'z') for c in config.components)
             and all(isinstance(a, cp.ndarray) and a.dtype == cp.float64
                     and a.device.id == cp.cuda.runtime.getDevice()

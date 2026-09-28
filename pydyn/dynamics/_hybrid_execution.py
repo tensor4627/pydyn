@@ -31,11 +31,9 @@ def supported(sim):
         return 'Layered execution requires built-in contiguous FP64 State'
     if not 1 <= len(sim.ensemble.op_list) <= 128:
         return 'Layered execution supports 1..128 declared operators'
-    # This is an MD adapter, never an extension of the pyGAS spin ABI.
-    if sim.state.has_extension('spin') and any(type(h).__module__.startswith('pydyn.sampling') for h in sim.hooks):
-        return 'Spin sampling remains outside the supported pyGAS domain'
-    if hasattr(sim.ensemble.force_evaluator, "bias"):
-        return "Sampling configurations rejected by the continuous adapter retain their original path"
+    from ._execution_adapters import evaluator_adapter
+    if evaluator_adapter(sim.ensemble.force_evaluator) is not None:
+        return "Optional force integrations rejected by their resident adapter retain their original path"
     arrays = [sim.state.r, sim.state.p, sim.state.m, sim.state.box]
     for _, extension in sim.state.iter_extensions():
         for name, value in vars(extension).items():

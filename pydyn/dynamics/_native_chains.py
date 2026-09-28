@@ -10,8 +10,7 @@ def compile_nodes(sim, module):
     if not hasattr(module, 'ChainExecutor'):
         return {}
     nodes={}
-    for index in (0,1,8,9):
-        op,scale=sim.ensemble.op_list[index]
+    for index, (op, scale) in enumerate(sim.ensemble.op_list):
         originals=nhc._NATIVE_CHAIN_ORIGINALS.get(type(op))
         if originals is None or any(function(getattr(op,name,None)) is not original
                                     for name,original in originals.items()):

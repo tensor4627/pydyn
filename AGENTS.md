@@ -26,12 +26,6 @@
 - Agents may create branches, commits, pushes, and merge requests for requested work. Complete relevant verification and fixes, update the merge request, then hand off for review.
 - Do not merge, enable automatic merging, or push directly to `main`; the project owner performs the merge.
 
-## Development branch flow
-
-- `main-dev` carries ordinary PyDyn acceleration without the `pydyn.sampling` package; `sampling-dev` carries the sampling runtime and the same core acceleration.
-- Put reusable core changes on `main-dev` first, then merge them into `sampling-dev`. Keep sampling-only changes on `sampling-dev`. Split mixed commits by behavior, tests and documentation before porting their core portion.
-- Verify both branches independently. Never merge `sampling-dev` into `main-dev`.
-
 ## Force cache invariants
 
 - The legacy `CudaNeighborList` extension launches on CUDA's default stream. Bridge nondefault CuPy streams before coordinate search and after output conversion.
@@ -70,6 +64,13 @@
 - Property planning may expand requests only within explicitly declared read-before-write operators and provider input lifetimes; preserve operation order, time coefficients, and opaque predictor evaluations.
 
 ## Dynamics package boundaries
+
+- Optional execution integrations register immutable exact-class adapters from
+  their own package. Core provider/hook probes must not import optional packages.
+  Freeze registrations in prepared signatures; unknown overrides retain checked
+  Python execution. Resident reference fallbacks preserve owned storage and
+  consume acquired force packets once. Partial native/hybrid failures require
+  fresh restoration; native counters advance only after commit validation.
 
 - Prepared execution is explicit and instance-local. Freeze operator structure and routing, but keep numeric arrays and thermodynamic targets live. Revalidate at public run/direct-step entry and after opaque callbacks; preserve request scopes, operation order, geometry notifications, failure locking and checkpoint restoration without plans.
 - Plain provider eligibility must work without importing the optional sampling or Torch stack. Native resident execution owns its buffers, warms up independent data, and reports resident, hybrid and fallback coverage separately. Unknown operators remain checked Python boundaries; graph submissions are not kernel counts or throughput evidence.

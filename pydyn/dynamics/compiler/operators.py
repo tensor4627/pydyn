@@ -22,8 +22,8 @@ class PointwiseOp(Operator):
 
     def apply(self, state, context, dt):
         import cupy as cp
-        from .codegen import CompiledRegion
-        key = (self.program, cp.cuda.runtime.getDevice())
+        from .codegen import CompiledRegion, generate_source
+        key = (generate_source([self.program]), cp.cuda.runtime.getDevice())
         if key != self._compiled_key:
             self._compiled = CompiledRegion([self.program])
             self._compiled_key = key

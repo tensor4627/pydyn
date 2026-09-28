@@ -5,6 +5,21 @@ import numpy as np
 import cupy as cp
 from .barostat import BarostatConfig, CELL_COMPONENTS, COUPLING_COMPONENTS
 
+
+def dynamic_source():
+    """Transform only the exact checked built-in pressure kernel layout."""
+    source = _update.code
+    substitutions = (
+        ('double tx, double ty, double tz,\n double txy, double txz, double tyz',
+         'const double* target'),
+        (' const double target[6]={tx,ty,tz,txy,txz,tyz};', ''),
+    )
+    for original, replacement in substitutions:
+        if source.count(original) != 1:
+            raise RuntimeError('Unsupported pressure kernel source layout')
+        source = source.replace(original, replacement, 1)
+    return source
+
 _update = cp.RawKernel(r'''extern "C" __global__ void box_drive(
  const double* total, const double* kinetic, const double* gradient,
  const double* volume, double* p, int active, int coupled, long long n,

@@ -53,6 +53,20 @@ def test_fallback(kind):
     cp.testing.assert_array_equal(actual, npt.solve_linear_evolution(A, X, .01))
 
 
+@pytest.mark.parametrize('override', ['instance', 'class'])
+def test_overridden_rate_tensor_preserves_shear(monkeypatch, override):
+    config = BarostatConfig.aniso(1.)
+    rate = cp.asarray([[0., .2, 0.], [.2, 0., 0.], [0., 0., 0.]])
+    if override == 'instance':
+        config.rate_tensor = lambda rates: rate
+    else:
+        monkeypatch.setattr(BarostatConfig, 'rate_tensor', lambda self, rates: rate)
+    actual = npt._configured_evolution(config, config.rate_tensor(cp.zeros(3)), cp.eye(3), .5)
+    expected = npt.solve_linear_evolution(rate, cp.eye(3), .5)
+    cp.testing.assert_allclose(actual, expected, rtol=0, atol=1e-14)
+    assert float(actual[0, 1]) > .1
+
+
 @pytest.mark.parametrize('components,couple', [(('x','y','z'), 'xyz'),
     (('x','y','z'), 'none'), (('x',), 'none'), (('x','y'), 'xy'),
     (('x','y','z','xy'), 'none')])

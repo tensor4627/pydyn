@@ -594,3 +594,14 @@ python -m pytest -q
 - 状态扩展实现 `copy()` 和有意义的配置比较。
 - 示例和文档链接到新工作流。
 - 已在 CUDA/CuPy 环境中运行针对性测试和完整的 `python -m pytest -q`。
+
+### 可选执行适配器
+
+核心动力学不会为了探测 provider/hook 而导入可选集成包。集成包注册精确类型的
+不可变信任检查和 resident binding；准备后的签名冻结注册身份。未知子类和方法
+覆盖保留经检查的 Python 边界。集成包负责模型序列化、历史发布、几何校验和日志
+调度；普通 NEP 的 model/history binding 为空。
+
+仿射参考回退在下个图节点前将返回数组写入 resident buffer，已获取的力包只使用
+一次。chain helper 覆盖保留参考递推。CUDA 源码转换逐项验证目标文本恰好出现
+一次，未知布局在 capture 前失败。温度 ramp 的链质量使用参考温度，子步使用当前目标。

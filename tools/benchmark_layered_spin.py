@@ -12,7 +12,10 @@ import time
 
 def digest(path):
     with Path(path).open('rb') as handle:
-        return hashlib.file_digest(handle, 'sha256').hexdigest()
+        checksum = hashlib.sha256()
+        for block in iter(lambda: handle.read(1024 * 1024), b''):
+            checksum.update(block)
+        return checksum.hexdigest()
 
 
 def main():

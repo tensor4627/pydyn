@@ -278,3 +278,10 @@ class ForceEvaluator:
                 f"{model_name} missing requested results: {missing}. "
                 f"Available results: {available}"
             )
+
+
+# Preserve original evaluator behavior when optional execution bypasses Python.
+_EXECUTION_ORIGINALS = {name: getattr(ForceEvaluator, name) for name in
+    ('compute', 'compute_fresh', '_compute', 'planned_requests', 'invalidate',
+     'validate_properties', 'begin_batch', 'end_batch', '_evaluate_model',
+     '_compute_method', '_validate_results', 'providers', '_notify_batch')}

@@ -210,22 +210,13 @@ public:
                 }
                 finite(a.at("p"),"momenta");finite(a.at("m"),"masses");
                 if(!(a.at("m")>0).all().item<bool>())throw std::runtime_error("Masses must be positive");
-                if(configured) {execute_plan(stream);} else {
-                stage("barostat_chain",[&]{barostat(stream);});stage("thermostat",[&]{graphs[0]->launch(stream);});
-                forces(stream);stage("barostat_drive",[&]{graphs[2]->launch(stream);});
-                stage("npt_first",[&]{launch_flow(flow,1,ptr("p"),ptr("r"),ptr("force"),ptr("m"),ptr("box_p"),ptr("W"),ptr("p"),ptr("r"),stream);});
-                stage("box",[&]{launch_flow(flow,0,ptr("h"),ptr("r"),nullptr,ptr("m"),ptr("box_p"),ptr("W"),ptr("h"),nullptr,stream);});
-                valid=false;forces(stream);
-                stage("npt_second",[&]{launch_flow(flow,2,ptr("p"),ptr("r"),ptr("force"),ptr("m"),ptr("box_p"),ptr("W"),ptr("p"),nullptr,stream);});
-                stage("barostat_drive",[&]{graphs[3]->launch(stream);});
-                stage("thermostat",[&]{graphs[1]->launch(stream);});stage("barostat_chain",[&]{barostat(stream);});
-                if(graphs.size()==6)stage("constraints",[&]{graphs[5]->launch(stream);});
-                }
-                clock+=flow.dt;++steps;
+                if(!configured)throw std::runtime_error("Resident execution requires a configured operator plan");
+                execute_plan(stream);
                 // A second validation at commit is intentional; no validity cache.
                 stage("commit",[&]{if(model)validate_output();
                 if(!torch::equal(snapshot_r,a.at("r")) || !torch::equal(snapshot_h,a.at("h")))throw std::runtime_error("Unnotified resident geometry mutation");
                 ++committed;});
+                clock+=flow.dt;++steps;
             }
         } catch(...) {failed=true;throw;}
     }

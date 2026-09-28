@@ -46,6 +46,30 @@ def test_invalid_requirements():
     with pytest.raises(ValueError): NeighborRequest(3., "unknown")
 
 
+@pytest.mark.parametrize('replacement', [False, True])
+def test_equal_geometry_hit_does_not_borrow_mutated_old_arrays(replacement):
+    from ase import Atoms
+    atoms = Atoms('Cu2', positions=[[0, 0, 0], [7, 0, 0]], cell=[8, 8, 8], pbc=True)
+    first = State().from_atoms(atoms)
+    current = first.copy()
+    view = SharedNeighborList({'nep': 2.}, skin=.3).view('nep')
+    view.find_candidate_csr(first)
+    old_r, old_h = first.r, first.box
+    if replacement:
+        first.r, first.box = current.r, current.box
+        current = first
+    old_r[0, 0] += .25
+    old_h *= 1.1
+    _, _, images, _, cell = view.find_candidate_csr(current)
+    cp.testing.assert_array_equal(images @ cell, images @ current.box)
+    i, j, offsets = view.find_neighbor(current)
+    expected_i, expected_j, expected_s = neighbor_list('ijS', atoms, 2.)
+    expected = {(int(a), int(b), tuple(s @ atoms.cell.array))
+                for a, b, s in zip(expected_i, expected_j, expected_s)}
+    actual = set(zip(cp.asnumpy(i), cp.asnumpy(j), map(tuple, cp.asnumpy(offsets))))
+    assert actual == expected
+
+
 def test_candidate_csr_is_stable_and_filtered_views_are_lazy():
     from ase import Atoms
     atoms = Atoms('Ga3', positions=[[0,0,0], [3.1,0,0], [10,0,0]], cell=[30,30,30], pbc=True)

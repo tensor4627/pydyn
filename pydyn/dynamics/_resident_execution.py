@@ -1,6 +1,5 @@
 """Preparation and public boundaries for the optional native resident loop."""
 import ctypes as ct
-import io
 from types import SimpleNamespace
 import cupy as cp
 import numpy as np
@@ -46,41 +45,47 @@ def runtime_methods(sim):
     from ._execution import function
     from ..schedules import as_schedule
     sources=[as_schedule(sim.context.target_temp if sim.context.target_temp is not None else 1.)]
-    sources.extend(v.source for v in sim.context.target_stress._schedules.values())
-    return (function(sim.context.resolve),function(sim.context.target_stress.resolve),
+    target = sim.context.target_stress
+    sources.extend(v.source for v in stress_schedules(sim).values())
+    return (function(sim.context.resolve),function(target.resolve) if target is not None else None,
             tuple(function(s.value_at) for s in sources),
             tuple((function(c.apply),c.removed_dof) for c in sim.context.constraints))
+
+
+def stress_schedules(sim):
+    target = sim.context.target_stress
+    return {} if target is None else target._schedules
 
 
 def native_support(sim, instructions=None):
     from ._atomic_nodes import thermal_methods_supported
     if not thermal_methods_supported(sim):
         return "Custom temperature/DOF semantics retain Python execution"
-    from ._execution import trusted_evaluator, trusted_hook
+    from ._execution import trusted_evaluator
+    from ._execution_adapters import resident_binding
     from ..state import State
     from ..context import SimulationContext, TargetStress, _RESIDENT_RESOLVERS
     from ._execution import function
     if type(sim.state) is not State or type(sim.context) is not SimulationContext or 'resolve' in vars(sim.context):
         return 'Custom state/context execution retains Python boundaries'
-    if (type(sim.context.target_stress) is not TargetStress
-            or function(sim.context.resolve) is not _RESIDENT_RESOLVERS[0]
-            or function(sim.context.target_stress.resolve) is not _RESIDENT_RESOLVERS[1]):
+    target = sim.context.target_stress
+    if (function(sim.context.resolve) is not _RESIDENT_RESOLVERS[0]
+            or (target is not None and (type(target) is not TargetStress
+                or function(target.resolve) is not _RESIDENT_RESOLVERS[1]))):
         return 'Overridden context/stress resolution retains Python execution'
     # Plain providers must not import the optional sampling/Torch stack merely
     # to discover that the native NEP adapter does not apply.
     from ..forces.evaluator import ForceEvaluator
     from ..forces.nep_force import NEPForceModel
     evaluator = sim.ensemble.force_evaluator
-    if type(evaluator) is ForceEvaluator:
-        if type(evaluator.registry.default_model) is not NEPForceModel:
-            return 'Native loop requires one NEP provider; use checked Python boundaries'
-        BiasedForceEvaluator = None
-    else:
-        import sys
-        sampling = sys.modules.get('pydyn.sampling.integrations.pydyn')
-        BiasedForceEvaluator = getattr(sampling, 'BiasedForceEvaluator', None)
-        if BiasedForceEvaluator is None or type(evaluator) is not BiasedForceEvaluator:
-            return 'Unknown force evaluator retains checked Python execution'
+    binding = resident_binding(evaluator)
+    if binding is None or not trusted_evaluator(evaluator):
+        return 'Unknown force evaluator retains checked Python execution'
+    if type(binding.base.registry.default_model) is not NEPForceModel:
+        return 'Native loop requires one NEP provider; use checked Python boundaries'
+    reason = binding.unsupported(sim)
+    if reason:
+        return reason
     pbc = None if sim.state.pbc is None else cp.asarray(sim.state.pbc)
     if pbc is None or pbc.shape != (3,) or not bool(cp.all(pbc)):
         return 'Native NEP neighbor loop requires full three-dimensional PBC'
@@ -94,38 +99,23 @@ def native_support(sim, instructions=None):
     if any(hasattr(op,'config') and op.config is not config for op,_ in sim.ensemble.op_list):
         return 'Different NPT component configurations retain Python execution'
     if instructions is None:
-        first,last=sim.ensemble.op_list[0][0],sim.ensemble.op_list[9][0]
-        if (first.ploop,first.pchain)!=(last.ploop,last.pchain):
-            return 'Asymmetric pressure chains retain Python execution'
+        return 'Resident execution requires a compiled operator program'
     evaluator = sim.ensemble.force_evaluator
     from ..forces.evaluator import ForceEvaluator
-    if type(evaluator) not in (BiasedForceEvaluator, ForceEvaluator) or not trusted_evaluator(evaluator):
-        return 'Native loop requires the built-in NEP + sampling evaluator'
-    bias = getattr(evaluator, "bias", None)
-    if bias is not None:
-        from ..sampling.integrations.pydyn import _RESIDENT_ORIGINALS as bias_methods
-    from ._execution import function
-    if bias is not None and any(function(getattr(bias,k)) is not v for k,v in bias_methods.items()):
-        return 'Overridden sampling methods retain Python execution'
     from ..constraints import RemoveCOMMomentum, _RESIDENT_COM_APPLY
-    if (sim.hooks != ([] if bias is None else [bias]) or (bias is not None and not trusted_hook(bias)) or sim.updaters
+    if (sim.hooks != binding.hooks or sim.updaters
             or any(type(c) is not RemoveCOMMomentum or function(c.apply) is not _RESIDENT_COM_APPLY for c in sim.context.constraints)):
         return 'Custom hooks/updaters/constraints retain Python execution'
-    if bias is not None:
-        import torch
-    if bias is not None and (bias.runtime.config.mode != 'static' or bias.runtime.neighbor_protocol != 'pairs_v1'
-            or not isinstance(getattr(bias.runtime.runner, 'model', None), torch.jit.ScriptModule)):
-        return 'Native sampling requires a static original pairs_v1 TorchScript artifact'
     from ..schedules import Constant, LinearRamp, as_schedule, _RESIDENT_SCHEDULE_VALUES
     if type(as_schedule(sim.context.target_temp if sim.context.target_temp is not None else 1.)) not in (Constant, LinearRamp):
         return 'Custom temperature schedule retains Python execution'
-    if any(type(v.source) not in (Constant, LinearRamp) for v in sim.context.target_stress._schedules.values()):
+    if any(type(v.source) not in (Constant, LinearRamp) for v in stress_schedules(sim).values()):
         return 'Custom pressure schedule retains Python execution'
     sources=[as_schedule(sim.context.target_temp if sim.context.target_temp is not None else 1.)]
-    sources.extend(v.source for v in sim.context.target_stress._schedules.values())
+    sources.extend(v.source for v in stress_schedules(sim).values())
     if any(function(s.value_at) is not _RESIDENT_SCHEDULE_VALUES[type(s)] for s in sources):
         return 'Overridden schedules retain Python execution'
-    base = evaluator.base if bias is not None else evaluator
+    base = binding.base
     physical = base.registry.default_model
     if type(physical) is not NEPForceModel or any(v is not physical for v in base.registry._providers.values()):
         return 'Native loop requires one NEP provider'
@@ -140,10 +130,10 @@ def native_support(sim, instructions=None):
         raise RuntimeError('Incompatible NEP candidate ABI version')
     if physical._candidates is None or physical.neighbor_backend != 'pydyn':
         return 'Native loop requires NEP candidate CSR support'
-    if type(physical.neighbor_list) is not NeighborView or (bias is not None and type(bias.neighbor_list) is not NeighborView):
+    if type(physical.neighbor_list) is not NeighborView:
         return 'Native loop requires shared checked neighbor views'
     service = physical.neighbor_list.service
-    if (bias is not None and service is not bias.neighbor_list.service) or type(service) is not SharedNeighborList:
+    if type(service) is not SharedNeighborList or not binding.check_neighbor_service(service):
         return 'Native loop requires one shared neighbor service'
     master=service._master
     if master is not None and (master.delay,master.every,master.check,master.safety_check)!=(0,1,True,True):
@@ -164,8 +154,9 @@ class ResidentExecution:
         instructions = getattr(plan, "native_operator_program", None)
         from .compiler.npt import BAROSTAT, THERMOSTAT, DRIVE, POINTWISE, ATOMIC_POSITION, ATOMIC_MOMENTUM, BERENDSEN
         evaluator = sim.ensemble.force_evaluator
-        self.bias = getattr(evaluator, "bias", None)
-        self.physical = (evaluator.base if self.bias is not None else evaluator).registry.default_model
+        from ._execution_adapters import resident_binding
+        self.binding = resident_binding(evaluator)
+        self.physical = self.binding.base.registry.default_model
         service = self.physical.neighbor_list.service
         self.service = service
         state = sim.state
@@ -213,8 +204,7 @@ class ResidentExecution:
         self.tensors = {k:tensor(a) for k,a in arrays.items()}
         kernels,self.kernel_owners = kernel_packet()
         self.neighbors = module.NativeNeighbors(self.tensors['r'],self.tensors['h'],service.cutoff,service.skin,
-            (self.bias.runtime.config.neighbor_rc if self.bias is not None else service.cutoff),
-            (self.bias.runtime.config.max_neighbors if self.bias is not None else 1),kernels)
+            *self.binding.neighbor_parameters(service),kernels)
         self.neighbors.set_policy({'lammps':0,'deformation':1,'rebuild':2}[service.cell_policy])
         # Warm unrelated state; graph capture queues operations without replaying
         # them on the live trajectory. Keep graph allocations in private pools.
@@ -228,9 +218,7 @@ class ResidentExecution:
             lu,piv,info=self.blas_scratch
             self.lu_addresses=cp.asarray([lu.data.ptr],dtype=cp.uintp)
             from .ensembles.barostat import CELL_COMPONENTS,COUPLING_COMPONENTS
-            dynamic_source=_drive_kernels._update.code.replace(
-                'double tx, double ty, double tz,\n double txy, double txz, double tyz', 'const double* target').replace(
-                ' const double target[6]={tx,ty,tz,txy,txz,tyz};','')
+            dynamic_source = _drive_kernels.dynamic_source()
             self.dynamic_drive=cp.RawKernel(dynamic_source,'box_drive',options=('--fmad=false',))
             active=sum(1<<CELL_COMPONENTS.index(c) for c in config.components)
             coupled=sum(1<<CELL_COMPONENTS.index(c) for c in COUPLING_COMPONENTS[config.couple])
@@ -321,19 +309,15 @@ class ResidentExecution:
                     constraint.apply(s,sim.conditions)
             self.constraint_segment=CapturedSegment(_native_npt,lambda:constrain(dummy),lambda:constrain(state))
             graphlist.append(self.constraint_segment.graph)
-        artifact = io.BytesIO()
-        if self.bias is not None:
-            torch.jit.save(self.bias.runtime.runner.model,artifact)
         bridge = [ct.cast(self.physical._candidates,ct.c_void_p).value,
                   ct.cast(self.physical._lib.pydyn_nep_error,ct.c_void_p).value,self.engine.ptr]
         axes = [config.components.index(a) if config is not None and a in config.components else -1 for a in ('x','y','z')]
-        self.sampling_implementation = ('Original pyGAS TorchScript forward/backward (dynamic pairs)'
-            if self.bias is not None else 'Physical NEP without sampling')
-        self.program = module.ResidentProgram(self.tensors,self.bias.runtime.state if self.bias is not None else {},graphlist,self.neighbors,
-            artifact.getvalue(),bridge,axes,sim.dt,Constants.e_to_mv2,Constants.kB*(sim.conditions.target_temp if sim.conditions.target_temp is not None else 1.),
+        self.sampling_implementation = self.binding.implementation
+        self.program = module.ResidentProgram(self.tensors,self.binding.history or {},graphlist,self.neighbors,
+            self.binding.artifact,bridge,axes,sim.dt,Constants.e_to_mv2,Constants.kB*(sim.conditions.target_temp if sim.conditions.target_temp is not None else 1.),
             sim.conditions.particle_dof(state),Constants.mv2_to_e,
             barostat.pressure_dof if barostat is not None else 0.,len(barostat.R)-1 if barostat is not None else 0,
-            self.bias.runtime.config.cv_size if self.bias is not None else 0)
+            self.binding.cv_size)
         if instructions is not None:
             thermal_slots = {g.operator_index:i for i,g in enumerate(thermal)}
             drive_slots = iter(range(len(thermal),len(thermal)+len(self.drive_segments)))
@@ -365,52 +349,40 @@ class ResidentExecution:
             s=as_schedule(source)
             return ([s.value,s.value,0.,0.,factor] if type(s) is Constant
                     else [s.start,s.stop,s.start_time,s.end_time,factor])
-        stress=self.sim.context.target_stress._schedules
+        stress=stress_schedules(self.sim)
         return [encode(self.sim.context.target_temp if self.sim.context.target_temp is not None else 1.,Constants.kB)]+[
             encode(stress[k].source,stress[k].factor) if k in stress else [0.,0.,0.,0.,1.]
             for k in ('x','y','z','xy','xz','yz')]
 
     def key(self):
         # Freeze captured scalar/configuration inputs, not evolving state arrays.
-        b=self.bias; p=self.physical; s=self.service
+        p=self.physical; s=self.service
         from ..forces.nep_force import _RESIDENT_ORIGINALS as nep_methods
-        if b is not None:
-            from ..sampling.integrations.pydyn import _RESIDENT_ORIGINALS as bias_methods
         from ._execution import function
-        return (runtime_methods(self.sim),self.sim.context.target_temp,repr(self.sim.context.target_stress._schedules),
+        return (runtime_methods(self.sim),self.sim.context.target_temp,repr(stress_schedules(self.sim)),
                 tuple(id(function(getattr(p,k))) for k in nep_methods),
-                tuple(id(function(getattr(b,k))) for k in bias_methods) if b is not None else None,
+                self.binding.key(),
                 (s._master.delay,s._master.every,s._master.check,s._master.safety_check) if s._master is not None else None,
-                p.cache_parameter_key(),id(p._candidates), (b.runtime.fingerprint,id(b.runtime.runner.model),b.runtime.config) if b is not None else None, s.cutoff,s.skin,s.cell_policy,
+                p.cache_parameter_key(),id(p._candidates), s.cutoff,s.skin,s.cell_policy,
                 self.barostat.reference_hydrostatic_pressure if self.barostat is not None else None,
                 tuple((name,tuple((k,repr(v)) for k,v in sorted(vars(ext).items())
                                  if not isinstance(v,cp.ndarray))) for name,ext in self.sim.state.iter_extensions()),
                 tuple((id(o),getattr(o,'interval',None)) for o in self.sim.observers))
 
     def _model_signature(self):
-        # Freeze all serialized attributes/methods, including custom scalars and
-        # unregistered tensors, without knowing any particular CV or bias.
-        if self.bias is None:
-            return None
-        import hashlib
-        import torch
-        artifact = io.BytesIO()
-        torch.jit.save(self.bias.runtime.runner.model, artifact)
-        return hashlib.sha256(artifact.getvalue()).digest()
+        return self.binding.model_signature()
 
     def validate(self):
         from ._atomic_nodes import thermal_methods_supported
         if not thermal_methods_supported(self.sim):
             raise RuntimeError("Temperature/DOF semantics changed; call prepare() again")
-        import torch
         if cp.cuda.runtime.getDevice()!=self.sim.state.r.device.id:
             raise RuntimeError("Current CUDA device differs from resident state")
         if self._model_signature() != self.model_signature:
             raise RuntimeError('Native sampling model/configuration changed; call prepare() again')
         if self.key()!=self.frozen:
             raise RuntimeError('Native configuration changed; call prepare() again')
-        if self.bias is not None and self.bias.runtime.last_step!=self.sim.step_count:
-            raise RuntimeError('Native MD and sampling clocks diverged')
+        self.binding.validate(self)
 
     def run(self,nsteps):
         from operator import index
@@ -424,13 +396,12 @@ class ResidentExecution:
             for observer in self.sim.observers:
                 interval = observer_interval(observer) or 1
                 remaining = min(remaining, interval-self.sim.step_count % interval)
-            runtime = self.bias.runtime if self.bias is not None else None
-            if runtime is not None and runtime.log_dir is not None:
-                interval = runtime.config.log_interval
+            interval = self.binding.log_interval
+            if interval is not None:
                 remaining = min(remaining,interval-self.sim.step_count % interval)
             self._run_chunk(remaining)
-            if runtime is not None and runtime.log_dir is not None and self.sim.step_count % runtime.config.log_interval == 0:
-                runtime._write_logs(runtime.current)
+            if interval is not None and self.sim.step_count % interval == 0:
+                self.binding.write_logs()
             for observer in due_observers(self.sim.observers, self.sim.step_count):
                 observer(self.sim)
                 self.plan.validate()
@@ -442,59 +413,35 @@ class ResidentExecution:
         origin=cp.cuda.get_current_stream()
         ready=origin.record()
         cp.cuda.Stream.null.wait_event(ready)
+        failure = None
         try:
             self.program.run(nsteps,self.sim.step_count,self.sim.time)
+        except BaseException as error:
+            failure = error
+            raise
         finally:
-            # Include partial-step counter semantics on failure. The caller locks
-            # the trajectory; it must never replay the reference implementation.
+            # Only successfully committed steps advance public counters. Arrays
+            # may contain a partial failed step; fresh restoration is required.
             self.sim.step_count=self.program.step_count
             self.sim.time=self.program.time
             done=cp.cuda.Stream.null.record();origin.wait_event(done)
             delta=self.program.force_calls-self.last_calls
             self.physical.evaluation_count+=delta
-            if self.bias is not None:
-                self.bias.runtime.model_calls+=delta
+            self.binding.record_calls(delta)
             self.last_calls=self.program.force_calls
+            if failure is not None:
+                self.sim._hook_error(failure)
+                self.sim._failed = True
         if nsteps:
             self._publish()
             self.sim.conditions=self.sim.context.resolve(step=self.sim.step_count-1,time=self.program.last_time)
 
     def _publish(self):
-        if self.bias is None:
-            self.sim.invalidate_caches()
-            return
-        import torch
-        origin=cp.cuda.get_current_stream()
-        with torch.cuda.stream(torch.cuda.default_stream()):
-            values=self.program.values()
-            self.bias.runtime._validate_values(values)
-            self.bias.runtime.current={k:v.clone() for k,v in values.items()}
-            self.bias.runtime.last_step=self.program.committed_step
-            self.bias.runtime.revision=self.program.committed_step+1
-            self.bias._set_results(values)
-        self.bias._remember_geometry(self.sim.state)
-        self.bias._active,self.bias._dirty,self.bias._pending=False,False,None
+        self.binding.publish(self)
         self.sim.invalidate_caches()
 
     def publish_boundary(self):
-        # Static sampling has no deposit history. An allowed boundary geometry
-        # edit refreshes the current packet without advancing its commit clock.
-        if self.bias is None:
-            return
-        from ..sampling.integrations._geometry import geometry_matches
-        if geometry_matches(self.sim.state,self.bias._geometry):
-            return
-        self.validate()
-        origin=cp.cuda.get_current_stream()
-        cp.cuda.Stream.null.wait_event(origin.record())
-        try:
-            self.program.refresh(self.sim.step_count,self.sim.time)
-        finally:
-            origin.wait_event(cp.cuda.Stream.null.record())
-            delta=self.program.force_calls-self.last_calls
-            self.physical.evaluation_count+=delta;self.bias.runtime.model_calls+=delta
-            self.last_calls=self.program.force_calls
-        self._publish()
+        self.binding.publish_boundary(self)
 
 
 

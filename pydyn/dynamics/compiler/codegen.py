@@ -21,7 +21,7 @@ def generate_source(programs):
         intrinsic = {'add': '__dadd_rn', 'sub': '__dsub_rn', 'mul': '__dmul_rn',
                      'div': '__ddiv_rn', 'fma': '__fma_rn', 'exp': 'exp',
                      'expm1': 'expm1', 'sqrt': '__dsqrt_rn'}
-        value = '-' + values[0] if kind == 'neg' else intrinsic[kind] + '(' + ','.join(values) + ')'
+        value = '-(' + values[0] + ')' if kind == 'neg' else intrinsic[kind] + '(' + ','.join(values) + ')'
         name = f't{counter}'
         counter += 1
         lines.append(f'    double {name} = {value};')
