@@ -684,3 +684,10 @@ the cell-corner motion skin bound; nonperiodic cells use Cartesian displacement.
 Small cells, multiple-image domains and mixed PBC retain the affine safety
 fallback. Pass `cell_policy="deformation"` explicitly to retain the previous
 policy. Atom windings remain fixed at rebuild, so whole-cell motion is checked.
+
+### Fused ensemble compatibility
+
+Normal-only FP64 NPT/NHC may use fused arithmetic. Shear configurations,
+rate_tensor overrides and chain helper overrides retain the original recurrence.
+Temperature schedules resolve current targets while chain masses use the target
+at time zero, including initialization mid-ramp.

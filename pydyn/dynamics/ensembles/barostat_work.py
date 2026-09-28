@@ -90,6 +90,10 @@ def external_work_gradient_tensor(
 ) -> cp.ndarray:
     """Return dE_ext/dq as a tensor in PyDyn's strain-coordinate basis."""
     box = cp.asarray(box, dtype=float)
+    from ._work_kernels import gradient
+    result = gradient(work, box)
+    if result is not None:
+        return result
     return (
         work.hydrostatic_pressure * cp.linalg.det(box) * cp.eye(3)
         + box.T @ work.deviatoric_sigma @ box

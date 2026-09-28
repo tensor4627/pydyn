@@ -19,6 +19,14 @@ from ...state import (
     TSPINNHThermostatExtension,
 )
 from .barostat_work import build_static_external_work, build_target_stress_tensor
+from . import _chain_kernels
+
+
+def _original_chain_methods(operator, *names):
+    originals = _NATIVE_CHAIN_ORIGINALS.get(type(operator))
+    return originals is not None and all(
+        getattr(getattr(operator, name), '__func__', getattr(operator, name))
+        is originals[name] for name in names)
 
 """
 Nosé-Hoover chain update:
@@ -102,7 +110,8 @@ class MTTKNPTBarostatOp(Operator):
             return
 
         self.config.validate(state, context)
-        kT = Constants.kB * context.target_temp  # eV
+        reference_temp = getattr(context, "reference_target_temp", None)
+        kT = Constants.kB * (context.target_temp if reference_temp is None else reference_temp)
         component_taus = cp.asarray(self.config.component_taus, dtype=float)
         W = (state.N + 1) * kT * component_taus**2
         box_p = cp.zeros(len(self.config.components))
@@ -162,6 +171,16 @@ class MTTKNPTBarostatOp(Operator):
         barostat = state.get_extension("mttk_barostat", required=True)
 
         # ---- backward half (reverse order) ----
+        if (_original_chain_methods(self, '_integrate_step', '_integrate_p_xi_j')
+                and _chain_kernels.compatible(barostat.xi, barostat.p_xi, barostat.R,
+                                      barostat.box_p, barostat.W)
+                and all(a.shape == (self.pchain + 1,) for a in
+                        (barostat.xi, barostat.p_xi, barostat.R))
+                and barostat.box_p.shape == barostat.W.shape
+                and barostat.box_p.ndim == 1):
+            _chain_kernels.barostat_step(barostat, self.pchain,
+                                        Constants.kB * context.target_temp, dt)
+            return
         for j in reversed(range(self.pchain)):
             self._integrate_p_xi_j(state, context, j, dt2, dt4)
 
@@ -245,7 +264,9 @@ class _NoseHooverChainKernel(Operator):
             self._validate_chain_state(thermostat, context, tdof)
             return
 
-        kT = Constants.kB * context.target_temp
+        kT = Constants.kB * (getattr(context, "reference_target_temp", None)
+                             if getattr(context, "reference_target_temp", None) is not None
+                             else context.target_temp)
 
         Q = cp.zeros(self.tchain + 1)
         Q[0] = tdof * kT * self.t_tau**2
@@ -309,7 +330,21 @@ class _NoseHooverChainKernel(Operator):
         """
         dt2 = dt / 2
         dt4 = dt / 4
+        original = _original_chain_methods(self, '_integrate_step', '_integrate_p_eta_j',
+                                           '_twice_kinetic_energy', '_scale_momenta')
+        if type(self) is NoseHooverChainThermostatOp and original:
+            factor = _chain_kernels.atomic_chain_step(
+                state, thermostat, self.tchain, tdof, kT, dt, Constants.mv2_to_e)
+            if factor is not None:
+                self._scale_momenta(state, factor)
+                return
         ke_current = self._twice_kinetic_energy(state)
+        if original and _chain_kernels.compatible(thermostat.eta, thermostat.p_eta,
+                                                 thermostat.Q, ke_current):
+            factor = _chain_kernels.chain_step(thermostat, ke_current,
+                                               self.tchain, tdof, kT, dt)
+            self._scale_momenta(state, factor)
+            return
         # ---- backward half ----
         for j in reversed(range(self.tchain)):
             self._integrate_p_eta_j(
@@ -387,7 +422,8 @@ class _NoseHooverChainKernel(Operator):
         Q = arrays["Q"]
         if not bool(cp.all(Q > 0)):
             raise ValueError("Thermostat chain masses must be strictly positive")
-        kT_tau2 = Constants.kB * context.target_temp * self.t_tau**2
+        reference_temp = getattr(context, "reference_target_temp", None)
+        kT_tau2 = Constants.kB * (context.target_temp if reference_temp is None else reference_temp) * self.t_tau**2
         expected_Q = cp.zeros(self.tchain + 1, dtype=Q.dtype)
         expected_Q[0] = dof * kT_tau2
         expected_Q[1:self.tchain] = kT_tau2
@@ -465,7 +501,8 @@ class NoseHooverChainThermostatOp(_NoseHooverChainKernel):
             p_eta=p_eta,
             t_tau=self.t_tau,
             tchain=self.tchain,
-            reference_target_temp=context.target_temp,
+            reference_target_temp=(getattr(context, "reference_target_temp", None)
+                                   if getattr(context, "reference_target_temp", None) is not None else context.target_temp),
             particle_dof=dof,
         )
 
@@ -536,6 +573,27 @@ class TSPINNoseHooverChainThermostatOp(_NoseHooverChainKernel):
             p_eta=p_eta,
             t_tau=self.t_tau,
             tchain=self.tchain,
-            reference_target_temp=context.target_temp,
+            reference_target_temp=(getattr(context, "reference_target_temp", None)
+                                   if getattr(context, "reference_target_temp", None) is not None
+                                   else context.target_temp),
             spin_dof=dof,
         )
+
+# Capture original specialization methods when classes are defined, so prepared
+# native dispatch cannot silently bypass later class/instance overrides.
+_NATIVE_CHAIN_METHOD_NAMES = (
+    'apply', '_integrate_step', '_integrate_p_eta_j', '_integrate_p_xi_j',
+    '_twice_kinetic_energy', '_scale_momenta', '_degrees_of_freedom',
+    '_make_extension', '_validate_target_temperature', '_validate_runtime_domain',
+    '_validate_chain_structure',
+)
+_NATIVE_CHAIN_ORIGINALS = {
+    cls: {name: getattr(cls, name, None) for name in _NATIVE_CHAIN_METHOD_NAMES}
+    for cls in (NoseHooverChainThermostatOp, MTTKNPTBarostatOp, TSPINNoseHooverChainThermostatOp)
+}
+
+
+_COMPILER_ORIGINALS = {
+    cls: (cls.apply, cls.modifies, cls.required_properties, cls.required_extensions, cls.planning_mode)
+    for cls in (MTTKNPTBarostatOp, NoseHooverChainThermostatOp, TSPINNoseHooverChainThermostatOp)
+}

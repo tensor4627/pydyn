@@ -58,3 +58,12 @@ def test_as_schedule_wraps_scalars_and_preserves_schedules():
 def test_as_schedule_rejects_objects_without_schedule_protocol():
     with pytest.raises(TypeError, match="real number or Schedule"):
         as_schedule(object())
+
+
+def test_temperature_ramp_preserves_reference_target():
+    from pydyn.context import SimulationContext
+    from pydyn.schedules import LinearRamp
+    context=SimulationContext(target_temp=LinearRamp(300.,400.,0.,1.))
+    resolved=context.resolve(step=50,time=.5)
+    assert resolved.target_temp==350.
+    assert resolved.reference_target_temp==300.

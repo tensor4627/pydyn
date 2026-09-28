@@ -134,3 +134,9 @@ class TSPINNVT(Ensemble):
             + results[MAGNETIC_ENERGY]
             + thermostat.get_thermostat_energy(state, context)
         )
+
+
+_COMPILER_ORIGINALS = {
+    cls: (cls.apply, cls.modifies, cls.required_properties, cls.required_extensions, cls.planning_mode)
+    for cls in (TSPINDriftOp, TSPINKickOp)
+}

@@ -90,3 +90,6 @@
 - Fixed-spin `magnetic_moment` means dimensionless normalized magnetization.
   Spin NPT temperature reuses the extension's direction-based estimator and
   zero-denominator handling.
+
+- Ensemble shortcuts honor original method identities, retain reference
+  recurrences for overrides, and use reference-temperature masses for ramps.
