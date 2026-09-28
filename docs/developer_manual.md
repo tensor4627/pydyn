@@ -6,6 +6,14 @@ This manual describes the architecture and extension conventions for PyDyn.
 It is written for contributors adding force models, ensembles, state
 extensions, minimizers, observers, or examples.
 
+## Prepared and resident execution contracts
+
+`pydyn.dynamics._execution` freezes operator structure and routing in an instance-local plan. Public run/direct-step entry and opaque callbacks revalidate structure; numeric arrays and thermodynamic targets remain live. Generated call sequences bind only internal numeric names and retain request scopes, operation order, geometry notifications and exception unwinding. Native pointwise lowering accepts immutable supported programs, never arbitrary user source text. Unknown operators become explicit Python boundaries with provider invalidation and checked cursor acknowledgment; failed partial steps lock the trajectory.
+
+The optional resident backend owns device state buffers, performs independent warmup, and captures only supported built-in graph nodes. Plain providers must remain eligible without importing `pydyn.sampling` or Torch merely for eligibility checks. The shared NEP candidate adapter requires full 3D periodicity and versioned ABI; unsupported providers retain checked Python requests. Native reports distinguish actual executed regions, hybrid boundaries and fallback, and graph submissions must not be described as CUDA kernel counts. Checkpoint restoration creates a new plan rather than restoring graph pointers. Verify ordinary and native complete steps, continuation and provider cache behavior separately.
+
+For `_native_npt`, build with `PYDYN_BUILD_NATIVE_NPT=1` and a GPU-specific `CUDA_ARCHES`. `_native_device` is an additional optional CMake build with `PYDYN_WITH_TORCH=ON`; use the active Python/Torch toolchain and a fresh build directory after source changes. Binaries and benchmark results stay untracked. Default installation does not require the sampling package.
+
 ## Native NEP backend
 
 `pydyn/forces/native/nep_bridge.cu` owns GPUMD `NEP` and device buffers. The
@@ -79,7 +87,15 @@ squared distances and compact each selection mask once for all edge arrays.
 Candidate topology is sorted once per rebuild; equal cutoff/list-type views
 share arrays and CSR conversion. Arrays are borrowed read-only. Rebuilding and
 consumer-specific constraints remain independent of force-result caching.
-Consumers must still enforce their own image/MIC/capacity restrictions.
+Consumers enforce image/MIC/capacity restrictions directly or through an exact
+built-in view with the same declared contract. `NeighborRequest(image_mode="minimum",
+max_neighbors=...)` declares full-PBC, FP64, unique nearest-image pairs with cell
+heights strictly above twice cutoff. `NeighborView.find_minimum_pairs` reuses the
+master's validated current cell, checks images/duplicates/capacity in one GPU pass,
+and returns sorted int64 pairs. Equal requests share checked packets only at
+identical geometry. Box changes revalidate cell constraints without requiring a
+topology rebuild. Host box validation/transfer remains. Unknown providers retain
+independent checks; a method name or user-provided trust flag is insufficient.
 
 The built-in NEP shared path obtains CSR in one service query; arbitrary external
 providers retain bounds/type validation. Sorted centers provide row boundaries
@@ -384,6 +400,21 @@ class MyEnsemble(Ensemble):
 
 ## State Extensions
 
+### Fused thermostat chains
+
+NHC atomic/canonical-spin chains and the MTTK cell heat bath fuse each serial
+recurrence in a single FP64 CUDA kernel. The three fourth-order weights,
+subloop counts, forward/backward kicks, dummy endpoint and ensemble operator
+ordering are unchanged. Atomic/spin kinetic reduction and momentum scaling
+remain at each substep. Barostat kinetic energy is summed over the active
+components before and after scaling. No fast-math/FMA contraction is enabled.
+Kernels follow the current CuPy stream and keep chain state on the device;
+checkpoint layout is unchanged. Noncontiguous/non-FP64 chain arrays retain
+the original CuPy recurrence. Validation and DOF/scaling remain with operators.
+`tests/test_chain_fusion.py` compares the retained recurrence across chain lengths,
+subloops, negative timesteps, non-default streams and isotropic/directional/shear
+NPT trajectories. This is numerical parity, not statistical ensemble convergence.
+
 Extensions add optional state domains such as spins, thermostat variables, or
 barostat variables.
 
@@ -668,3 +699,17 @@ Before handing off a change:
 - Examples and docs link to the new workflow.
 - Targeted tests and full `python -m pytest -q` have been run in a CUDA/CuPy
   environment.
+
+### Optional execution adapters
+
+Core dynamics does not import optional integration packages to discover providers or hooks.
+Exact-class adapters register immutable trust checks and resident bindings; registrations
+are frozen in prepared signatures. Unknown subclasses and method overrides keep checked
+Python boundaries. Integrations own model serialization, history publication, geometry
+validation and log scheduling. Physical resident NEP has an empty model/history binding.
+
+Reference affine fallbacks copy returned arrays into resident buffers before the next
+captured node, and consume an acquired force packet once. Chain helper overrides keep
+the reference recurrence. CUDA source transformations check each expected token occurs
+exactly once; unknown layouts fail before capture. Temperature ramp chain masses use
+the reference target temperature while each substep resolves its current target.

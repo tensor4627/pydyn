@@ -90,12 +90,13 @@ def trusted_evaluator(evaluator):
 
 def signature(sim):
     from .ensembles.nhc import _NATIVE_CHAIN_METHOD_NAMES, FOURTH_ORDER_COEFFS
+    from .compiler.planner import configuration_key
     from ._execution_adapters import signature as adapters_signature
     ops = sim.ensemble.op_list
     return (adapters_signature(), id(sim.ensemble), id(function(sim.ensemble.step)), sim.dt, tuple(FOURTH_ORDER_COEFFS),
             id(function(sim.context.resolve)), id(function(getattr(sim.context,"get_temperature",None))),
             id(function(getattr(sim.context,"particle_dof",None))),
-            plan_signature(ops), tuple((configuration(op), id(function(op.apply)), id(function(getattr(op, '_apply_forces', None))),
+            plan_signature(ops), tuple((configuration_key(op), id(function(op.apply)), id(function(getattr(op, '_apply_forces', None))),
                 evaluator_key(getattr(op, 'force_evaluator', None)),
                 tuple(id(function(getattr(op,name,None))) for name in _NATIVE_CHAIN_METHOD_NAMES),
                 tuple((k, configuration(getattr(op, k, None))) for k in
@@ -189,7 +190,13 @@ class ExecutionPlan:
             self.fallbacks.append('Custom ensemble.step: original execution retained')
             return
         if backend == "device":
-            self.fallbacks.append("Native operator loop requires compiler integration; auto retained")
+            from .compiler.npt import prepare
+            if prepare(self, sim):
+                return
+            from ._hybrid_execution import prepare as prepare_hybrid
+            if prepare_hybrid(self, sim):
+                return
+            backend = "auto"
         planned = compile_force_plan(sim.ensemble.op_list)
         from ._npt_fusion import compile_fragment
         fused = (None if getattr(self, "block_legacy_device", False) else
@@ -203,6 +210,8 @@ class ExecutionPlan:
             self.optimized.append("Native CUDA NPT affine executor (momentum/position, box, momentum)")
         elif fused is not None:
             self.fallbacks.append("Native NPT extension unavailable or fragment unsupported: CuPy fusion retained")
+        from .compiler.planner import compile_regions
+        self.compiler_regions, self.operator_compilation = compile_regions(sim, planned)
         index = 0
         while index < len(planned):
             op, scale = sim.ensemble.op_list[index]

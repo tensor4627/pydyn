@@ -12,6 +12,16 @@ cell, and spin degrees of freedom. It is currently a research-code style
 project: examples are the best starting point, and the public API is still
 being tightened.
 
+## Explicit accelerated dynamics
+
+After constructing a `Simulation`, call `sim.prepare()` to enable instance-local operator dispatch and supported NPT/thermostat CUDA fragments. `sim.prepare(backend="device")` requests the experimental resident operator loop; the returned report distinguishes complete `resident` execution, `hybrid` execution with checked Python boundaries, and `fallback`. The default `auto` backend retains the prepared Python/CuPy path. `sim.prepare(optimize=False)` clears a plan. Preparation uses independent warmup arrays and does not advance an initialized trajectory.
+
+The device route requires the optional native extension, a compatible CUDA/Torch build, supported built-in operators and providers, and FP64 device storage. Plain NEP runs do not load the sampling package. Unsupported custom operations keep explicit checked Python execution. Check the report and compare full steps against the ordinary path before interpreting speed measurements; native graph submissions are not kernel counts. Plans and graph pointers are not checkpoints, so prepare again after restoring a simulation.
+
+Use `sim.attach(callback, interval=100)` for a callback after completed steps 100, 200, and so on. Registration and ordering are shared by ordinary, prepared and resident execution; there is no automatic step-zero call. Register callbacks before preparation or prepare again after changing them. Explicit supported schedules permit native batching up to the next callback.
+
+The immutable `pydyn.dynamics.compiler` pointwise API can compose supported FP64 state expressions. The [model-free example](../examples/dynamics/operator-compiler/run.py) shows generated regions and compares them with independent kernels. Force requests, geometry publication, reductions and unknown callbacks remain boundaries. Generated coverage alone does not establish complete-step speedup.
+
 ## Accelerated HotPP quick start
 
 Use a CUDA PyTorch/CuPy environment with ASE, PyDyn and HotPP's
@@ -160,6 +170,28 @@ external interface itself needs no host box. Filtering, snapshots and native
 layout conversion also cost time, so sharing is not automatically faster than
 GPUMD. Widely separated cutoffs increase candidate memory; measure the actual
 task before choosing one shared service versus separate groups.
+
+### Neighbor rebuild default
+
+The default `cell_policy` of `SharedNeighborList` and `VerletCudaNeighborList`
+has changed from `"deformation"` to `"lammps"`. Large fully periodic cells use
+the cell-corner motion skin bound; nonperiodic cells use Cartesian displacement.
+Small cells, multiple-image domains and mixed PBC retain the affine safety
+fallback. Pass `cell_policy="deformation"` explicitly to retain the previous
+policy. Atom windings remain fixed at rebuild, so whole-cell motion is checked.
+
+### Native fallback and failure recovery
+
+Resident NVE/NVT does not require a pressure target. Captured pressure graphs
+currently require the verified CuPy 13.6.0 FP64 LU interface. Other versions,
+unknown interfaces and explicit linalg error checking retain checked Python/CuPy
+execution; ordinary MD remains available.
+
+A preparation preflight error, or an observer error after a complete step without
+hooks, can be corrected before re-preparing. A failure inside a native or hybrid
+step requires a new simulation restored from an independent checkpoint. Preparing
+again cannot repair a partial step. Native counters count only steps that passed
+commit validation; a failure does not roll back mutated arrays.
 
 ## Dynamics imports
 
@@ -675,26 +707,3 @@ input boundary when convenient.
 - Reusing a `State` with a different thermostat or barostat configuration can
   raise a `ValueError`. Remove or recreate the relevant state extension before
   starting a physically different run.
-
-### Neighbor rebuild default
-
-The default `cell_policy` of `SharedNeighborList` and `VerletCudaNeighborList`
-has changed from `"deformation"` to `"lammps"`. Large fully periodic cells use
-the cell-corner motion skin bound; nonperiodic cells use Cartesian displacement.
-Small cells, multiple-image domains and mixed PBC retain the affine safety
-fallback. Pass `cell_policy="deformation"` explicitly to retain the previous
-policy. Atom windings remain fixed at rebuild, so whole-cell motion is checked.
-
-### Fused ensemble compatibility
-
-Normal-only FP64 NPT/NHC may use fused arithmetic. Shear configurations,
-rate_tensor overrides and chain helper overrides retain the original recurrence.
-Temperature schedules resolve current targets while chain masses use the target
-at time zero, including initialization mid-ramp.
-
-### Explicit prepared execution
-
-Use sim.prepare() for checked instance-local dispatch and supported normal-only
-NPT affine/chain fragments. Warmup uses independent arrays. Numeric arrays stay
-live; structural edits require re-preparation. sim.prepare(False) clears the plan.
-Build optional affine kernels with PYDYN_BUILD_NATIVE_NPT=1.

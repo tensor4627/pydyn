@@ -89,3 +89,12 @@ def test_fusion_static_choices_are_prepared():
             sim.run(2)
     config.couple='none'
     with pytest.raises(RuntimeError,match='prepare'):sim.run(1)
+
+
+def test_long_pointwise_sequence_compacts_before_dispatch_limit():
+    sim = make([(PositionOp(), 1.) for _ in range(129)])
+    report = sim.prepare()
+    assert len(sim._execution_plan.nodes) == 17
+    assert not any('Large operator' in s for s in report['fallbacks'])
+    sim.run(1)
+    cp.testing.assert_allclose(sim.state.r, 1.29)

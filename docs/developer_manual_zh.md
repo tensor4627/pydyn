@@ -10,6 +10,14 @@ eager 权重。检查缓存复用、原位坐标更新、`publish_fresh_cache`�
 记录模型、结构和代码哈希，机器相关结果不入库。分段小体系短跑不替代性能测速
 或长时间系综分布验证。
 
+## Prepared 与 resident 执行约定
+
+`pydyn.dynamics._execution` 将算子结构和路由冻结在实例专属计划中。公共 run、直接 step 入口及不透明回调之后重新验证结构；数值数组与热力学目标保持实时读取。生成调用序列仅绑定内部数值名称，保留力请求作用域、算子顺序、几何通知和异常退出。原生 pointwise 降低只接受不可变的受支持程序，不编译任意用户源码。未知算子形成显式 Python 边界，在确认游标继续前完整失效并验证 provider；部分步骤失败后锁定轨迹。
+
+可选 resident 后端拥有设备状态缓冲区，使用独立数据预热，仅捕获受支持的内置 graph 节点。普通力提供者的资格检查不得为此导入 `pydyn.sampling` 或 Torch。共享 NEP 候选邻居适配器要求三维全周期和版本化 ABI；不受支持的 provider 继续执行受检 Python 请求。报告应区分实际执行的原生区域、hybrid 边界及 fallback；graph 提交数不能写成 CUDA kernel 数。checkpoint 恢复后重新建立计划，不恢复 graph 指针。分别验证普通与原生完整步骤、续算和 provider 缓存。
+
+`_native_npt` 需设置 `PYDYN_BUILD_NATIVE_NPT=1` 和对应 GPU 的 `CUDA_ARCHES` 构建。`_native_device` 还需使用当前 Python/Torch 工具链，通过 `PYDYN_WITH_TORCH=ON` 单独 CMake 构建；源码变化后使用全新构建目录。二进制与测速结果不纳入版本库。默认安装不依赖 sampling 包。
+
 ## 原生 NEP 后端约定
 
 `pydyn/forces/native/nep_bridge.cu` 持有 GPUMD NEP 对象和 GPU 缓冲区，
@@ -64,7 +72,13 @@ Python 候选 cutoff 略向外扩以覆盖 FP32 边界误差，物理 cutoff 由
 快照控制刷新，小 cutoff 复用主表几何内核的距离平方，每种筛选掩码只压缩一次，
 再共同索引各边数组。候选边仅在重建时排序，相同需求
 复用数组和 CSR。数组按只读借用约定使用，近邻安全检查独立于力缓存。
-各消费者须保留自身多周期像、MIC 和容量检查，物理力合成规则不变。
+各消费者直接检查自身多周期像、MIC 和容量契约，或委托具有相同声明的内置视图。
+`NeighborRequest(image_mode="minimum", max_neighbors=...)` 声明全 PBC、FP64、
+唯一最小像和容量要求，晶胞高度须严格大于两倍 cutoff。`find_minimum_pairs` 复用
+主服务已校验的当前晶胞，以一个 GPU 扫描检查周期像、重复边及容量并生成有序 int64 边。
+仅相同需求、相同构型共享检查结果；晶胞变化后即使不重建拓扑也须重新校验。
+host box 传输仍存在。未知提供者保留完整检查，不能通过同名方法或信任标志跳过。
+物理力合成规则不变。
 
 内置 NEP 共享路径一次查询直接获取 CSR；自定义外部提供者仍检查类型和索引范围。
 CSR 行起点从有序中心编号在 GPU 直接查找，容量取建表时已经统计的候选最大行数，
@@ -91,6 +105,16 @@ CSR 行起点从有序中心编号在 GPU 直接查找，容量取建表时已�
 适用于添加力模型、系综、状态扩展、最小化器、观察器或示例的贡献者。
 
 ## 设计原则
+
+### 温压控链融合
+
+原子/正则自旋 NHC 与 MTTK 晶胞热浴把每个子步的串行链递推合并为一个 FP64 CUDA
+内核。三个四阶权重、子循环数、正反向 kick、末端虚拟变量和算子顺序均不变。
+原子/自旋动能归约与动量缩放仍逐子步执行；压控链在内核中对活跃分量求和，
+缩放后重新计算动能。不开启 fast-math/FMA 收缩，遵循当前 CuPy 流，链状态留在 GPU，
+checkpoint 格式不变。非连续或非 FP64 链数组仍走原 CuPy 递推；校验、自由度与
+动量缩放语义仍由算子负责。`tests/test_chain_fusion.py` 覆盖不同链长/子循环、
+负时间步、非默认流和等向/定向/剪切 NPT 对照；数值一致不等于系综统计收敛。
 
 - 运行时数组数据存放在 CuPy 中。仅在 ASE I/O 等边界 API 处转换为 NumPy。
 - 使用 [`pydyn/forces/properties.py`](../pydyn/forces/properties.py) 中的规范力属性名称。
@@ -570,3 +594,14 @@ python -m pytest -q
 - 状态扩展实现 `copy()` 和有意义的配置比较。
 - 示例和文档链接到新工作流。
 - 已在 CUDA/CuPy 环境中运行针对性测试和完整的 `python -m pytest -q`。
+
+### 可选执行适配器
+
+核心动力学不会为了探测 provider/hook 而导入可选集成包。集成包注册精确类型的
+不可变信任检查和 resident binding；准备后的签名冻结注册身份。未知子类和方法
+覆盖保留经检查的 Python 边界。集成包负责模型序列化、历史发布、几何校验和日志
+调度；普通 NEP 的 model/history binding 为空。
+
+仿射参考回退在下个图节点前将返回数组写入 resident buffer，已获取的力包只使用
+一次。chain helper 覆盖保留参考递推。CUDA 源码转换逐项验证目标文本恰好出现
+一次，未知布局在 capture 前失败。温度 ramp 的链质量使用参考温度，子步使用当前目标。
