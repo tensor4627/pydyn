@@ -73,6 +73,32 @@ def test_chain_falls_back_for_other_storage(layout):
     assert bool(cp.isfinite(state.p).all())
 
 
+@pytest.mark.parametrize('kind', ['atomic', 'barostat'])
+@pytest.mark.parametrize('override', ['subclass', 'instance', 'class'])
+def test_custom_chain_recurrence_is_not_bypassed(kind, override, monkeypatch):
+    cls = NoseHooverChainThermostatOp if kind == 'atomic' else MTTKNPTBarostatOp
+    helper = '_integrate_p_eta_j' if kind == 'atomic' else '_integrate_p_xi_j'
+    original = getattr(cls, helper)
+    calls = []
+    def customized(self, *args):
+        calls.append(1)
+        return original(self, *args)
+    if override == 'subclass':
+        cls = type('CustomRecurrence', (cls,), {helper: customized})
+    elif override == 'class':
+        monkeypatch.setattr(cls, helper, customized)
+    op = cls(.2) if kind == 'atomic' else cls(BarostatConfig.iso(.5))
+    if override == 'instance':
+        from types import MethodType
+        setattr(op, helper, MethodType(customized, op))
+    context = SimulationContext(target_temp=300., constraints=[],
+        target_stress=TargetStress.constant({'x': 0., 'y': 0., 'z': 0.})).resolve(step=0, time=0.)
+    state = make_state()
+    op.extend_state(state, context)
+    op.apply(state, context, .001)
+    assert len(calls) == 2 * 3 * 3  # backward/forward, chain sites, fourth-order stages
+
+
 @pytest.mark.parametrize('config,stress', [
     (BarostatConfig.iso(.05), {'x': 1., 'y': 1., 'z': 1.}),
     (BarostatConfig(('x',), 'none', .05), {'x': 1.}),
@@ -83,7 +109,14 @@ def test_fused_npt_trajectory(config, stress):
     target = TargetStress.constant(stress, unit='GPa')
     fast = make_copper_simulation(target_stress=target, barostat=config)
     fast.run(40)
-    with patch.object(_chain_kernels, 'compatible', return_value=False):
+    from contextlib import ExitStack
+    from pydyn.dynamics.ensembles import _linear_kernels, _drive_kernels, _work_kernels
+    with ExitStack() as reference_paths:
+        reference_paths.enter_context(patch.object(_chain_kernels, 'compatible', new=lambda *a: False))
+        reference_paths.enter_context(patch.object(_linear_kernels, 'compatible', new=lambda *a, **kw: False))
+        reference_paths.enter_context(patch.object(_linear_kernels, 'direct_evolve', new=lambda *a, **kw: None))
+        reference_paths.enter_context(patch.object(_drive_kernels, 'update', new=lambda *a, **kw: False))
+        reference_paths.enter_context(patch.object(_work_kernels, 'gradient', new=lambda *a, **kw: None))
         reference = make_copper_simulation(target_stress=target, barostat=config)
         reference.run(40)
     for field in ('r', 'p', 'box'):

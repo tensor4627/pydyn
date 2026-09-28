@@ -62,12 +62,6 @@
 - Agents may create branches, commits, pushes, and merge requests for requested work. Complete relevant verification and fixes, update the merge request, then hand off for review.
 - Do not merge, enable automatic merging, or push directly to `main`; the project owner performs the merge.
 
-## Development branch flow
-
-- `main-dev` carries ordinary PyDyn acceleration without the `pydyn.sampling` package; `sampling-dev` carries the sampling runtime and the same core acceleration.
-- Put reusable core changes on `main-dev` first, then merge them into `sampling-dev`. Keep sampling-only changes on `sampling-dev`. Split mixed commits by behavior, tests and documentation before porting their core portion.
-- Verify both branches independently. Never merge `sampling-dev` into `main-dev`.
-
 ## Force cache invariants
 
 - Shared neighbors are explicit and trajectory-local. Collect component cutoffs
@@ -135,6 +129,14 @@
 - Property planning may expand requests only within explicitly declared read-before-write operators and provider input lifetimes; preserve operation order, time coefficients, and opaque predictor evaluations.
 
 ## Dynamics package boundaries
+
+- Optional execution integrations register immutable exact-class adapters from
+  their own package. Core provider/hook probes must not import optional packages.
+  Freeze registrations in prepared signatures; unknown overrides retain checked
+  Python execution. Resident reference fallbacks preserve owned storage and
+  consume acquired force packets once. Partial native/hybrid failures require
+  fresh restoration; native counters advance only after commit validation.
+
 
 - Prepared execution is explicit and instance-local. Freeze operator structure, routing, specialization and layouts; validate at public run/direct-step entry and after opaque callbacks. Runtime arrays and thermodynamic values stay live; never use a plan as evidence of geometry/cache validity. Preserve generic ensemble overrides, force request scopes, notification/commit order, and checkpoint restoration without plans. Preparation warmup must use independent scratch, never trial steps on a real trajectory.
 - Generated prepared call sequences bind only internally generated numeric names, never user source text. Preserve request context entry/exit, exception unwinding, opaque validation and callback order; empty requests need no context manager. Bound request-method changes invalidate plans. Keep a bounded interpreted fallback and frozen interpreter/fragment references in tooling. Precompute only static kernel arguments; retain current-array and returned-force checks before launch.

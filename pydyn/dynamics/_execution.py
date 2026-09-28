@@ -60,7 +60,9 @@ def evaluator_key(evaluator):
         id(registry), id(registry.default_model),
         tuple((k, id(v), id(function(v.compute))) for k, v in sorted(registry._providers.items())),
         id(function(getattr(registry.default_model, 'compute', None))))
-    return (id(evaluator), id(function(evaluator.compute)),
+    from ..forces.evaluator import _EXECUTION_ORIGINALS
+    return (id(evaluator), tuple(id(function(getattr(evaluator, name, None)))
+                                for name in _EXECUTION_ORIGINALS), id(function(evaluator.compute)),
             id(function(getattr(evaluator, 'planned_requests', None))), routes,
             id(getattr(evaluator, 'bias', None)),
             evaluator_key(evaluator.base) if hasattr(evaluator, 'base') else None)
@@ -70,11 +72,14 @@ def trusted_evaluator(evaluator):
     if evaluator is None:
         return True
     import sys
-    from ..forces.evaluator import ForceEvaluator
-    module = sys.modules.get('pydyn.sampling.integrations.pydyn')
-    if module is not None and type(evaluator) is module.BiasedForceEvaluator:
-        return 'compute' not in vars(evaluator) and trusted_hook(evaluator.bias) and trusted_evaluator(evaluator.base)
-    if type(evaluator) is not ForceEvaluator or 'compute' in vars(evaluator):
+    from ..forces.evaluator import ForceEvaluator, _EXECUTION_ORIGINALS
+    from ._execution_adapters import evaluator_adapter
+    adapter = evaluator_adapter(evaluator)
+    if adapter is not None:
+        return adapter[0](evaluator)
+    if type(evaluator) is not ForceEvaluator or any(
+            function(getattr(evaluator, name)) is not original
+            for name, original in _EXECUTION_ORIGINALS.items()):
         return False
     registry = evaluator.registry
     providers = [registry.default_model, *registry._providers.values()]
@@ -86,8 +91,9 @@ def trusted_evaluator(evaluator):
 def signature(sim):
     from .ensembles.nhc import _NATIVE_CHAIN_METHOD_NAMES, FOURTH_ORDER_COEFFS
     from .compiler.planner import configuration_key
+    from ._execution_adapters import signature as adapters_signature
     ops = sim.ensemble.op_list
-    return (id(sim.ensemble), id(function(sim.ensemble.step)), sim.dt, tuple(FOURTH_ORDER_COEFFS),
+    return (adapters_signature(), id(sim.ensemble), id(function(sim.ensemble.step)), sim.dt, tuple(FOURTH_ORDER_COEFFS),
             id(function(sim.context.resolve)), id(function(getattr(sim.context,"get_temperature",None))),
             id(function(getattr(sim.context,"particle_dof",None))),
             plan_signature(ops), tuple((configuration_key(op), id(function(op.apply)), id(function(getattr(op, '_apply_forces', None))),
@@ -104,11 +110,8 @@ def signature(sim):
 
 def trusted_hook(hook):
     # Public/custom hooks are barriers even when they inherit a built-in class.
-    import sys
-    module = sys.modules.get('pydyn.sampling.integrations.pydyn')
-    cls = getattr(module, 'PyGASForceModel', None)
-    return cls is not None and type(hook) is cls and not any(
-        name in vars(hook) for name in ('before_step', 'after_step', 'geometry_changed'))
+    from ._execution_adapters import hook_is_trusted
+    return hook_is_trusted(hook)
 
 
 def trusted_operator(op):
@@ -193,31 +196,13 @@ class ExecutionPlan:
             from ._hybrid_execution import prepare as prepare_hybrid
             if prepare_hybrid(self, sim):
                 return
-            if getattr(self, "block_legacy_device", False):
-                backend = "auto"
+            backend = "auto"
         planned = compile_force_plan(sim.ensemble.op_list)
         from ._npt_fusion import compile_fragment
         fused = (None if getattr(self, "block_legacy_device", False) else
-                 compile_fragment(sim, resident=True) if backend == "device" else compile_fragment(sim))
+                 compile_fragment(sim))
         self.native_executor = getattr(fused, "native_executor", None)
         native_nodes = getattr(fused, "native_nodes", {})
-        if backend == "device" and self.native_executor is not None:
-            from ._resident_state import ResidentState
-            self.resident_state = ResidentState(sim.state)
-            self.execution_type = "hybrid"
-            from ._device_execution import compile_nodes
-            replacements, self.device_executors = compile_nodes(sim, native_nodes)
-            native_nodes.update(replacements)
-            self.captured = [e.label for e in self.device_executors]
-            self.buffer_bytes = self.resident_state.buffer_bytes + sum(e.buffer_bytes for e in self.device_executors)
-            self.backend = "device" if self.captured else "auto"
-            if not self.captured:
-                self.fallbacks.append("Device graphs require supported built-in native NPT chains")
-            self.optimized.extend(self.captured)
-            if self.captured:
-                self.fallbacks.extend((
-                    "Affine/barostat fragments retain existing single-launch native kernels",
-                    "Force, neighbor, sampling and validation boundaries retain existing dispatch"))
         self.chain_executors = tuple(node.chain_executor for node in native_nodes.values() if hasattr(node,"chain_executor"))
         if self.chain_executors:
             self.optimized.append("Native complete NPT thermostat/barostat chain loops")
@@ -234,7 +219,7 @@ class ExecutionPlan:
             geometry = frozenset({'r', 'box'} if changed is None else {'r', 'box'}.intersection(changed))
             count = 1
             apply = native_nodes.get(index, op.apply)
-            if fused is not None and index == 3:
+            if fused is not None and index == fused.first_index:
                 apply = fused
                 geometry = frozenset({'r'})
                 count = 2
@@ -257,21 +242,6 @@ class ExecutionPlan:
             self.optimized.append('Generated fixed operator call sequence')
         else:
             self.fallbacks.append('Large operator/request sequence: interpreted dispatch retained')
-        if self.resident_state is not None and len(self.device_executors) == 2:
-            from ._resident_execution import compile_resident
-            self.resident_execution, reason = compile_resident(sim, self)
-            if self.resident_execution is not None:
-                from ._resident_execution import observer_interval
-                self.execution_type = ('hybrid' if any(observer_interval(o) is None
-                    for o in sim.observers) else 'resident')
-                self.captured.extend(['Resident kinetic virial and pressure drive (two stages)',
-                                      'Resident NEP energy/virial reduction'])
-                self.buffer_bytes += self.resident_execution.buffer_bytes
-                self.optimized.extend(['Native resident NPT/NEP/static-sampling run loop',
-                                       self.resident_execution.sampling_implementation])
-                self.fallbacks = []
-            else:
-                self.fallbacks.append(reason)
         self.optimized.insert(0, 'Prepared force requests and operator dispatch')
         if fused is None:
             self.fallbacks.append('NPT fusion unavailable for this sequence/configuration/hooks/storage')

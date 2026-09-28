@@ -1132,3 +1132,17 @@ python -m pytest tests/ -q
 Cover identical-initial-state reference trajectories, coefficients, preparation side effects, registration/structure invalidation, array replacement, geometry notifications, opaque lookahead barriers and failure without replay. Use profiling/call counts to establish that native segments do not secretly invoke Python `apply()`. Retain tolerances and check force/virial definitions and ownership where relevant.
 
 For throughput, alternate five fresh-process pairs on one GPU with 20 warmup and 200 timed steps. Synchronize only interval boundaries; run probes, call profiling and timelines separately. Record preparation cost, actual force calls, Python boundaries, graph submissions and trajectory errors. Claim gains only when all pairs improve and the median shift exceeds the larger between-run standard deviation. Keep raw data under ignored `benchmarks/`. This interface extension does not supply a new fusion performance result or revive previously rejected optimizations.
+
+### Optional execution adapters
+
+Core dynamics does not import optional integration packages to discover providers or hooks.
+Exact-class adapters register immutable trust checks and resident bindings; registrations
+are frozen in prepared signatures. Unknown subclasses and method overrides keep checked
+Python boundaries. Integrations own model serialization, history publication, geometry
+validation and log scheduling. Physical resident NEP has an empty model/history binding.
+
+Reference affine fallbacks copy returned arrays into resident buffers before the next
+captured node, and consume an acquired force packet once. Chain helper overrides keep
+the reference recurrence. CUDA source transformations check each expected token occurs
+exactly once; unknown layouts fail before capture. Temperature ramp chain masses use
+the reference target temperature while each substep resolves its current target.

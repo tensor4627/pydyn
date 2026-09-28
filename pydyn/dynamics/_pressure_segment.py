@@ -15,9 +15,7 @@ def capture_drive(sim,module,op,dt,state,dummy,virial):
     lu,piv,info = cp.empty((3,3)),cp.empty(3,dtype=cp.int32),cp.empty((),dtype=cp.int32)
     addresses = cp.asarray([lu.data.ptr],dtype=cp.uintp)
     stress = cp.zeros(6)
-    source = _drive_kernels._update.code.replace(
-        'double tx, double ty, double tz,\n double txy, double txz, double tyz','const double* target').replace(
-        ' const double target[6]={tx,ty,tz,txy,txz,tyz};','')
+    source = _drive_kernels.dynamic_source()
     dynamic = cp.RawKernel(source,'box_drive',options=('--fmad=false',))
     config = op.config
     active = sum(1<<CELL_COMPONENTS.index(c) for c in config.components)

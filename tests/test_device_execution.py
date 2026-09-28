@@ -93,6 +93,27 @@ def test_graph_failure_never_replays_reference(native, monkeypatch):
     with pytest.raises(RuntimeError,match='injected'):sim.step()
     assert calls==[1]
     cp.testing.assert_array_equal(sim.state.p,before)
+    assert sim._failed
+    with pytest.raises(RuntimeError, match='fresh checkpoint'):
+        sim.prepare(backend='device')
+
+
+def test_completed_step_observer_failure_can_reprepare(native):
+    require_verified_pressure_capture()
+    sim = simulation()
+    calls = []
+    def observe(driver):
+        calls.append(driver.step_count)
+        if len(calls) == 1:
+            raise RuntimeError('observer failed once')
+    sim.attach(observe)
+    sim.prepare(backend='device')
+    with pytest.raises(RuntimeError, match='observer failed'):
+        sim.step()
+    assert not sim._failed and sim.step_count == 1
+    sim.prepare(backend='device')
+    sim.step()
+    assert calls == [1, 2]
 
 
 def test_resident_graph_async_clear(native):

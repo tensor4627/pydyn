@@ -21,13 +21,26 @@ def packet(length, gaps=False):
 
 def old(args):
     r,h,inv,src,dst,images,_,cutoff2,capacity=args
-    active,bad=shared._pair_candidates(r,h,inv,src,dst,images,cutoff2,size=src.size)
-    selected=cp.flatnonzero(active);pairs=cp.empty((selected.size,2),dtype=cp.int64)
-    if selected.size:
-        invalid=cp.empty(selected.size,dtype=bool)
-        shared._pack_pairs(selected,src,dst,bad,capacity,pairs,invalid)
-        if bool(invalid.any()):raise ValueError('invalid pairs')
-    return pairs
+    r,h,inv,src,dst,images = map(cp.asnumpy, (r,h,inv,src,dst,images))
+    pairs, counts, seen = [], {}, set()
+    for center, destination, image in zip(src, dst, images):
+        a,b,c = image
+        offset = [(a*h[0,k] + b*h[1,k]) + c*h[2,k] for k in range(3)]
+        delta = r[destination] - r[center]
+        x,y,z = [delta[k] + offset[k] for k in range(3)]
+        if (x*x + y*y) + z*z >= cutoff2:
+            continue
+        for k in range(3):
+            fraction = (delta[0]*inv[0,k] + delta[1]*inv[1,k]) + delta[2]*inv[2,k]
+            if image[k] != -np.rint(fraction):
+                raise ValueError('invalid image')
+        pair = int(center), int(destination)
+        counts[pair[0]] = counts.get(pair[0], 0) + 1
+        if pair in seen or counts[pair[0]] > capacity:
+            raise ValueError('invalid pairs')
+        seen.add(pair)
+        pairs.append(pair)
+    return cp.asarray(np.asarray(pairs, dtype=np.int64).reshape(-1, 2))
 
 
 @pytest.mark.parametrize('length',[0,1,31,32,33,63,64,65,127])

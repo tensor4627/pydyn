@@ -157,7 +157,7 @@ class Simulation:
     def initialize(self) -> None:
         """Initialize state, extensions, hooks and observers once."""
         if self._failed:
-            raise RuntimeError("Failed hooked simulation requires a fresh checkpoint restore")
+            raise RuntimeError("Failed trajectory requires a fresh checkpoint restore")
         try:
             self._initialize()
         except BaseException as error:
@@ -289,7 +289,7 @@ class Simulation:
             readback_boundaries = [
                 "neighbor validity/rebuild/allocation", "NEP allocation status",
             ]
-            if plan.resident_execution.bias is not None:
+            if plan.resident_execution.binding.cv_size:
                 readback_boundaries.extend(["dynamic sampling pair count", "sampling output and commit validation"])
         else:
             native_fragments = list(plan.captured)
@@ -319,7 +319,7 @@ class Simulation:
     def step(self) -> None:
         """Advance one full timestep, then commit hooks before observation."""
         if self._failed:
-            raise RuntimeError("Failed hooked simulation requires a fresh checkpoint restore")
+            raise RuntimeError("Failed trajectory requires a fresh checkpoint restore")
         if self._execution_plan is not None and not self._prepared_run_depth:
             self._execution_plan.validate()
         try:
@@ -425,7 +425,7 @@ class Simulation:
                 native = getattr(self._execution_plan, "resident_execution", None)
                 if native is not None:
                     if self._failed:
-                        raise RuntimeError("Failed hooked simulation requires a fresh checkpoint restore")
+                        raise RuntimeError("Failed trajectory requires a fresh checkpoint restore")
                     try:
                         native.run(nsteps)
                     except BaseException as error:

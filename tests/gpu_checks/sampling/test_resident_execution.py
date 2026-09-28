@@ -340,3 +340,24 @@ def test_attached_callback_failure_stops_resident_at_due_step(factory):
     assert sim.step_count == bias.runtime.last_step == 3
     with pytest.raises(RuntimeError, match='Failed'):
         sim.run(1)
+
+
+def test_boundary_refresh_failure_notifies_sampling_after_publication(factory):
+    sim, bias, _ = factory()
+    errors = []
+    original = bias.on_error
+    def on_error(driver, error):
+        errors.append((driver.step_count, driver.time))
+        original(driver, error)
+    bias.on_error = on_error
+    def corrupt(driver):
+        driver.state.r[:] = cp.inf
+    sim.attach(corrupt, interval=1)
+    assert sim.prepare(backend='device')['execution_type'] == 'resident'
+    with pytest.raises(ValueError, match='Geometry must be finite'):
+        sim.run(1)
+    assert errors == [(1, sim.dt)]
+    assert sim.step_count == bias.runtime.last_step == 1
+    assert sim._failed
+    with pytest.raises(RuntimeError, match='fresh'):
+        sim.prepare(backend='device')

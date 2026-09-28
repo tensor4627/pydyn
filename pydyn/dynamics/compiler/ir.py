@@ -3,10 +3,19 @@ from dataclasses import dataclass
 import math
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Expr:
     kind: str
     args: tuple
+
+    def _key(self):
+        return (self.kind, float(self.args[0]).hex()) if self.kind == 'constant' else (self.kind, self.args)
+
+    def __eq__(self, other):
+        return type(other) is Expr and self._key() == other._key()
+
+    def __hash__(self):
+        return hash(self._key())
 
     def __add__(self, other): return expression('add', self, other)
     def __radd__(self, other): return expression('add', other, self)

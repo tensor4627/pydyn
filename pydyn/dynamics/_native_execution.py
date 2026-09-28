@@ -41,7 +41,7 @@ def remaining_nodes(sim, executor):
         chain=state.get_extension('mttk_barostat',required=True)
         result=executor.box(state,chain)
         if result is None:
-            box_op.apply(state,context,dt)
+            retain_storage(state, ('box',), lambda: box_op.apply(state,context,dt)) if isinstance(executor, ResidentAffine) else box_op.apply(state,context,dt)
         else:
             state.box=result
     def second_momentum(state,context,dt):
@@ -49,11 +49,28 @@ def remaining_nodes(sim, executor):
         forces=momentum.force_evaluator.compute(state,context,properties=[FORCES])[FORCES]
         result=executor.momentum(state,chain,forces)
         if result is None:
-            momentum._apply_forces(state,context,dt,forces)
+            apply = lambda: momentum._apply_forces(state,context,dt,forces)
+            retain_storage(state, ('p',), apply) if isinstance(executor, ResidentAffine) else apply()
         else:
             state.p=result
     from ._native_chains import compile_nodes
     return {5:box,6:second_momentum,**compile_nodes(sim,load_native())}
+
+
+def retain_storage(state, names, apply):
+    """Publish reference outputs into resident buffers before the next node."""
+    owned = {name: getattr(state, name) for name in names}
+    try:
+        apply()
+    finally:
+        for name, original in owned.items():
+            result = getattr(state, name)
+            if result is not original:
+                if (type(result) is not cp.ndarray or result.shape != original.shape
+                        or result.dtype != original.dtype or result.device != original.device):
+                    raise RuntimeError('Reference fallback changed resident storage layout')
+                cp.copyto(original, result)
+                setattr(state, name, original)
 
 
 class ResidentAffine:

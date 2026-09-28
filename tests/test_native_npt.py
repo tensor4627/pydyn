@@ -99,3 +99,35 @@ def test_config_mismatch_does_not_select_native(native):
     sim.ensemble.op_list[5][0].config=BarostatConfig(('x',))
     report=sim.prepare()
     assert not any('Native CUDA' in s for s in report['optimized'])
+
+
+def test_resident_reference_fallback_preserves_buffers_and_force_lifetime(native, monkeypatch):
+    from pydyn import TargetStress
+    from tests.test_npt_emt import make_copper_simulation
+    from pydyn.dynamics._npt_fusion import compile_fragment
+    sim = make_copper_simulation(target_stress=TargetStress.constant(dict.fromkeys('xyz', 0.)),
+                                 barostat=BarostatConfig.iso(1.))
+    sim.initialize()
+    flow = compile_fragment(sim, resident=True)
+    executor = flow.native_executor
+    assert isinstance(executor, _native_execution.ResidentAffine)
+    for method in ('flow', 'box', 'momentum'):
+        monkeypatch.setattr(executor, method, lambda *args: None)
+    arrays = {name: getattr(sim.state, name) for name in ('r', 'p', 'box')}
+    from pydyn.dynamics._device_execution import ResidentThermostatGraph
+    chain = sim.state.nh_thermostat
+    graph = ResidentThermostatGraph(native, sim.state, chain, 3, [.0001])
+    evaluator = sim.ensemble.force_evaluator
+    compute = evaluator.compute
+    calls = []
+    def counted(*args, **kwargs):
+        calls.append(kwargs['properties'])
+        return compute(*args, **kwargs)
+    monkeypatch.setattr(evaluator, 'compute', counted)
+    flow(sim.state, sim.conditions, sim.dt * .5)
+    flow.native_nodes[5](sim.state, sim.conditions, sim.dt)
+    flow.native_nodes[6](sim.state, sim.conditions, sim.dt * .5)
+    assert len(calls) == 2
+    assert all(getattr(sim.state, name) is array for name, array in arrays.items())
+    # A graph captured on those buffers remains executable after reference fallback.
+    assert graph.thermostat(sim.state, chain, 3. * sim.state.N, Constants.kB * 300., Constants.mv2_to_e)

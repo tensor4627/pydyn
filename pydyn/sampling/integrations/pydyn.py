@@ -297,3 +297,7 @@ class BiasedForceEvaluator:
 _RESIDENT_ORIGINALS = {name: getattr(PyGASForceModel, name) for name in
     ('before_step', 'after_step', 'geometry_changed', 'compute', '_evaluate',
      '_inputs', '_check_geometry', '_assert_geometry', '_set_results')}
+
+
+# Register only when this optional backend is explicitly imported.
+from . import _execution  # noqa: E402,F401

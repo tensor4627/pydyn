@@ -193,6 +193,28 @@ layout conversion also cost time, so sharing is not automatically faster than
 GPUMD. Widely separated cutoffs increase candidate memory; measure the actual
 task before choosing one shared service versus separate groups.
 
+### Neighbor rebuild default
+
+The default `cell_policy` of `SharedNeighborList` and `VerletCudaNeighborList`
+has changed from `"deformation"` to `"lammps"`. Large fully periodic cells use
+the cell-corner motion skin bound; nonperiodic cells use Cartesian displacement.
+Small cells, multiple-image domains and mixed PBC retain the affine safety
+fallback. Pass `cell_policy="deformation"` explicitly to retain the previous
+policy. Atom windings remain fixed at rebuild, so whole-cell motion is checked.
+
+### Native fallback and failure recovery
+
+Resident NVE/NVT does not require a pressure target. Captured pressure graphs
+currently require the verified CuPy 13.6.0 FP64 LU interface. Other versions,
+unknown interfaces and explicit linalg error checking retain checked Python/CuPy
+execution; ordinary MD remains available.
+
+A preparation preflight error, or an observer error after a complete step without
+hooks, can be corrected before re-preparing. A failure inside a native or hybrid
+step requires a new simulation restored from an independent checkpoint. Preparing
+again cannot repair a partial step. Native counters count only steps that passed
+commit validation; a failure does not roll back mutated arrays.
+
 ## Dynamics imports
 
 Dynamics drivers, initializers, and ensembles are available from

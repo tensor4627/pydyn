@@ -102,3 +102,25 @@ def test_partial_pbc_cannot_enter_native_neighbor_loop(factory):
     report=sim.prepare(backend='device')
     assert sim._execution_plan.resident_execution is None
     assert report['execution_type']!='resident'
+
+
+def test_native_partial_failure_notifies_sampling_hook_once(factory):
+    from pydyn.dynamics.compiler import PointwiseOp, PointwiseProgram, Store
+    from pydyn.dynamics.compiler.ir import literal
+    sim, bias, _ = ordinary(factory(), 'nve')
+    calls = []
+    original_error = bias.on_error
+    def on_error(driver, error):
+        calls.append((driver.step_count, error))
+        original_error(driver, error)
+    bias.on_error = on_error
+    overflow = PointwiseOp(PointwiseProgram((Store('r', literal(1e308) * literal(1e308)),)))
+    sim.ensemble.op_list.insert(-1, (overflow, 1.))
+    report = sim.prepare(backend='device')
+    assert report['execution_type'] == 'resident', report
+    with pytest.raises(ValueError, match='Geometry must be finite'):
+        sim.run(1)
+    assert sim._failed and sim.step_count == 0 and sim.time == 0.
+    assert len(calls) == 1 and calls[0][0] == 0
+    with pytest.raises(RuntimeError, match='fresh checkpoint'):
+        sim.prepare(backend='device')

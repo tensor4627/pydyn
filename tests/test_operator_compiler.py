@@ -25,6 +25,31 @@ def damp(rate):
     return PointwiseOp(PointwiseProgram((Store('p', field('p') * exp(-rate * timestep())),)), label='Damping')
 
 
+def test_negative_literal_negation_compiles_and_executes():
+    from pydyn.dynamics.compiler.ir import literal
+    op = PointwiseOp(PointwiseProgram((Store('p', -literal(-1.)),)))
+    sim = make([(op, 1.)])
+    sim.prepare()
+    sim.run(1)
+    cp.testing.assert_array_equal(sim.state.p, cp.ones_like(sim.state.p))
+
+
+def test_signed_zero_recompiles_and_invalidates_prepared_program():
+    from pydyn.dynamics.compiler.ir import literal
+    positive = PointwiseProgram((Store('p', literal(0.)),))
+    negative = PointwiseProgram((Store('p', literal(-0.)),))
+    op = PointwiseOp(positive)
+    sim = make([(op, 1.)])
+    op.apply(sim.state, sim.conditions, sim.dt)
+    op.program = negative
+    op.apply(sim.state, sim.conditions, sim.dt)
+    assert bool(cp.signbit(sim.state.p).all())
+    sim.prepare()
+    op.program = positive
+    with pytest.raises(RuntimeError, match='prepare'):
+        sim.run(1)
+
+
 @pytest.mark.parametrize('sequence', ['pp', 'dp', 'pd', 'dpdp', 'zero_negative'])
 def test_arbitrary_combinations_match_independent_kernels(sequence):
     def ops():

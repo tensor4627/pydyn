@@ -19,7 +19,7 @@ def initialize_observers(observers):
 
 def notify_observers(observers, driver):
     """Notify all observer callables with a simulation-like driver."""
-    for obs in due_observers(observers, driver.step_count):
+    for obs in observers:
         obs(driver)
 
 
