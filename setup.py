@@ -32,7 +32,7 @@ class CMakeBuild(build_ext):
             cmake_args.append(f"-DCUDA_ARCHES={os.environ['CUDA_ARCHES']}")
 
         subprocess.check_call(["cmake", ext.cmake_source_dir] + cmake_args, cwd=build_temp)
-        subprocess.check_call(["cmake", "--build", "."] , cwd=build_temp)
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", "8"] , cwd=build_temp)
 
 class CMakeExtension(Extension):
     def __init__(self, name, cmake_source_dir=""):
@@ -46,6 +46,11 @@ ext_modules = [
         cmake_source_dir=os.path.abspath("pydyn/neighbors")  # CMakeLists.txt所在目录
     )
 ]
+
+# Native execution is optional and only used by explicitly prepared simulations.
+if os.environ.get("PYDYN_BUILD_NATIVE_NPT") == "1":
+    ext_modules.append(CMakeExtension("pydyn.dynamics._native_npt",
+        cmake_source_dir=os.path.abspath("pydyn/dynamics/native")))
 
 setup(
     name="pydyn",

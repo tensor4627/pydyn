@@ -65,6 +65,21 @@
 
 ## Dynamics package boundaries
 
+- Optional execution integrations register immutable exact-class adapters from
+  their own package. Core provider/hook probes must not import optional packages.
+  Freeze registrations in prepared signatures; unknown overrides retain checked
+  Python execution. Resident reference fallbacks preserve owned storage and
+  consume acquired force packets once. Partial native/hybrid failures require
+  fresh restoration; native counters advance only after commit validation.
+
+- Prepared execution is explicit and instance-local. Freeze operator structure and routing, but keep numeric arrays and thermodynamic targets live. Revalidate at public run/direct-step entry and after opaque callbacks; preserve request scopes, operation order, geometry notifications, failure locking and checkpoint restoration without plans.
+- Plain provider eligibility must work without importing the optional sampling or Torch stack. Native resident execution owns its buffers, warms up independent data, and reports resident, hybrid and fallback coverage separately. Unknown operators remain checked Python boundaries; graph submissions are not kernel counts or throughput evidence.
+
+- Fused chain kernels preserve fourth-order weights, subloops, dummy endpoints,
+  operator order and device-owned checkpoint state. Keep the reference recurrence
+  for unsupported layouts and numerical regression; do not drop validation or
+  replace integration substeps for speed. Honor the current CuPy stream.
+
 - Dynamics drivers, velocity and canonical-spin momentum initializers, and
   ensemble/operator implementations live under `pydyn.dynamics`.
 - Use `pydyn.dynamics` public exports or its implementation submodules for
@@ -90,6 +105,3 @@
 - Fixed-spin `magnetic_moment` means dimensionless normalized magnetization.
   Spin NPT temperature reuses the extension's direction-based estimator and
   zero-denominator handling.
-
-- Ensemble shortcuts honor original method identities, retain reference
-  recurrences for overrides, and use reference-temperature masses for ramps.

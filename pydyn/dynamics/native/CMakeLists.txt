@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.20)
+project(pydyn_native_npt LANGUAGES CXX CUDA)
+find_package(Python REQUIRED COMPONENTS Interpreter Development.Module)
+execute_process(COMMAND "${Python_EXECUTABLE}" -m pybind11 --cmakedir
+    OUTPUT_VARIABLE pybind11_DIR OUTPUT_STRIP_TRAILING_WHITESPACE
+    COMMAND_ERROR_IS_FATAL ANY)
+find_package(pybind11 CONFIG REQUIRED)
+find_package(CUDAToolkit REQUIRED)
+if(NOT CUDA_ARCHES)
+    set(CUDA_ARCHES 80)
+endif()
+pybind11_add_module(_native_npt binding.cpp graph_binding.cpp blas_binding.cpp flow.cu chain_binding.cpp chains.cu kinetic.cu)
+set_target_properties(_native_npt PROPERTIES CUDA_ARCHITECTURES "${CUDA_ARCHES}" CXX_STANDARD 17 CUDA_STANDARD 17)
+set_source_files_properties(flow.cu chains.cu PROPERTIES COMPILE_OPTIONS "--fmad=false")
+target_link_libraries(_native_npt PRIVATE CUDA::cudart CUDA::cublas)

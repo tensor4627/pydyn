@@ -6,10 +6,18 @@ with configurable ensembles, initializers, and observers.
 """
 
 from typing import List, Optional, Any
+import inspect
+import time
 
 from ..forces.cache import normalize_fields
 
-from ..observers import finalize_observers, initialize_observers, notify_observers
+from ..observers import (
+    CallbackObserver,
+    due_observers,
+    finalize_observers,
+    initialize_observers,
+    notify_observers,
+)
 from ..protocols import (
     EnsembleLike,
     InitializerLike,
@@ -50,6 +58,7 @@ class Simulation:
         ensemble: EnsembleLike,
         observers: Optional[List[ObserverCallable]] = None,
         updaters: Optional[List[UpdaterLike]] = None,
+        hooks: Optional[List[Any]] = None,
     ) -> None:
         """Initialize a molecular dynamics simulation.
         初始化分子动力学模拟。
@@ -68,6 +77,8 @@ class Simulation:
             updaters: Optional state updaters run after each completed MD step
                 and before observers. / 在完成的 MD 步后、observer 前运行的
                 可选状态 updater 列表。
+            hooks: Optional lifecycle/geometry hooks. Commit callbacks run
+                after integration and before observers.
         """
         self.state = state
         self.ensemble = ensemble
@@ -80,8 +91,60 @@ class Simulation:
         self.conditions: Any = None
         self.observers: List[ObserverCallable] = observers or []
         self.updaters: List[UpdaterLike] = list(updaters or [])
+        self.hooks = list(hooks or [])
+        if len({id(hook) for hook in self.hooks}) != len(self.hooks):
+            raise ValueError("The same simulation hook cannot be registered twice")
+        self._failed = False
 
         self._initialized: bool = False
+        self._execution_plan = None
+        self._prepared_run_depth = 0
+
+    def attach(self, callback: ObserverCallable, interval: int = 1) -> CallbackObserver:
+        """Register ``callback(sim)`` after every N completed steps.
+
+        Callbacks run in registration order, after updaters and sampling commit.
+        They are not called at step zero. Intervals use the total step count,
+        including across multiple run() calls. Register before prepare(), or
+        prepare again after changing callbacks. Existing observers remain valid.
+
+        Returns the CallbackObserver registration, which can be removed from
+        ``sim.observers`` before preparing again.
+        """
+        observer = CallbackObserver(callback, interval=interval)
+        if self._initialized:
+            observer.initialize()
+        self.observers.append(observer)
+        return observer
+
+    def _call_hooks(self, method, *args):
+        plan = self._execution_plan
+        bound = getattr(plan, 'hook_calls', None)
+        if bound is not None and method in bound:
+            for callback, checked in bound[method]:
+                callback(*args)
+                if checked:
+                    plan.validate()
+            return
+        for hook in self.hooks:
+            callback = getattr(hook, method, None)
+            if callback is not None:
+                callback(*args)
+                if self._execution_plan is not None:
+                    from ._execution import trusted_hook
+                    if not trusted_hook(hook):
+                        self._execution_plan.validate()
+
+    def _hook_error(self, error):
+        if self.hooks and not self._failed:
+            self._failed = True
+            for hook in self.hooks:
+                callback = getattr(hook, "on_error", None)
+                if callback is not None:
+                    try:
+                        callback(self, error)
+                    except Exception:
+                        pass  # Keep the original integration/commit error.
 
     def _resolve_conditions(self):
         """Resolve numeric thermodynamic targets at the current clock."""
@@ -92,6 +155,16 @@ class Simulation:
         return self.conditions
 
     def initialize(self) -> None:
+        """Initialize state, extensions, hooks and observers once."""
+        if self._failed:
+            raise RuntimeError("Failed trajectory requires a fresh checkpoint restore")
+        try:
+            self._initialize()
+        except BaseException as error:
+            self._hook_error(error)
+            raise
+
+    def _initialize(self) -> None:
         """Initialize the simulation.
         初始化模拟。
 
@@ -103,6 +176,13 @@ class Simulation:
         """
         if self._initialized:
             return
+
+        if self.hooks:
+            try:
+                inspect.signature(self.ensemble.step).bind(self.state, None, self.dt, hooks=self.hooks)
+            except TypeError as error:
+                raise TypeError("Ensemble does not support simulation hooks") from error
+        self._call_hooks("validate", self)
 
         validate_context = getattr(self.ensemble, "validate_context", None)
         if validate_context is not None:
@@ -142,11 +222,117 @@ class Simulation:
                 raise
             self.invalidate_caches()
 
+        self._call_hooks("on_initialize", self)
         initialize_observers(self.observers)
 
         self._initialized = True
 
+    def _clear_execution_plan(self):
+        """Publish resident state and release owned execution resources."""
+        previous = self._execution_plan
+        if previous is not None and getattr(previous, "resident_state", None) is not None:
+            native = getattr(previous, "resident_execution", None)
+            if native is not None and not self._failed:
+                try:
+                    previous.validate()
+                except RuntimeError:
+                    # Changed structure can be cleared/reprepared, never replayed.
+                    pass
+                else:
+                    try:
+                        native.publish_boundary()
+                    except BaseException as error:
+                        self._hook_error(error)
+                        raise
+            previous.resident_state.close()
+        self._execution_plan = None
+
+    def prepare(self, optimize=True, *, backend="auto"):
+        """Prepare dispatch without advancing dynamics beyond initialization.
+
+        ``auto`` prepares local dispatch/fusion; ``device`` also requests the
+        supported resident backend. The report describes actual coverage.
+        ``optimize=False`` clears the plan while retaining the current state.
+        Structural edits require another prepare(); numerical arrays stay live.
+        """
+        if backend not in ("auto", "device"):
+            raise ValueError("backend must be auto or device")
+        start = time.perf_counter()
+        self._clear_execution_plan()
+        if not optimize:
+            return {
+                "optimized": [],
+                "fallbacks": [],
+                "backend": "generic",
+                "captured": [],
+                "operator_compilation": [],
+                "execution_type": "fallback",
+                "native_fragments": [],
+                "python_boundaries": [],
+                "readback_boundaries": [],
+                "buffer_bytes": 0,
+                "prepare_seconds": time.perf_counter() - start,
+            }
+
+        self.initialize()
+        from ._execution import ExecutionPlan
+
+        plan = ExecutionPlan(self, backend=backend)
+        self._execution_plan = plan
+        has_native_loop = getattr(plan, "resident_execution", None) is not None
+        if has_native_loop:
+            native_fragments = [
+                "op_list native integration", "shared neighbors", "NEP candidate CSR",
+                plan.resident_execution.sampling_implementation, "commit",
+            ]
+            python_boundaries = ["public run/step", "observers and output events"]
+            readback_boundaries = [
+                "neighbor validity/rebuild/allocation", "NEP allocation status",
+            ]
+            if plan.resident_execution.binding.cv_size:
+                readback_boundaries.extend(["dynamic sampling pair count", "sampling output and commit validation"])
+        else:
+            native_fragments = list(plan.captured)
+            hybrid = getattr(plan, "hybrid_execution", None)
+            python_boundaries = (["step lifecycle", *sorted({b.reason for b in hybrid.boundaries})]
+                                 if hybrid is not None else ["per-step Python dispatch"])
+            readback_boundaries = ["existing provider checks"]
+        return {
+            "optimized": list(plan.optimized),
+            "fallbacks": list(plan.fallbacks),
+            "backend": plan.backend,
+            "execution_type": getattr(plan, "execution_type", "fallback"),
+            "native_fragments": native_fragments,
+            "python_boundaries": python_boundaries,
+            "readback_boundaries": readback_boundaries,
+            "captured": list(plan.captured),
+            "operator_compilation": list(getattr(plan, "operator_compilation", ())),
+            "buffer_bytes": plan.buffer_bytes,
+            "buffer_bytes_scope": (
+                "Resident CuPy storage and captured CuPy pools only; excludes Torch "
+                "graph pools, candidate buffers, NEP allocations and driver graph "
+                "metadata. Use allocation traces for peak memory."
+            ),
+            "prepare_seconds": time.perf_counter() - start,
+        }
+
     def step(self) -> None:
+        """Advance one full timestep, then commit hooks before observation."""
+        if self._failed:
+            raise RuntimeError("Failed trajectory requires a fresh checkpoint restore")
+        if self._execution_plan is not None and not self._prepared_run_depth:
+            self._execution_plan.validate()
+        try:
+            native = getattr(self._execution_plan, "resident_execution", None)
+            if native is not None:
+                native.run(1)
+            else:
+                self._step()
+        except BaseException as error:
+            self._hook_error(error)
+            raise
+
+    def _step(self) -> None:
         """Advance the simulation by one timestep.
         将模拟向前推进一个时间步。
 
@@ -159,7 +345,17 @@ class Simulation:
             self.initialize()
 
         conditions = self._resolve_conditions()
-        self.ensemble.step(self.state, conditions, self.dt)
+        if self._execution_plan is not None:
+            from ._execution import custom_conditions
+            if custom_conditions(self.context):
+                self._execution_plan.validate()
+        self._call_hooks("before_step", self)
+        if self._execution_plan is not None:
+            self._execution_plan.execute(self.state, conditions, self.dt)
+        elif self.hooks:
+            self.ensemble.step(self.state, conditions, self.dt, hooks=self.hooks)
+        else:
+            self.ensemble.step(self.state, conditions, self.dt)
 
         self.time += self.dt
         self.step_count += 1
@@ -174,8 +370,16 @@ class Simulation:
                     pass  # Preserve the original updater error.
                 raise
             self.invalidate_caches(changed)
+            if self._execution_plan is not None:
+                self._execution_plan.validate()
 
-        notify_observers(self.observers, self)
+        self._call_hooks("after_step", self)
+        if self._execution_plan is None:
+            notify_observers(self.observers, self)
+        else:
+            for observer in due_observers(self.observers, self.step_count):
+                observer(self)
+                self._execution_plan.validate()
 
     def invalidate_caches(self, fields=None):
         """Notify caches after external writes; None denotes unknown changes."""
@@ -207,23 +411,41 @@ class Simulation:
         Args:
             nsteps: Number of timesteps to simulate. / 要模拟的时间步数。
         """
+        if self._execution_plan is not None:
+            self._execution_plan.validate()
         begin_run = getattr(self.ensemble, "begin_run", None)
         end_run = getattr(self.ensemble, "end_run", None)
         if begin_run is not None:
             begin_run()
+            if self._execution_plan is not None:
+                self._execution_plan.validate()
+        self._prepared_run_depth += 1
         try:
-            for _ in range(nsteps):
-                self.step()
-        except BaseException:
-            if end_run is not None:
-                try:
+            try:
+                native = getattr(self._execution_plan, "resident_execution", None)
+                if native is not None:
+                    if self._failed:
+                        raise RuntimeError("Failed trajectory requires a fresh checkpoint restore")
+                    try:
+                        native.run(nsteps)
+                    except BaseException as error:
+                        self._hook_error(error)
+                        raise
+                else:
+                    for _ in range(nsteps):
+                        self.step()
+            except BaseException:
+                if end_run is not None:
+                    try:
+                        end_run()
+                    except Exception:
+                        pass  # Preserve the integration error after flushing checks.
+                raise
+            else:
+                if end_run is not None:
                     end_run()
-                except Exception:
-                    pass  # Preserve the integration error after flushing checks.
-            raise
-        else:
-            if end_run is not None:
-                end_run()
+        finally:
+            self._prepared_run_depth -= 1
 
     def finalize(self) -> None:
         """Finalize the simulation.
@@ -232,8 +454,11 @@ class Simulation:
         Calls finalize() on all observers to perform cleanup and final output.
         / 调用所有观察者的 finalize()，以执行清理和最终输出。
         """
-        for updater in self.updaters:
-            finalize = getattr(updater, "finalize", None)
-            if finalize is not None:
-                finalize()
-        finalize_observers(self.observers)
+        try:
+            for updater in self.updaters:
+                finalize = getattr(updater, "finalize", None)
+                if finalize is not None:
+                    finalize()
+            finalize_observers(self.observers)
+        finally:
+            self._call_hooks("on_finalize", self)

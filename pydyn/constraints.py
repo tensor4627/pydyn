@@ -73,3 +73,7 @@ class RemoveCOMMomentum(Constraint):
         """
         v_com = cp.sum(state.p, axis=0) / cp.sum(state.m)
         state.p -= state.m[:, None] * v_com
+
+
+# Original implementations eligible for native execution.
+_RESIDENT_COM_APPLY = RemoveCOMMomentum.apply

@@ -56,7 +56,7 @@ class Ensemble:
             missing_text = ", ".join(missing)
             raise ValueError(f"Missing required state extensions: {missing_text}")
 
-    def step(self, state, context, dt):
+    def step(self, state, context, dt, *, hooks=()):
         """Execute one integration step using operator splitting.
         使用算子分裂执行一个积分步。
 
@@ -74,6 +74,14 @@ class Ensemble:
                 for evaluator, requests in planned.requests.items():
                     scopes.enter_context(evaluator.planned_requests(state, requests))
                 op.apply(state, context, dt * ts)
+            if hooks:
+                changed = getattr(op, "modifies", None)
+                geometry = {"r", "box"} if changed is None else {"r", "box"}.intersection(changed)
+                if geometry:
+                    for hook in hooks:
+                        callback = getattr(hook, "geometry_changed", None)
+                        if callback is not None:
+                            callback(state, context, frozenset(geometry))
         for constraint in context.constraints:
             constraint.apply(state, context)
 
@@ -206,10 +214,16 @@ class MomentumOp(Operator):
             dt: Timestep duration. / 时间步长。
         """
         results = self.force_evaluator.compute(state, context, properties=[FORCES])
-        forces = results[FORCES]
+        self._apply_forces(state, context, dt, results[FORCES])
+
+    def _apply_forces(self, state, context, dt, forces):
+        """Consume an already evaluated packet; fallback must not evaluate twice."""
         from . import _cupy_kernels as kernels
 
         if kernels.is_cupy_fp64(state.p, forces):
             kernels.momentum_update_fp64(forces, dt * Constants.e_to_mv2, state.p)
         else:
             state.p += dt * forces * Constants.e_to_mv2
+
+# Stable identities for optional preparation-time lowering; overrides stay opaque.
+_POINTWISE_ORIGINALS = (PositionOp.apply, MomentumOp.apply, MomentumOp._apply_forces)

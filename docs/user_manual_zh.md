@@ -675,3 +675,9 @@ winding，整晶胞运动仍会触发安全检查。
 普通分量的 FP64 NPT/NHC 可采用融合计算；剪切配置、rate_tensor 覆盖和
 chain helper 覆盖保留参考递推。温度 schedule 解析当前目标，链质量使用
 时间零处的参考温度；从 ramp 中间初始化也遵守此规则。
+
+### 显式 prepared 执行
+
+调用 sim.prepare() 启用实例内经检查的调度及普通分量的 NPT 仿射/链片段。
+准备只预热独立数组。数值数组保持实时读取，结构变更需要重新准备。
+sim.prepare(False) 清除计划，可选仿射扩展使用 PYDYN_BUILD_NATIVE_NPT=1 构建。

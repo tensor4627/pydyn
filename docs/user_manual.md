@@ -691,3 +691,10 @@ Normal-only FP64 NPT/NHC may use fused arithmetic. Shear configurations,
 rate_tensor overrides and chain helper overrides retain the original recurrence.
 Temperature schedules resolve current targets while chain masses use the target
 at time zero, including initialization mid-ramp.
+
+### Explicit prepared execution
+
+Use sim.prepare() for checked instance-local dispatch and supported normal-only
+NPT affine/chain fragments. Warmup uses independent arrays. Numeric arrays stay
+live; structural edits require re-preparation. sim.prepare(False) clears the plan.
+Build optional affine kernels with PYDYN_BUILD_NATIVE_NPT=1.
