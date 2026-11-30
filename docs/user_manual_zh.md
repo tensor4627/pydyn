@@ -1,5 +1,19 @@
 # PyDyn 用户手册
 
+## 单卡独立 NEP 副本
+
+构造 `NEPBatch(model_file, states, library=..., skin=0.3)`，从 `batch.models`
+中为每条轨迹取出对应的力提供者。用 `ForceEvaluator.from_model(provider)` 构造
+普通 `Simulation`，再通过 `ParallelSimulation(simulations, batch).run(nsteps)`
+同步推进。
+
+支持固定晶胞的 Velocity-Verlet NVE、Nose–Hoover 和 Berendsen NVT。副本须使用相同的
+算子结构和时间步长，且从相同的完成步数和模拟时间开始。邻居服务、温控状态和输出
+各自独立。副本之间的晶胞和原子数可以不同。部分执行失败后，从独立的新状态恢复整个组。
+
+[示例 `nep_parallel.py`](../examples/nep_parallel.py) 显式接收势文件、结构、温度和输出路径。
+`python -m tools.benchmark_parallel --help` 可在同一 GPU 上对比合批与逐副本执行的完整步耗时。
+
 ## 显式加速动力学
 
 构造 `Simulation` 后调用 `sim.prepare()`，可启用实例专属的算子调度和受支持的 NPT、恒温器 CUDA 片段。`sim.prepare(backend="device")` 请求实验性的 resident 算子循环；返回报告区分完整 `resident` 执行、带受检 Python 边界的 `hybrid` 执行和 `fallback`。默认 `auto` 后端保留 prepared Python/CuPy 路径。`sim.prepare(optimize=False)` 清除计划。预热使用独立数组，不会推进已初始化轨迹。
@@ -703,3 +717,22 @@ PyDyn 内部保持一套统一的单位约定，并在边界处进行转换。
 `epsilon=p*kB*temperature`，默认 `cutoff=4*sigma`；参数温度不跟随恒温器变化。
 默认不平移能量。`shifted=True` 减去截断处能量，使能量连续到零，但不改变截断内
 的力与 virial，也不平滑截断处的力。零距离处对数发散，重叠原子会报错。
+
+
+## 物理力模型的线性组合
+
+`LinearCombinationForceModel` 支持任意非空数量的具名分量。省略权重时全部为 1；
+同一组有限实数权重用于能量、力和 virial，可为负值且不要求和为 1。
+可用属性取已声明分量能力的交集，未知声明保留运行时检查。Delta 模型必须预测
+相对于基线的残差。TI 耦合路径使用 `reference:1-lambda, target:lambda`。
+
+分量名称和模型固定，`weights` 为只读映射；在完整步之间调用
+`mixed.set_weights({"base":1.0,"delta":0.5})` 原子地替换完整权重映射。
+更新清除组合结果、分量快照及子模型结果，邻居资源仍由提供者独立维护；已有优化 Verlet 参数键检查
+自动刷新保存的旧力。连续改变哈密顿量会做功，本身不等于平衡 TI。
+
+默认仅计算请求的属性。若观察器需要力计算时同步的未加权分量能量，构造时设置
+`retain_component_energy=True`。零权重分量仍计算请求属性。通过
+`component_result(name, property)` 读取分量结果，历史数据须显式复制；组合结果
+和分量结果拥有独立存储，公开结果应视为只读。共享邻居表显式绑定到子模型。
+权重为不依赖坐标的外部系数；依赖坐标的权重需要额外梯度项，不属于此接口。

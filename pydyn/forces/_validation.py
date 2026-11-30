@@ -1,4 +1,105 @@
-"""Internal validation for physical force providers."""
+"""Internal validation shared by force routing and composition."""
+from typing import Iterable, Optional
+
+from ..protocols import ForceProviderLike
+from .base import ForceModel
+from .properties import FORCES, POTENTIAL_ENERGY, VIRIAL
+
+
+def declared_properties(model: ForceProviderLike) -> Optional[set]:
+    """Read instance/MRO declarations, ignoring ForceModel's placeholder."""
+    if "implemented_properties" not in getattr(model, "__dict__", {}):
+        for cls in type(model).__mro__:
+            if "implemented_properties" in cls.__dict__:
+                if cls is ForceModel:
+                    return None
+                break
+        else:
+            return None
+    implemented = getattr(model, "implemented_properties", None)
+    if implemented is None:
+        return None
+    return set(implemented)
+
+
+def evaluate_provider(model, state, context, properties, *, fresh):
+    """Evaluate one provider using the shared ordinary/fresh policy."""
+    if not fresh:
+        model.compute(state, context, properties=properties)
+        return
+    method = getattr(model, "compute_fresh", None)
+    if callable(method):
+        method(state, context, properties=properties)
+        return
+    invalidate = getattr(model, "invalidate_results", None)
+    if not callable(invalidate):
+        raise TypeError("Fresh evaluation requires compute_fresh or invalidate_results")
+    invalidate()
+    model.compute(state, context, properties=properties)
+
+
+def validate_results(model: ForceProviderLike, properties: Iterable[str]) -> None:
+    """Validate that a provider returned all explicitly requested results."""
+    results = getattr(model, "results", None)
+    if not isinstance(results, dict):
+        raise TypeError(f"{model.__class__.__name__}.results must be a dictionary")
+    missing = [prop for prop in properties if prop not in results]
+    if missing:
+        available = sorted(results)
+        raise ValueError(
+            f"{model.__class__.__name__} missing requested results: {missing}. "
+            f"Available results: {available}"
+        )
+
+
+def validate_physical_result(value, property_name, state, *, provider_name,
+                             check_finite=True):
+    """Require one canonical FP64 physical value without eager backend imports."""
+    import cupy as cp
+
+    shapes = {
+        POTENTIAL_ENERGY: (),
+        FORCES: (state.N, 3),
+        VIRIAL: (3, 3),
+    }
+    expected_shape = shapes[property_name]
+    positions = getattr(state, "r", None)
+    if not isinstance(positions, cp.ndarray) or positions.shape != (state.N, 3):
+        raise ValueError("state.r must be a CuPy array with shape (N, 3)")
+    if (not isinstance(value, cp.ndarray) or value.dtype != cp.float64
+            or value.shape != expected_shape
+            or value.device.id != positions.device.id
+            or (check_finite and not bool(cp.isfinite(value).all()))):
+        raise ValueError(
+            f"{provider_name} result {property_name!r} must be a finite FP64 CuPy "
+            f"array with shape {expected_shape} on the state device"
+        )
+    return value
+
+
+def validate_physical_packet(results, properties, state, *, provider_name):
+    """Check a complete packet with one current-stream finite-status readback."""
+    import cupy as cp
+
+    packet = {
+        prop: validate_physical_result(results[prop], prop, state,
+                                       provider_name=provider_name,
+                                       check_finite=False)
+        for prop in properties
+    }
+    if len(properties) == 1:
+        valid = (bool(cp.isfinite(packet[properties[0]]).all()),)
+    else:
+        valid = cp.asnumpy(cp.stack([cp.isfinite(packet[prop]).all()
+                                      for prop in properties]))
+    for prop, good in zip(properties, valid):
+        if not good:
+            raise ValueError(
+                f"{provider_name} result {prop!r} must be a finite FP64 CuPy "
+                f"array with shape {packet[prop].shape} on the state device"
+            )
+    return packet
+
 
 def validate_neighbor_packet(packet, state, *, consumer, checked_internal=False):
     """Validate the common ``(i, j, Cartesian offsets)`` neighbor packet."""

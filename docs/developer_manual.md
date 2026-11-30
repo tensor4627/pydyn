@@ -16,6 +16,28 @@ For `_native_npt`, build with `PYDYN_BUILD_NATIVE_NPT=1` and a GPU-specific `CUD
 
 ## Native NEP backend
 
+### Disconnected NEP batches
+
+`NEPBatch` combines fixed-cell replicas in one native workspace and publishes
+owned per-replica energy, force and virial packets. Each replica supplies its
+own validated neighbor geometry. The candidate ABI v1 binds each CSR row to its
+replica's cell. Each edge stays inside its source replica, including distinct
+periodic images. Candidate capacity and geometry are verified before dispatch.
+Older libraries and overridden neighbor providers use checked offset graphs.
+
+`ParallelSimulation` runs the existing built-in NVE/NVT operators in lockstep.
+A force request triggers the shared batch. Force request scopes, geometry
+notifications, constraints and observer order follow the ordinary driver.
+Replica state, neighbor services and extension buffers remain independent. Any
+partial execution failure locks the whole group for fresh restoration.
+
+`tests/test_parallel.py` compares real GPU packets with independent NEP and
+checks trajectories, result ownership, fallback and failure handling. Set
+`PYDYN_NEP_MODEL` and `PYDYN_NEP_LIBRARY` to exercise those cases. The paired
+`tools.benchmark_parallel` reports aggregate throughput from complete MD steps.
+
+### Single-trajectory NEP
+
 `pydyn/forces/native/nep_bridge.cu` owns GPUMD `NEP` and device buffers. The
 internal-search adapter packs/wraps AoS coordinates into GPUMD's SoA layout on the GPU;
 CuPy views keep their engine owner alive across adapter resize/deletion.
@@ -726,3 +748,21 @@ checked `NeighborView` may reuse its current-geometry packet checks. Species
 snapshots are compared exactly before the single-species fast path is selected.
 The energy shift changes neither force nor virial. UFM remains an ordinary
 ForceModel with no TI or dynamics lifecycle dependency.
+
+
+## Linear force composition contract
+
+Composition is a ForceModel boundary; ForceRegistry continues to route each
+property to one provider. Providers and their order are fixed, weights are
+read-only and updated atomically between completed steps. Parameter keys include
+all coefficients and child parameter keys; updating coefficients invalidates
+wrapper and child packets. External invalidation and failures still reach every
+child. Exact component dependencies determine wrapper caching and geometry-only
+eligibility. Optional component-energy retention is fixed at construction.
+Snapshot each child's requested outputs before another provider can overwrite
+borrowed backend storage, then accumulate owned totals. Validate both children
+and totals for FP64 shape/device/finiteness. Fresh calls and batch notifications
+propagate to every unique child, including zero-weight ones. Unknown providers
+keep checked execution; no native or resident eligibility is inferred for this
+wrapper. Keep current ForceEvaluator helper identities intact when reusing shared
+validation utilities; they participate in prepared execution signatures.

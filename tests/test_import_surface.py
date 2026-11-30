@@ -325,3 +325,18 @@ def test_ufm_models_are_lazy_public_exports():
         assert pydyn.UFMForceModel is forces.UFMForceModel
         """
     )
+
+
+def test_linear_combination_is_a_lazy_public_export():
+    run_import_check(
+        """
+        import sys
+        import pydyn
+        import pydyn.forces as forces
+        assert "cupy" not in sys.modules
+        assert "torch" not in sys.modules
+        assert "pydyn.forces.composite" not in sys.modules
+        assert "LinearCombinationForceModel" in pydyn.__all__
+        assert pydyn.LinearCombinationForceModel is forces.LinearCombinationForceModel
+        """
+    )

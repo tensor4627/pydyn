@@ -27,6 +27,7 @@ from .properties import (
 )
 
 _LAZY_EXPORTS = {
+    "NEPBatch": ".nep_batch",
     "NEPForceModel": ".nep_force",
     "DPA4CForceModel": ".dpa4c_force",
     "TorchMLForceModel": ".ml",
@@ -37,6 +38,7 @@ _LAZY_EXPORTS = {
     "LandauHeisenbergForceModel": ".landau_heisenberg_force",
     "UFMParameter": ".ufm_force",
     "UFMForceModel": ".ufm_force",
+    "LinearCombinationForceModel": ".composite",
 }
 
 
@@ -51,6 +53,8 @@ def __getattr__(name):
 
 
 __all__ = [
+    "NEPBatch",
+    "LinearCombinationForceModel",
     "UFMParameter",
     "UFMForceModel",
     "NEPForceModel",
