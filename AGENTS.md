@@ -13,6 +13,12 @@
 - Dynamics hooks expose lifecycle/geometry events only; pyGAS owns histories.
   Evaluate candidates without committing, commit once after a completed step,
   before observers, and stop a failed hooked trajectory until fresh restoration.
+- Lockstep sampling registers exact-class physical bindings from
+  `pydyn.sampling`. Each replica routes to its own NEPBatch provider and attaches
+  its own bias hook and runtime. Validate the routes and ownership before a
+  force barrier. Keep the ordinary evaluator and hook lifecycle for each
+  replica. Exact current-geometry packets satisfy physical force reads after
+  batching. Save and restore each replica's paired checkpoint independently.
 - Bias force addition must not mutate borrowed physical force arrays. Use the
   provider invalidation API, including metadata bindings, and retain independent
   neighbor safety contracts, directly or through matching built-in checked views.

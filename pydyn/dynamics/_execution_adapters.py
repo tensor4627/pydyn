@@ -7,8 +7,8 @@ _evaluators = {}
 _hooks = {}
 
 
-def register(evaluator_type, *, trusted, binding, hook_type, trusted_hook):
-    entries = ((_evaluators, evaluator_type, (trusted, binding)),
+def register(evaluator_type, *, trusted, binding, hook_type, trusted_hook, parallel=None):
+    entries = ((_evaluators, evaluator_type, (trusted, binding, parallel)),
                (_hooks, hook_type, trusted_hook))
     for registry, cls, value in entries:
         if cls in registry and registry[cls] != value:
@@ -19,6 +19,11 @@ def register(evaluator_type, *, trusted, binding, hook_type, trusted_hook):
 
 def evaluator_adapter(evaluator):
     return _evaluators.get(type(evaluator))
+
+
+def parallel_binding(evaluator):
+    adapter = evaluator_adapter(evaluator)
+    return None if adapter is None or adapter[2] is None else adapter[2](evaluator)
 
 
 def hook_is_trusted(hook):

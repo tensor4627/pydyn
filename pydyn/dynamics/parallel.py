@@ -6,6 +6,7 @@ import operator
 
 import cupy as cp
 
+from ._execution_adapters import parallel_binding
 from .driver import Simulation, _PARALLEL_ORIGINALS
 from .ensembles.base import _ENSEMBLE_STEP, _apply_operator
 from .ensembles.verlet import VelocityVerlet
@@ -32,8 +33,7 @@ class ParallelSimulation:
         self.force_batch = force_batch
         self._failed = False
         self._signature = None
-        self._validate()
-        self._signature = self._structure()
+        self._signature = self._validate()
         self._plans = tuple(compile_force_plan(s.ensemble.op_list) for s in self.simulations)
 
     def _structure(self):
@@ -48,10 +48,15 @@ class ParallelSimulation:
             raise ValueError("One Simulation is required per NEPBatch replica")
         if len({id(s) for s in sims}) != len(sims) or len({id(s.ensemble) for s in sims}) != len(sims):
             raise ValueError("Parallel trajectories need distinct simulations and ensembles")
-        if self._signature is not None and self._structure() != self._signature:
-            raise RuntimeError("Parallel structure changed; create a new ParallelSimulation")
+        structure = None
+        if self._signature is not None:
+            structure = self._structure()
+            if structure != self._signature[0]:
+                raise RuntimeError("Parallel structure changed; create a new ParallelSimulation")
         layout = None
         spans = []
+        owners = {}
+        bindings = []
         for sim, model, state in zip(sims, batch.models, batch.states):
             if type(sim) is not Simulation or sim.state is not state or model.bound_state is not state:
                 raise TypeError("ParallelSimulation requires ordinary Simulations in NEPBatch state order")
@@ -71,10 +76,25 @@ class ParallelSimulation:
                 raise ValueError("Parallel trajectories need matching operator layouts and timesteps")
             layout = current
             for op, _ in sim.ensemble.op_list:
-                for prop in getattr(op, "required_properties", ()):
-                    evaluator = getattr(op, "force_evaluator", None)
-                    if evaluator is None or not _contains(evaluator.registry.model_for(prop), model):
-                        raise ValueError("Every force operator must route through its own NEPBatch replica")
+                properties = getattr(op, "required_properties", ())
+                if not properties:
+                    continue
+                evaluator = getattr(op, "force_evaluator", None)
+                binding = parallel_binding(evaluator)
+                if binding is None:
+                    physical = evaluator
+                else:
+                    physical, hook, runtime = binding
+                    if (evaluator is not sim.ensemble.force_evaluator
+                            or sum(item is hook for item in sim.hooks) != 1):
+                        raise ValueError("Attach the replica's biased evaluator hook exactly once")
+                    if any(owners.setdefault(id(item), sim) is not sim for item in (hook, runtime)):
+                        raise ValueError("Parallel replicas require independent sampling hooks and runtimes")
+                    bindings.append((id(evaluator), id(physical), id(hook), id(runtime)))
+                registry = getattr(physical, "registry", None)
+                if registry is None or any(not _contains(registry.model_for(prop), model)
+                                           for prop in properties):
+                    raise ValueError("Every force operator must route through its own NEPBatch replica")
             for array in (state.r, state.p):
                 if (not isinstance(array, cp.ndarray) or array.shape != (state.N, 3)
                         or array.dtype != cp.float64 or not array.flags.c_contiguous
@@ -99,8 +119,12 @@ class ParallelSimulation:
         clocks = {(sim.step_count, sim.time) for sim in sims}
         if len(clocks) != 1:
             raise ValueError("Parallel trajectories must start at the same completed step and time")
+        signature = (self._structure() if structure is None else structure, tuple(bindings))
+        if self._signature is not None and signature != self._signature:
+            raise RuntimeError("Parallel evaluator routes changed; create a new ParallelSimulation")
         if geometry:
             batch._validate_states()
+        return signature
 
     def initialize(self):
         self._validate()

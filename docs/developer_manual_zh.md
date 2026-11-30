@@ -51,6 +51,14 @@ virial。每个副本提供独立校验的邻居几何。候选 ABI v1 将每行
 NEP 求力验证真实 GPU 结果、轨迹、结果所有权、回退和失败行为。`tools.benchmark_parallel`
 通过成对完整步计时报告总吞吐。
 
+采样集成注册原版 `BiasedForceEvaluator` 的物理求值器、偏置钩子和运行时供
+合批驱动验证。驱动核对实际力提供者，冻结绑定身份，并要求每个副本只注册一次所属
+偏置钩子。物理力包仍经普通偏置求值器处理，几何精确匹配时复用合批结果。各偏置
+独立产生候选，在各自完成 MD 步后提交，再通知该副本的观察者。
+
+`tests/gpu_checks/sampling/test_parallel.py` 在独立真实 CUDA 环境中用逐副本
+运行校验 umbrella、MetaD 和 WTMetaD 的状态、历史、配对续算及命令行产物入口。
+
 ### 单轨迹 NEP
 
 `pydyn/forces/native/nep_bridge.cu` 持有 GPUMD NEP 对象和 GPU 缓冲区，

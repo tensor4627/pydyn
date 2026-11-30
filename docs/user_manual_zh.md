@@ -14,6 +14,26 @@
 [示例 `nep_parallel.py`](../examples/nep_parallel.py) 显式接收势文件、结构、温度和输出路径。
 `python -m tools.benchmark_parallel --help` 可在同一 GPU 上对比合批与逐副本执行的完整步耗时。
 
+### 独立的 umbrella、MetaD 和 WTMetaD 副本
+
+每条轨迹先用 `ForceEvaluator.from_model(batch.models[i])` 构造物理求值器，
+再用 `pydyn.sampling.BiasedForceEvaluator` 包装，将同一个
+`PyGASForceModel` 实例传入 `Simulation(..., hooks=[bias])`。每个副本拥有
+独立的偏置运行时和日志目录。可以用 `SharedNeighborList.bind` 在一个副本内
+共享物理力和偏置的邻居搜索。
+
+[并行示例](../examples/nep_parallel.py) 用 `--mode static` 运行 umbrella，
+用 `--mode metad` 或 `--mode wtmetad` 运行沉积偏置。传一份
+`--bias-artifact` 会为各副本分别加载同一个模型。不同 umbrella 中心可传入每副本
+一份产物。CV 维数、偏置截断、邻居容量与历史容量按产物元数据设置。MetaD 和
+WTMetaD 还需用 `--deposit-interval` 设置沉积间隔。每条固定晶胞 NVE/NVT
+轨迹各自求 CV 和偏置，只有 NEP 物理力合批。
+
+示例在各自的 `replica-N` 目录写入 CV 步号、适用模式的 hills、末帧和配对
+checkpoint。续算时用 `initializer=[]` 和新的日志目录创建各模拟，逐个调用
+`load_checkpoint`，再对尚未求值的新批次调用
+`batch.rebind([sim.state for sim in simulations])`，然后创建 `ParallelSimulation`。
+
 ## Python 前端与 Jupyter 示例
 
 入口见 [Python 前端参考](python_frontend_zh.md) 和 [可执行 notebook](../examples/notebooks/md_frontend.ipynb)。默认 Cu＋EMT 小算例无需私有模型，但仍需要 CUDA／CuPy；可选 NEP＋sampling 路径加载原始模型产物。EMT 用于教学，不作为常驻后端性能算例。

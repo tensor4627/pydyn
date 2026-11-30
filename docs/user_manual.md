@@ -50,6 +50,30 @@ replicas with explicit model, structure, temperatures and output paths. The
 `tools.benchmark_parallel` module measures complete MD steps against sequential
 execution on the same GPU.
 
+### Independent umbrella and metadynamics replicas
+
+For each trajectory, wrap `ForceEvaluator.from_model(batch.models[i])` in a
+`pydyn.sampling.BiasedForceEvaluator` and pass that trajectory's
+`PyGASForceModel` in `Simulation(..., hooks=[bias])`. Create a separate bias
+runtime and log directory for every replica. `SharedNeighborList.bind` can
+share the physical and bias neighbor search within one replica.
+
+The [parallel example](../examples/nep_parallel.py) accepts
+`--mode static` for umbrella, `--mode metad`, and `--mode wtmetad`. Supply
+`--bias-artifact` once to instantiate the same model independently in every
+replica, or pass one artifact per replica for separate umbrella centers.
+`--cv-size`, `--bias-cutoff`, `--max-neighbors` and `--history-capacity` must
+match the artifact metadata. MetaD and WTMetaD also require `--deposit-interval`.
+Each fixed-cell NVE or NVT replica evaluates its own CV and bias. The batch
+combines only the physical NEP calculation.
+
+The example saves CV steps, hills where applicable, a final frame, and one
+paired checkpoint under each `replica-N` directory. To continue from the
+checkpoints, configure fresh simulations with `initializer=[]` and new log
+directories. Load each checkpoint with `load_checkpoint`, then call
+`batch.rebind([sim.state for sim in simulations])` on the fresh, unevaluated
+batch before constructing the new `ParallelSimulation`.
+
 ## Accelerated HotPP quick start
 
 Use a CUDA PyTorch/CuPy environment with ASE, PyDyn and HotPP's

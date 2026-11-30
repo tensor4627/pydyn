@@ -30,7 +30,8 @@ Auxiliary scripts keep purpose-specific names such as `convert.py`.
 ## Dynamics
 
 - [nep_parallel.py](nep_parallel.py) runs independent fixed-cell NEP replicas
-  on one GPU with a shared native force batch.
+  on one GPU with a shared native force batch. The sampling branch accepts
+  original pyGAS artifacts for independent umbrella, MetaD and WTMetaD runs.
 - [dynamics/nvt-nhc-hotpp-carbon](dynamics/nvt-nhc-hotpp-carbon/README.md):
   NVT Nose-Hoover-chain dynamics with a HOTPP carbon model.
 - [dynamics/npt-emt-3d-hydro](dynamics/npt-emt-3d-hydro/README.md):

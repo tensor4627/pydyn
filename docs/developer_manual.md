@@ -47,10 +47,21 @@ notifications, constraints and observer order follow the ordinary driver.
 Replica state, neighbor services and extension buffers remain independent. Any
 partial execution failure locks the whole group for fresh restoration.
 
+The sampling integration registers the original `BiasedForceEvaluator` and
+exposes its physical evaluator, bias hook and runtime to the lockstep route
+checks. The group checks the exact provider and freezes the binding identities.
+Each replica must attach its own hook once. Force packets still pass through
+the ordinary biased evaluator, which can reuse the exact-geometry packet from
+the batch and publishes its own bias result. Each bias runtime commits after
+its completed MD step and before its observer callbacks.
+
 `tests/test_parallel.py` compares real GPU packets with independent NEP and
 checks trajectories, result ownership, fallback and failure handling. Set
 `PYDYN_NEP_MODEL` and `PYDYN_NEP_LIBRARY` to exercise those cases. The paired
 `tools.benchmark_parallel` reports aggregate throughput from complete MD steps.
+The isolated `tests/gpu_checks/sampling/test_parallel.py` compares umbrella,
+MetaD and WTMetaD against independent runs, including the state, history,
+paired restart and CLI artifact paths.
 
 ### Single-trajectory NEP
 

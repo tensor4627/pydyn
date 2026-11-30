@@ -5,6 +5,7 @@ import cupy as cp
 import torch
 from ...dynamics._execution import function, trusted_evaluator
 from ...dynamics._execution_adapters import PhysicalBinding, register
+from ...forces.evaluator import ForceEvaluator, _EXECUTION_ORIGINALS
 from .pydyn import PyGASForceModel, BiasedForceEvaluator, _RESIDENT_ORIGINALS
 from ._geometry import geometry_matches
 
@@ -20,6 +21,17 @@ def trusted_bias(bias):
 def trusted_biased_evaluator(evaluator):
     return (function(evaluator.compute) is _EVALUATOR_COMPUTE
             and trusted_bias(evaluator.bias) and trusted_evaluator(evaluator.base))
+
+
+def parallel_sampling_binding(evaluator):
+    """Declare the physical route and trajectory-owned bias for lockstep execution."""
+    base, bias = evaluator.base, evaluator.bias
+    if (function(evaluator.compute) is not _EVALUATOR_COMPUTE or not trusted_bias(bias)
+            or type(base) is not ForceEvaluator or any(
+                function(getattr(base, name)) is not original
+                for name, original in _EXECUTION_ORIGINALS.items())):
+        raise TypeError('Overridden sampling evaluator or hook requires ordinary execution')
+    return base, bias, bias.runtime
 
 
 class SamplingBinding(PhysicalBinding):
@@ -117,4 +129,5 @@ class SamplingBinding(PhysicalBinding):
 
 
 register(BiasedForceEvaluator, trusted=trusted_biased_evaluator,
-         binding=SamplingBinding, hook_type=PyGASForceModel, trusted_hook=trusted_bias)
+         binding=SamplingBinding, hook_type=PyGASForceModel, trusted_hook=trusted_bias,
+         parallel=parallel_sampling_binding)
