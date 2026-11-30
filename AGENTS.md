@@ -64,6 +64,31 @@
 
 ## Force cache invariants
 
+- NEPBatch owns one native engine for disconnected fixed-cell replicas. Keep
+  every directed image edge inside its replica, independent neighbor safety
+  checks and owned per-replica E/F/virial packets. Batch candidate ABI v1 uses
+  per-row cells and exact original built-in neighbor methods. Retain rebuild
+  bounds, producer lifetimes and fresh geometry checks. Overrides and older
+  libraries use checked offset graphs. ParallelSimulation reuses existing
+  NVE/NVT operators and the ordinary lifecycle. Require a distinct neighbor
+  service for each replica and lock the group after partial execution failure.
+  Report throughput from paired complete-step timings.
+
+- Linear force composition owns weighted totals and unscaled component
+  snapshots. Copy borrowed child arrays before evaluating the next one.
+  Weight changes are atomic between completed steps, affect cache parameter
+  keys and invalidate wrapper and child results. Forward fresh calls,
+  invalidation and batch boundaries to every unique child.
+
+- UFM pair parameters are immutable and explicit by unordered atomic-number
+  pair. Include its optional energy shift in cache keys; shifting energy must
+  not change force or virial. Preserve distinct image edges and full validation
+  for unknown half-neighbor providers. Only exact built-in checked views may
+  reuse current-geometry packet checks.
+
+- The legacy `CudaNeighborList` extension launches on CUDA's default stream. Bridge nondefault CuPy streams before coordinate search and after output conversion.
+- Candidate rows and images may persist until rebuild, while distances and exact geometry validity must be refreshed against current coordinates and cell. Native NEP applies its physical cutoffs to the whole candidate graph, including skin and larger shared requests. Preserve every image edge, row capacity and current-stream ownership.
+
 - Shared neighbors are explicit and trajectory-local. Collect component cutoffs
   before execution, build at max cutoff plus skin, and preserve full/half and
   periodic-image semantics during filtering. Never deduplicate distinct images

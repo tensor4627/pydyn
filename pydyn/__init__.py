@@ -63,6 +63,9 @@ _LAZY_EXPORTS = {
     "CompositeDOF": ".minimize",
     "FIRE": ".minimize",
     "Minimization": ".minimize",
+    "UFMParameter": ".forces.ufm_force",
+    "UFMForceModel": ".forces.ufm_force",
+    "LinearCombinationForceModel": ".forces.composite",
 }
 
 
@@ -77,6 +80,9 @@ def __getattr__(name):
 
 
 __all__ = [
+    "LinearCombinationForceModel",
+    "UFMParameter",
+    "UFMForceModel",
     "NEPForceModel",
     "State",
     "CanonicalSpinExtension",
