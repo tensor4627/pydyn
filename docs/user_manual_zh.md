@@ -17,10 +17,12 @@
 ### 独立的 umbrella、MetaD 和 WTMetaD 副本
 
 每条轨迹先用 `ForceEvaluator.from_model(batch.models[i])` 构造物理求值器，
-再用 `pydyn.sampling.BiasedForceEvaluator` 包装，将同一个
+再用 `pygas.integrations.pydyn.BiasedForceEvaluator` 包装，将同一个
 `PyGASForceModel` 实例传入 `Simulation(..., hooks=[bias])`。每个副本拥有
 独立的偏置运行时和日志目录。可以用 `SharedNeighborList.bind` 在一个副本内
 共享物理力和偏置的邻居搜索。
+Python 模型对象也可通过 `backend="eager"` 在常规锁步算子上运行。每个副本在与
+TorchScript 模型相同的生命周期边界求值和提交自己的偏置。
 
 [并行示例](../examples/nep_parallel.py) 用 `--mode static` 运行 umbrella，
 用 `--mode metad` 或 `--mode wtmetad` 运行沉积偏置。传一份
@@ -744,20 +746,23 @@ PyDyn 内部保持一套统一的单位约定，并在边界处进行转换。
   在开始物理设置不同的模拟之前，请移除或重新创建相应的模拟状态扩展。
 
 
-## 原生 pyGAS 采样（sampling 分支）
+## 原生 pyGAS 采样
 
-在匹配的 Python 3.10+ CUDA 环境中运行 `pip install -e ".[sampling,cuda12]"`。
-本分支内置 pyGAS main，来源提交记录在 `pydyn/sampling/upstream.json`，无需兄弟仓库。
-基础包保持轻量；导入 CV/模型时才加载 Torch。
+在匹配的 Python 3.10+ CUDA 环境中，先安装已验收的 pyGAS 0.2.0 wheel 或配套的 Git 版本。
+随后从当前 PyDyn 源码目录执行 `python -m pip install -e ".[sampling,cuda12]"`。
+CUDA 11 环境改用 `cuda11`。完整命令见 [安装说明](../README.md#prerequisites)。
+单独导入 `pydyn.sampling` 时保持可选依赖延迟加载。
 
-通过 `pydyn.sampling.base` 使用上游的 CV、偏置和 procedure API。
+通过 `pygas.base` 使用 CV、偏置和 Python procedure API。
 `PyGASForceModel` 可以接收 Python `torch.nn.Module`、`.pt`、`.pt2` 或 manifest。
-Python 模型会被独立复制、转换为 FP64，并在内存中 script，无须手工导出中间文件。
-需要部署时调用 `pydyn.sampling.base.artifact.export_model_bundle`。
+默认独立复制 Python 模型，转换为 FP64，并在内存中编译为 TorchScript。要直接以
+eager 模式执行 Python 模型，在 `PyGASForceModel` 上设置 `backend="eager"`，
+使用带检查的 Python 步执行路径。需要部署时调用 `pygas.base.artifact.export_model_bundle`。
 `.pt2` 严格检查 Torch/CUDA/C++ ABI、设备和尺寸范围；失败不会自动回退 `.pt`。
 
 ```python
-from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator
+from pygas.runtime import SamplingConfig
+from pygas.integrations.pydyn import PyGASForceModel, BiasedForceEvaluator
 from pydyn.forces.evaluator import ForceEvaluator
 from pydyn.dynamics import Simulation, VelocityVerlet
 from pydyn.neighbors.cuda_neighbor import CudaNeighborList
@@ -790,20 +795,21 @@ MTTK NPT。MetaD/WTMetaD 必须显式给出 deposit_interval；OPES 的 pace 等
 移除质心动量。旧 `CudaNeighborList` 使用 FP32；共享 PyDyn Verlet 几何使用 FP64，
 原生 NEP 仍保留自身的混合精度，不能声称全流程 FP64。
 本适配层不支持 optimized Verlet、spin、嵌入 MC、随机重启、多 walker 或原生 FFS/path 停止；
-上游的 monitor 构造/导出及 GPUMD FFS/path 工作流仍由内置工具提供。
+pyGAS 提供 monitor 构造/导出及 GPUMD FFS/path 工作流。
 
-使用 `pydyn.sampling` 的 `save_checkpoint(sim, bias, path, physical_id=...)` 与
+使用 `pygas.integrations.pydyn` 的 `save_checkpoint(sim, bias, path, physical_id=...)` 与
 `load_checkpoint`。physical_id 应标识实际势和参数，推荐 SHA256。用全新对象、
 `initializer=[]` 和相同配置恢复。检查点配对保存 MD、恒温/恒压扩展、已提交历史与当前力包。
 每个 restart segment 使用新日志目录。`GASCVlog.txt` 保留 bias/CV/mean-force 列，
 对应完整步号位于 `GASCVsteps.txt`；单独高斯日志不是完整重启。
 
-`pydyn-sampling gui`（或 `python -m pydyn.sampling gui`）启动内置图编辑器，
-同一 CLI 提供 `reweight`、`opes-reweight`、`opes-flooding`。
+`pydyn-sampling gui` 或 `python -m pydyn.sampling gui` 启动 pyGAS 图编辑器，
+同一 CLI 提供 `reweight`、`opes-reweight`、`opes-flooding`。已有的 `pydyn.sampling`
+运行时、插件、CV 和工具导入仍指向 pyGAS 中对应的实现。
 图编辑器负责构建和导出模型，PyDyn 执行使用上述 Python API。
 显式指定 workspace/output，将运行产物放在忽略的 `workspace/<task>/`。
-仓库 agent 技能位于 `agents/skills`：原生 MD 使用 `pydyn-sampling`，模型/导出/分析
-使用 `pygas-workflow`，GPUMD 部署使用 `gpumd-gpu-sampling-wsl`；脚本和模板已使用内置命名空间。
+原生 MD 使用 PyDyn 的 `agents/skills/pydyn-sampling` 技能，模型、导出和分析使用 pyGAS
+的 `pygas-workflow` 技能，GPUMD 部署使用 GPU-Sampling 工具链技能。
 
 ### 采样邻居配对短测
 
@@ -820,6 +826,10 @@ python -m tools.benchmark_sampling_pairs --structure structure.xyz --model nep.t
 默认预热 20 步、计时 200 步、五组配对重复，输出目录须不存在。默认不写采样日志；提供 `--write-logs` 后按配置的日志间隔输出。完整步验收使用无分项探针的区间墙钟时间；另起诊断运行记录包含/扣除子调用的阶段时间、候选 CSR 实际调用数、逐步 p95 和探针开销。诊断 p95 包含同步开销。显存字段区分采样到的设备用量、CuPy 池和 Torch 分配量，并非精确的单进程总峰值。原始报告、身份信息和 GPU 背景负载保存在忽略目录。该工具比较 PyDyn 的新旧路径，不测独立 GPUMD 的完整步性能。
 
 `Simulation.prepare(backend="device")` 显式启用实验性常驻后端；默认 `backend="auto"` 保持原准备路径。可选 `_native_device` 扩展链接当前 Python Torch 环境的 LibTorch：构建 `pydyn/dynamics/native` 时设置 `-DPYDYN_WITH_TORCH=ON`、当前 `Python_EXECUTABLE` 和目标 `CUDA_ARCHES`，并重建提供候选 ABI v1 的 NEP 桥接库。缺少可选扩展会报告回退，已安装但不兼容的二进制明确报错。准备报告区分 `resident`、`hybrid` 和 `fallback`，列出原生片段、Python/回读边界、缓冲区及准备成本。
+
+如需将两个常驻扩展打入 wheel，在匹配的 Torch/CUDA 环境中运行
+`PYDYN_BUILD_NATIVE_DEVICE=1 CUDA_ARCHES=89 python -m pip wheel --no-deps --no-build-isolation .`。
+按目标 GPU 选择 `CUDA_ARCHES`。
 
 原生循环支持标准法向 MTTK NPT、连续 FP64 状态、全三维 PBC、共享邻居，以及 static 模式下原始 pyGAS `pairs_v1` TorchScript 产物，CV 维数由配置指定。直接加载 GPUMD 使用的同一个原始 `.pt`，不需要重新导出、转换成 masked 模型或修改 pyGAS 上游。PyDyn 用 DLPack 持有坐标和晶胞视图，C++ 回读有效边数后建立 pairs 的零复制切片，调用模型原有前向和自动求导，不替换 CV、偏置或 virial 公式。动态模型段不捕获 CUDA Graph。仍限定于已核验的 CuPy 13.6 BLAS/LU 配置；沉积模式、非 TorchScript 编译产物、旧 masked 产物及不支持的配置保留明确的 Python 路径。MD 后端已移除 umbrella 专用内核和模型识别。比较引擎应使用同一原始模型文件和匹配的 LibTorch，分别报告模型执行、输入交接与 MD 耗时。
 
@@ -879,11 +889,11 @@ sim.run(100)
 
 阻尼仅演示自定义组合，不是平衡系综恒温器。只有显式、不可变、纯状态逐分量表达式进入原生路径；不能读取任意 Python 状态、调用提供者或跨原子归约。每个节点保留自己的子步长及顺序写入语义，不重新引入跨动量／位置的额外融合。报告中的 `pointwise` 节点给出源码、哈希与读写字段。
 
-写 `r` 会在原时点使几何结果失效；仅写 `p` 不增加无关求力。最后一次几何变化之后仍须存在原列表中的求力节点，否则整段明确回退，不为优化额外插入物理求值。结构、程序、元数据和布局修改均需重新准备；同布局数组替换与原位修改遵守常驻状态边界契约。原始 pyGAS 模型、NEP及其检查保持原样。扩展需重编译到指令ABI 4，默认auto路径不变。
+写 `r` 会在原时点使几何结果失效；仅写 `p` 不增加无关求力。最后一次几何变化之后仍须存在原列表中的求力节点，否则整段明确回退，不为优化额外插入物理求值。结构、程序、元数据和布局修改均需重新准备；同布局数组替换与原位修改遵守常驻状态边界契约。原始 pyGAS 模型、NEP及其检查保持原样。扩展需重编译到指令ABI 5，默认auto路径不变。
 
 ### 普通原子 MD 的原生执行
 
-`prepare(backend="device")` 也支持内置 `VelocityVerlet`、`NVTNoseHoover` 和 `NVTBerendsen` 的算子列表及受支持的拆分、重排组合。它们与 NPT 共用原生指令循环，使用共享邻居 NEP，可选原始静态 `pairs_v1` pyGAS；NVE/NVT 无需压力链扩展。常量及线性温度调度仍是运行时输入。`auto` 不变，不支持或自定义实现保留原路径。可选设备扩展需重编译至指令 ABI 4。
+`prepare(backend="device")` 也支持内置 `VelocityVerlet`、`NVTNoseHoover` 和 `NVTBerendsen` 的算子列表及受支持的拆分、重排组合。它们与 NPT 共用原生指令循环，使用共享邻居 NEP，可选原始静态 `pairs_v1` pyGAS；NVE/NVT 无需压力链扩展。常量及线性温度调度仍是运行时输入。`auto` 不变，不支持或自定义实现保留原路径。可选设备扩展需重编译至指令 ABI 5。
 
 准备报告区分连续常驻执行与含 Python 交接的路径。普通 MD 保留精确几何检查、独立物理力／偏置力、回调顺序及 sampling 跨模式 checkpoint。公开边界上的同布局数组替换会导入后端存储；替换 State 扩展对象需要重新准备。
 

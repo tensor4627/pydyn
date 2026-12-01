@@ -53,10 +53,13 @@ execution on the same GPU.
 ### Independent umbrella and metadynamics replicas
 
 For each trajectory, wrap `ForceEvaluator.from_model(batch.models[i])` in a
-`pydyn.sampling.BiasedForceEvaluator` and pass that trajectory's
+`pygas.integrations.pydyn.BiasedForceEvaluator` and pass that trajectory's
 `PyGASForceModel` in `Simulation(..., hooks=[bias])`. Create a separate bias
 runtime and log directory for every replica. `SharedNeighborList.bind` can
 share the physical and bias neighbor search within one replica.
+For Python model objects, `backend="eager"` also works with the ordinary lockstep
+operators. Each replica evaluates and commits its own bias at the same lifecycle
+boundaries as a scripted model.
 
 The [parallel example](../examples/nep_parallel.py) accepts
 `--mode static` for umbrella, `--mode metad`, and `--mode wtmetad`. Supply
@@ -773,23 +776,26 @@ input boundary when convenient.
   starting a physically different run.
 
 
-## Native pyGAS sampling (sampling branch)
+## Native pyGAS sampling
 
-Install the optional workflow dependencies with `pip install -e ".[sampling,cuda12]"`
-in a matching Python 3.10+ CUDA environment. PyDyn's base package remains lightweight;
-CV/model imports load Torch on demand. This branch bundles pyGAS main, with the exact
-source commit in `pydyn/sampling/upstream.json`; no sibling checkout is needed.
+In a matching Python 3.10+ CUDA environment, install the validated pyGAS 0.2.0
+wheel or the paired Git revision first. Then run
+`python -m pip install -e ".[sampling,cuda12]"` from this PyDyn checkout. Use
+`cuda11` for CUDA 11. See the exact commands in the [installation instructions](../README.md#prerequisites).
+Importing `pydyn.sampling` alone leaves the optional dependencies unloaded.
 
-Define CVs and biases with `pydyn.sampling.base` (the upstream Python procedure API).
+Define CVs and biases with the `pygas.base` Python procedure API.
 `PyGASForceModel` accepts a Python `torch.nn.Module`, a `.pt`, a `.pt2`, or a manifest.
-Python modules are privately copied, converted to FP64 and scripted in memory;
-they do not require an intermediate model file. Export with
-`pydyn.sampling.base.artifact.export_model_bundle` for deployment. AOTI artifacts
+The default for Python modules privately copies, converts to FP64 and scripts
+the model in memory. To run a Python module eagerly, specify `backend="eager"`
+on `PyGASForceModel` and use checked Python step execution. Export with
+`pygas.base.artifact.export_model_bundle` for deployment. AOTI artifacts
 retain their exact Torch/CUDA/C++ ABI/device/shape checks; failures never trigger
 an implicit TorchScript fallback.
 
 ```python
-from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator
+from pygas.runtime import SamplingConfig
+from pygas.integrations.pydyn import PyGASForceModel, BiasedForceEvaluator
 from pydyn.forces.evaluator import ForceEvaluator
 from pydyn.dynamics import Simulation, VelocityVerlet
 from pydyn.neighbors.cuda_neighbor import CudaNeighborList
@@ -828,22 +834,24 @@ constraints. Legacy `CudaNeighborList` searches in FP32; shared PyDyn Verlet
 geometry uses FP64, while native NEP retains its own mixed precision.
 Optimized Verlet, spin, embedded MC, stochastic restart, multiple walkers and
 native FFS/path stopping are not part of this adapter; monitor construction/export
-and GPUMD FFS/path workflows remain available in the bundled upstream tools.
+and GPUMD FFS/path workflows are available in pyGAS.
 
 Use `save_checkpoint(sim, bias, path, physical_id=...)` and `load_checkpoint` from
-`pydyn.sampling`. Identify the actual physical potential/parameters, preferably by
+`pygas.integrations.pydyn`. Identify the actual physical potential/parameters, preferably by
 SHA256. Restore fresh objects with `initializer=[]` and the same settings. Checkpoints
 pair MD state, thermostat/barostat state, committed history and current force packet.
 Use a fresh log directory per restart. `GASCVlog.txt` keeps bias/CV/mean-force columns;
 `GASCVsteps.txt` supplies their step numbers. Hills alone are not a complete restart.
 
-`pydyn-sampling gui` (or `python -m pydyn.sampling gui`) launches the bundled graph
+`pydyn-sampling gui` and `python -m pydyn.sampling gui` launch the pyGAS graph
 editor. The same CLI provides `reweight`, `opes-reweight`, and `opes-flooding`.
+Existing `pydyn.sampling` runtime, plugin, CV and tool imports resolve to their
+canonical pyGAS counterparts.
 The graph editor builds and exports models; execute PyDyn with the Python API above.
 Use explicit workspace/output paths, keeping runs under ignored `workspace/<task>/`.
-Repository agent workflows live in `agents/skills`: start native MD with
-`pydyn-sampling`, model/export/analysis with `pygas-workflow`, and GPUMD deployment
-with `gpumd-gpu-sampling-wsl`. Their scripts and templates use the bundled namespace.
+Use the PyDyn `agents/skills/pydyn-sampling` skill for native MD, the pyGAS
+`pygas-workflow` skill for model/export/analysis, and the GPU-Sampling toolchain
+skill for GPUMD deployment.
 
 ### Paired sampling-neighbor short benchmark
 
@@ -860,6 +868,10 @@ Times and damping constants are in ps, pressure in GPa, temperature in K, and sk
 Defaults are 20 warmup steps, 200 measured steps and five paired repetitions. The output directory must be new. Sampling file output is disabled unless `--write-logs` is supplied; then the configured log interval applies. Full-step acceptance uses uninstrumented block wall time. Separate diagnostic runs report inclusive/exclusive wall stages, actual candidate-CSR calls, per-step p95 and probe overhead. Diagnostic p95 includes synchronization overhead. Memory fields distinguish sampled device usage, CuPy pools and Torch allocations; they are not an exact per-process total peak. Raw results, identities and background GPU load stay under the ignored output directory. This tool compares PyDyn paths, not standalone GPUMD full-step performance.
 
 `Simulation.prepare(backend="device")` explicitly selects the experimental resident backend. `backend="auto"` keeps the existing prepared execution path. The optional `_native_device` extension links LibTorch from the active Python Torch environment; build `pydyn/dynamics/native` with `-DPYDYN_WITH_TORCH=ON`, the active `Python_EXECUTABLE`, and the target `CUDA_ARCHES`. Rebuild the NEP bridge for candidate ABI version 1. Missing optional extensions retain a reported fallback; installed incompatible binaries are errors. Reports distinguish `resident`, `hybrid`, and `fallback`, and list native segments, Python/readback boundaries, buffers and preparation time.
+
+To include both resident extensions in a wheel, build in the matching Torch/CUDA
+environment with `PYDYN_BUILD_NATIVE_DEVICE=1 CUDA_ARCHES=89 python -m pip wheel
+--no-deps --no-build-isolation .`. Choose `CUDA_ARCHES` for the target GPU.
 
 The native loop supports standard normal MTTK NPT, contiguous FP64 state, full PBC, shared neighbors and original pyGAS `pairs_v1` TorchScript artifacts in static mode, with the configured CV dimension. Load the same original `.pt` used by GPUMD; no model re-export, masked conversion or pyGAS upstream edit is required. PyDyn supplies DLPack-owned position/cell views and a zero-copy slice of valid pairs. C++ reads the edge count to size the Tensor, then calls the original forward/backward without replacing CV, bias or virial formulas. This model segment is dynamic and is not CUDA-graph captured. The verified CuPy 13.6 BLAS/LU restriction remains. Stateful deposition modes, compiled non-TorchScript artifacts, legacy masked artifacts and unsupported configurations retain explicit Python execution.
 
@@ -907,11 +919,11 @@ The lowering itself uses operator metadata, but the original pyGAS adapter still
 
 Insert an explicit `PointwiseOp` into the built-in NPT `op_list`, then call `prepare(backend="device")`. Supported immutable state-only component expressions become individual native graph instructions, with their own time coefficients and ordered stores. For example, a store of `p * exp(-0.1 * timestep())` to `p` at coefficient 0.3 demonstrates damping; it is not an equilibrium thermostat. The preparation report lists each `pointwise` node's CUDA source, hash and read/write fields.
 
-These nodes cannot call arbitrary Python, providers or cross-atom reductions. Coordinate writes invalidate geometry at the original boundary; momentum-only writes do not add unrelated force requests. A final geometry change must still be followed by an original force request, otherwise the full native route explicitly falls back. No additional physical evaluation is invented for compilation. Programs, metadata and layouts are frozen; numeric edits and same-layout replacements follow the resident boundary contract. Rebuild the optional extension for instruction ABI 4. The original pyGAS model, NEP checks and default auto route remain unchanged.
+These nodes cannot call arbitrary Python, providers or cross-atom reductions. Coordinate writes invalidate geometry at the original boundary; momentum-only writes do not add unrelated force requests. A final geometry change must still be followed by an original force request, otherwise the full native route explicitly falls back. No additional physical evaluation is invented for compilation. Programs, metadata and layouts are frozen; numeric edits and same-layout replacements follow the resident boundary contract. Rebuild the optional extension for instruction ABI 5. The original pyGAS model, NEP checks and default auto route remain unchanged.
 
 ### Native ordinary atomic MD
 
-`prepare(backend="device")` also accepts the built-in `VelocityVerlet`, `NVTNoseHoover` and `NVTBerendsen` operator lists, including supported reordered/split entries. These lists use the same native instruction loop as NPT, with shared-neighbor NEP and optional original static `pairs_v1` pyGAS. NVE/NVT do not require a pressure-chain extension. Constant and linear temperature schedules remain runtime inputs. `auto` is unchanged; unsupported/custom implementations retain their original dispatch. Rebuild the optional device extension for instruction ABI 4.
+`prepare(backend="device")` also accepts the built-in `VelocityVerlet`, `NVTNoseHoover` and `NVTBerendsen` operator lists, including supported reordered/split entries. These lists use the same native instruction loop as NPT, with shared-neighbor NEP and optional original static `pairs_v1` pyGAS. NVE/NVT do not require a pressure-chain extension. Constant and linear temperature schedules remain runtime inputs. `auto` is unchanged; unsupported/custom implementations retain their original dispatch. Rebuild the optional device extension for instruction ABI 5.
 
 The preparation report distinguishes complete resident execution from paths with Python boundaries. Ordinary MD retains exact geometry checks, independent physical/bias forces, callback order and cross-mode sampling checkpoints. A same-layout array replacement at a public boundary is imported into owned storage; replacing a State extension requires preparing again.
 

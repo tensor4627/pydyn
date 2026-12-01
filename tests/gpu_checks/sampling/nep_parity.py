@@ -27,6 +27,7 @@ from pydyn.forces.evaluator import ForceEvaluator
 from pydyn.neighbors.cuda_neighbor import CudaNeighborList
 from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator, save_checkpoint, load_checkpoint
 from pydyn.sampling.base.artifact import export_model_bundle, representative_inputs_from_atoms
+from pygas.resources import SKILLS_ROOT
 
 
 def main():
@@ -69,14 +70,13 @@ def main():
     results = {"scope": __doc__, "torch": torch.__version__, "cases": [],
                "inputs_sha256": {str(p): hashlib.sha256(p.read_bytes()).hexdigest()
                                  for p in (args.model, args.library, args.gpumd)}}
-    source_root = Path(__file__).resolve().parents[3]
     for artifact in (bundle.torchscript, bundle.aoti):
         run = root / artifact.suffix[1:]
         run.mkdir()
         initial = atoms.copy()
         initial.arrays["vel"] = velocities / 1000.0
         write(run / "model.xyz", initial, columns=["symbols", "positions", "vel"])
-        command = [sys.executable, str(source_root / "agents/skills/pygas-check-gpumd-contract/scripts/write_gascfg.py"),
+        command = [sys.executable, str(SKILLS_ROOT / "pygas-check-gpumd-contract/scripts/write_gascfg.py"),
                    str(run / "model.xyz"), str(run / "GAScfg.yaml"), "--mode", "bias", "--model", str(artifact),
                    "--cv-size", "1", "--neighbor-rc", "3", "--max-neighbors", "64", "--max-cv-nums", "2",
                    "--cv-storage-interval", "100", "--cv-log-interval", "1"]

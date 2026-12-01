@@ -1,4 +1,0 @@
-interface:
-  display_name: "Analyze pyGAS Trajectory"
-  short_description: "Analyze trajectories with .pt or .pt2"
-  default_prompt: "Use $pygas-analyze-trajectory to compute CVs and attach them to this trajectory."

@@ -709,19 +709,15 @@ python -m pytest -q
 - 已在 CUDA/CuPy 环境中运行针对性测试和完整的 `python -m pytest -q`。
 
 
-## 采样集成与来源同步
+## 采样集成与发行包职责
 
-`pydyn.sampling.base`、`.entrypoints`、`.tools` 从 pyGAS **main** 的 Git blob
-确定性导入，`upstream.json` 记录提交、原文件 SHA256 与迁移后 SHA256。
-`python tools/sync_pygas.py --source /path/to/pygas --ref main` 不读取源仓库脏工作区。
-`--check` 检查本地已记录快照，不查询远端。同步前拒绝覆盖本地修改；上游删除需显式审查。
-包装适配应修改同步脚本的 relocation 规则，不直接改生成文件。不会在 `sys.modules`
-注入通用 `base`/`tools` 别名。技能在仓库根供 agent 使用，并镜像为安装包资源供 GUI 调用。
-`upstream_docs` 是上游文档快照，原生契约维护在本手册与用户手册中。
-编辑器元数据、缓存、egg-info、上游二进制不导入。旧原型来源另记在
-`integration_origin.json`，不把它描述为 pyGAS main 已提交代码。
+`sampling` extra 声明 pyGAS 发行包依赖。pyGAS 维护 CV、偏置、运行时、PyDyn 插件、
+导出与分析工具及其资源。`pydyn.sampling` 延迟导出对象，旧子模块名解析到已安装的规范
+模块，保留类身份和资源路径。`pydyn-sampling` 和 `python -m pydyn.sampling` 调用
+pyGAS CLI。PyDyn 维护动力学、力合成、近邻、observer 调度及原生算子循环。
 
-Python 模型被独立复制并在内存中 script，序列化内容参与检查点身份。
+默认独立复制 Python 模型并在内存中编译为 TorchScript。显式选择 eager 的模型走带检查的
+Python 执行路径。配对检查点验证模型身份。
 BiasRuntime 拥有历史/OPES 状态，evaluate 生成带 owner/revision 的候选，commit
 仅推进一个完整步。初始化产生 step 0 力包但不沉积 MetaD。几何通知保持算子顺序，
 位置和盒子变化合并到下一个力请求再求值。积分完成后、observer 前提交；失败后冻结
@@ -755,14 +751,22 @@ GPUMD 在当前偏置求值后添加计划高斯，step 0 不沉积；OPES 使�
 禁用缓存的 GPUMD 搜索，检查物理势仅计算五次、类型映射仅建立一次，并以绝对容差
 1e-10 检查断点续算。它不证明系综收敛，也不要求不同近邻后端逐位相等。
 
-真实 Torch 测试避开共享 mock：
-`python -m pytest tests/gpu_checks/sampling --confcutdir=tests/gpu_checks/sampling -q`；
-上游回归为 `python -m pytest pydyn/sampling/upstream_tests -q`。
-PyDyn 全量套件通过子进程调用前者。先初始化 workspace，再运行
+安装 pyGAS 后，用真实 Torch 运行 PyDyn 集成测试
+`python -m pytest tests/gpu_checks/sampling --confcutdir=tests/gpu_checks/sampling -q`。
+PyDyn 全量套件通过子进程调用该命令。科学和导出回归在 pyGAS 源码仓库运行。
+先初始化 workspace，再运行
 `python -m tests.gpu_checks.sampling.run_cuda workspace/TASK --dual`，
 `--reuse-artifacts DIR` 用于明确验证已有保存模型。同模块的 `audit_contracts`
-检查 ABI 边界和独立 C++ loader。报告放在 workspace；短程工程测试不证明生产稳定性、
+检查 ABI 边界和独立 C++ loader。`run_cuda` 记录 pyGAS 发行版本、模块路径及可用的安装来源。
+报告放在 workspace。短程工程测试不证明生产稳定性、
 科学收敛或加速收益。AOTI 保留上游 OPES 缓冲复用防护和严格装载检查。
+
+ABI 5 在 RTX 4090、CUDA 12.9、Torch 2.13.0+cu129 和 CuPy 13.6.0 环境进行了
+验证，覆盖常驻原子系综与 NPT、eager WTMetaD 的独立 NEP 副本历史以及配对续算。
+使用同一个 TorchScript 模型和 NEP 动态库，300 原子 GaN NPT 夹具五组交替配对测试
+的完整步中位数为 ABI 4 的 5.216 ms 和 ABI 5 的 5.198 ms，差值在组间波动范围内。
+干净 wheel 安装还验证了旧入口和资源、CUDA AOTI 加载，以及 `MetaDGaussianCutoffBias`
+以 eager 与导出的 TorchScript 执行时的一致性。
 
 ### 候选采样邻居验证
 
@@ -774,9 +778,21 @@ PyDyn 全量套件通过子进程调用前者。先初始化 workspace，再运�
 
 恒温链图保持 CuPy 动能归约和四阶子步。限定用途的 cuBLAS 桥接沿用已核验的 FP64 GEMM 选择和带主元批量 LU，计算动能 virial 及静态外功梯度，不替换行列式算法或用零压力捷径省略张量外功。仿射核仅写后端拥有的存储，保持有序 MTK 运算并禁用 FMA 收缩。原生控制复用现有 CUDA 分箱、搜索、排序及 pairs 内核，保留带符号周期像、严格 cutoff、容量检查和精确快照。沿用大胞角点运动 skin 判据和小胞仿射保守界；非默认重建调度保留 Python 路径。NEP 经候选 ABI v1 在传统默认流调用，借用物理力不被总力或偏置覆盖。几何、分配、重建和验证的必要回读保留为明确的 C++ 边界。
 
-常驻采样执行器直接加载原始 static `pairs_v1` TorchScript 模型，调用其原有前向与自动求导，不按模型名识别，也不包含 umbrella 专用公式或求导内核。CV 输出形状按配置维数检查，FP64 输出在合成前和提交时分别验证。邻居控制器继续检查稳定前缀排序、行容量、整数周期像和重复边；`sampling_handoff` 只回读设备有效边数，再建立零复制 Tensor 切片。运行时状态字典保持原样，不注入 mask/count 字段。动态模型段不捕获 CUDA Graph。DLPack 保持跨框架所有权和默认流依赖，精确快照以及公开历史结果独立持有的约定不变。静态模型不得隐藏可变轨迹状态，沉积模型继续由 Python 管理。公开边界通过完整序列化模型签名冻结自定义属性、张量与方法，不依赖具体 CV 配置名。checkpoint 身份和协议不变；旧 `masked_pairs_v1` 模型和 masked 参考辅助类仅保留 Python 兼容路径，不自动转换。
+pyGAS 插件通过 `_execution_adapters` 注册精确类，为常驻执行提供允许的模型、状态张量、
+输入输出名、预期输出形状、维里分量排列和报告标签。ABI 5 原生执行器运行原始 static
+`pairs_v1` TorchScript 模型，并在力合成前及每步提交时验证各项声明的 FP64 输出。近邻
+控制器继续检查稳定前缀排序、行容量、整数周期像和重复边。`sampling_handoff` 回读设备
+有效边数，创建有效边前缀的 Tensor 视图。原始运行时状态由插件提供，插件在 Python 边界
+发布已验证的结果。DLPack 保持跨框架所有权和默认流依赖，并保留精确快照及独立持有的
+结果。公开边界通过完整模型序列化签名冻结自定义属性、张量和方法。沉积、eager 和
+`masked_pairs_v1` 模型使用各自带检查的 Python 路径。模型及配对检查点协议与常规执行共享。
 
 可选扩展使用当前 Torch 环境的 CMake 路径并核对 CUDA/C++ ABI；扩展缺失可回退，已安装但不兼容必须报错。报告须区分原生覆盖范围、逐步 Python observer 等混合执行。准备不推进轨迹或提交历史；清除时等待在途工作并分离状态，恢复清除计划。旧局部图及原生链对照放在独立测试检出中。无探针区间、同步诊断、cProfile 和显示图节点的 CUDA 时间线分开运行，统计真实 NEP 调用和复制，图/分配器显存与逻辑缓冲区分别说明。本轮不以中间片段的性能门槛替代完整路径验证。
+
+构建发行包时，`PYDYN_BUILD_NATIVE_DEVICE=1` 一并启用 `_native_npt` 和
+`_native_device`，并用 `--no-build-isolation` 复用当前 Torch。两个扩展由同一次
+`PYDYN_WITH_TORCH=ON` 的 CMake 构建生成。`PYDYN_BUILD_NATIVE_NPT=1` 仍可启用
+独立链及图扩展。用 `CMAKE_BUILD_PARALLEL_LEVEL` 限制编译并行数。
 
 原生恒温链图在释放 Python 持有的捕获缓冲区前等待自身最后一次提交的事件；跨流重放也使用同一原生事件，不重复维护 CuPy 事件生命周期。
 
@@ -816,7 +832,7 @@ PyDyn 全量套件通过子进程调用前者。先初始化 workspace，再运�
 
 显式 PointwiseOp 使用操作码8：准备时通过现有有界生成器编译独立内核，在独立状态上预热，再捕获对常驻数组的提交。原生C++只重放图，不逐步调用Python apply/launch。片段持有生成内核和图池的生命周期；资源槽位与求力归约槽位分别记录，不能按“最后一张图”推断。算子metadata和modifies属性的原始实现均须匹配，覆盖后回退或使现有计划失效。坐标写入保留显式几何节点，归约和历史边界不跨越。
 
-### 普通原子指令（设备 ABI 4）
+### 普通原子指令（设备 ABI 5）
 
 算子语义转换与常驻状态绑定、NEP／可选 pyGAS 适配分离。基础位置和动量使用已有 FP64 逐原子生成器，动量保留原显式 FMA；原子恒温链直接绑定自身扩展，不依赖压力链。Berendsen 捕获原幂运算、求和及单位转换顺序，先裁剪缩放平方再开方；零温在设备上选择恒等缩放，不新增标量回读。温度和自由度定义必须是受支持的内置实现。
 

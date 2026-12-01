@@ -41,13 +41,14 @@ PHYSICAL_ID = "engineering-harmonic-pair:k=1eV/A2:r0=1.1A:MIC:v1"
 ENSEMBLES = ("nve", "nvt", "berendsen", "npt")
 
 
-def make_sim(artifact, config, ensemble="nve", log_dir=None, observers=None):
+def make_sim(artifact, config, ensemble="nve", log_dir=None, observers=None, *, backend=None):
     state = State()
     state.from_atoms(read(STRUCTURE))
     # Direct PyDyn momentum units, not ASE's implicit time units.
     state.p = cp.asarray([[0.3, 0.2, 0.1], [-0.3, -0.2, -0.1]], dtype=cp.float64)
     physical = HarmonicPair()
-    bias = PyGASForceModel(artifact, config, CudaNeighborList(2, 8, 3.0), log_dir=log_dir)
+    bias = PyGASForceModel(artifact, config, CudaNeighborList(2, 8, 3.0),
+                          log_dir=log_dir, backend=backend)
     evaluator = BiasedForceEvaluator(ForceEvaluator.from_model(physical), bias)
     if ensemble == "nve":
         integrator = VelocityVerlet(evaluator)

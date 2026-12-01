@@ -1,20 +1,21 @@
 ---
 name: pydyn-sampling
-description: Design Python CVs and run native PyDyn biased MD with the bundled pyGAS main implementation, or deploy existing .pt/.pt2 models. Use for NEP plus CV-only, static, MetaD, WTMetaD or OPES simulations and paired restarts.
+description: Run native PyDyn biased MD with the pyGAS plugin and existing Python procedures or .pt/.pt2 models. Use for NEP plus CV-only, static, MetaD, WTMetaD or OPES simulations and paired restarts.
 ---
 
 # Native PyDyn sampling
 
-Use this route for PyDyn execution. Use `pygas-workflow` and
-`gpumd-gpu-sampling-wsl` for GPUMD deployment; a GAScfg/run.in handoff does not
-execute PyDyn. Both routes use the same pinned CV, bias and export implementation.
+Use this route for PyDyn execution. Start model construction, export, offline
+analysis and GPUMD preparation with the `pygas-workflow` skill from pyGAS. For
+native GPUMD deployment, follow the GPU-Sampling toolchain skill.
 
-Read the sampling sections of `docs/user_manual.md` and
-`docs/developer_manual.md`. The synchronized source is recorded in
-`pydyn/sampling/upstream.json`; only `tools/sync_pygas.py` should regenerate it.
-Never import a sibling working tree or install the generic upstream `base` package
-to make a native simulation work. Import `pydyn.sampling.base` for CVs/algorithms
-and `pydyn.sampling` for the runtime/engine bridge.
+Read the sampling sections of `docs/user_manual.md` and `docs/developer_manual.md`.
+Install the matching pyGAS checkout or wheel first, then install this branch
+with the `sampling` and matching CUDA extras. Follow the paired
+[installation instructions](../../../README.md#prerequisites).
+Use `pygas.base` for CVs and algorithms, `pygas.runtime` for configuration, and
+`pygas.integrations.pydyn` for the engine plugin. Existing `pydyn.sampling` imports
+resolve to these same objects.
 
 Record atom order, CV formula and reduction, units, cutoff, PBC, capacities,
 deposition pace, ensemble and timestep. Do not infer production parameters from
@@ -44,7 +45,7 @@ deposition pace, ensemble and timestep. Do not infer production parameters from
 
 Keep calculations under ignored `workspace/<task>/`. `GASCVsteps.txt` maps log
 rows to full MD steps; convert to time with explicit `dt` in ps. Reuse the
-bundled analysis skills with this log convention. GPUMD-only recovery from a
+pyGAS analysis skills with this log convention. GPUMD-only recovery from a
 CV log must not silently be applied to native PyDyn logs.
 
 For AOTI, read the manifest and enforce exact toolchain/device/range checks.
@@ -54,5 +55,5 @@ loader success alone does not establish native integration or convergence.
 
 Real Torch tests must run independently of the main suite's Torch mocks:
 `python -m pytest tests/gpu_checks/sampling --confcutdir=tests/gpu_checks/sampling -q`.
-The regular suite also invokes these in a subprocess. Upstream regression tests:
-`python -m pytest pydyn/sampling/upstream_tests -q`.
+The regular suite also invokes these in a subprocess. Run the scientific and
+export regression suite from the pyGAS checkout in the same Torch environment.

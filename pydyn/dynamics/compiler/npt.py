@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import math
 from ..ensembles import npt, nhc, base, nvt
 
-# Values are versioned with ResidentProgram.configure_plan (ABI 4).
+# Values are versioned with ResidentProgram.configure_plan (ABI 5).
 BAROSTAT, THERMOSTAT, DRIVE, MOMENTUM, POSITION, BOX, FORCE, GEOMETRY, POINTWISE, ATOMIC_POSITION, ATOMIC_MOMENTUM, BERENDSEN = range(12)
 _TYPES = {nhc.MTTKNPTBarostatOp: BAROSTAT, nhc.NoseHooverChainThermostatOp: THERMOSTAT,
           npt.BoxMomentumOp: DRIVE, npt.MomentumOp: MOMENTUM,
@@ -167,7 +167,7 @@ def prepare(plan, sim):
         plan.fallbacks.append('Native operator plan requires optional current-environment extensions')
         return False
     from .. import _native_device
-    if getattr(_native_device, 'operator_plan_abi', None) != 4:
+    if getattr(_native_device, 'operator_plan_abi', None) != 5:
         raise RuntimeError('Native operator-plan ABI mismatch; rebuild the device extensions')
     from .._resident_state import ResidentState
     from .._device_execution import ResidentThermostatGraph
@@ -215,6 +215,6 @@ def prepare(plan, sim):
     plan.optimized = ['Compiled native operator program from op_list',
                       'Native CUDA operator-plan executor',
                       'Native integration with explicit force/geometry boundaries',
-                      plan.resident_execution.sampling_implementation]
+                      plan.resident_execution.force_implementation]
     plan.fallbacks = []
     return True

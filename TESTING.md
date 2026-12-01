@@ -31,6 +31,19 @@ tests/
 python -m pytest tests/ -v
 ```
 
+The `sampling` branch runs its integration tests against the pyGAS package
+from the matching source revision or wheel. Install it first, then install PyDyn
+with its `sampling` extra and the matching CUDA extra using the
+[installation instructions](README.md#prerequisites). The full suite launches
+the real-Torch integration tests in an isolated subprocess. Run that part
+directly with the following command.
+
+```bash
+python -m pytest tests/gpu_checks/sampling --confcutdir=tests/gpu_checks/sampling -q
+```
+
+Run scientific and export regressions from the pyGAS checkout.
+
 ### Run specific test file
 ```bash
 python -m pytest tests/test_constants.py -v

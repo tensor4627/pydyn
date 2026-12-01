@@ -312,12 +312,12 @@ class ResidentExecution:
         bridge = [ct.cast(self.physical._candidates,ct.c_void_p).value,
                   ct.cast(self.physical._lib.pydyn_nep_error,ct.c_void_p).value,self.engine.ptr]
         axes = [config.components.index(a) if config is not None and a in config.components else -1 for a in ('x','y','z')]
-        self.sampling_implementation = self.binding.implementation
+        self.force_implementation = self.binding.implementation
         self.program = module.ResidentProgram(self.tensors,self.binding.history or {},graphlist,self.neighbors,
             self.binding.artifact,bridge,axes,sim.dt,Constants.e_to_mv2,Constants.kB*(sim.conditions.target_temp if sim.conditions.target_temp is not None else 1.),
             sim.conditions.particle_dof(state),Constants.mv2_to_e,
             barostat.pressure_dof if barostat is not None else 0.,len(barostat.R)-1 if barostat is not None else 0,
-            self.binding.cv_size)
+            self.binding.native_spec(state))
         if instructions is not None:
             thermal_slots = {g.operator_index:i for i,g in enumerate(thermal)}
             drive_slots = iter(range(len(thermal),len(thermal)+len(self.drive_segments)))
@@ -379,7 +379,7 @@ class ResidentExecution:
         if cp.cuda.runtime.getDevice()!=self.sim.state.r.device.id:
             raise RuntimeError("Current CUDA device differs from resident state")
         if self._model_signature() != self.model_signature:
-            raise RuntimeError('Native sampling model/configuration changed; call prepare() again')
+            raise RuntimeError('Native force model/configuration changed; call prepare() again')
         if self.key()!=self.frozen:
             raise RuntimeError('Native configuration changed; call prepare() again')
         self.binding.validate(self)

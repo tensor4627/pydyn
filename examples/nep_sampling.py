@@ -18,9 +18,10 @@ from pydyn.forces.nep_force import NEPForceModel
 from pydyn.forces.evaluator import ForceEvaluator
 from pydyn.neighbors.cuda_neighbor import CudaNeighborList
 from pydyn.neighbors import SharedNeighborList
-from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator, save_checkpoint
-from pydyn.sampling.base.combine import MetaDProcedure
-from pydyn.sampling.base.neighbor import PCVectorLB
+from pygas.base.combine import MetaDProcedure
+from pygas.base.neighbor import PCVectorLB
+from pygas.integrations.pydyn import PyGASForceModel, BiasedForceEvaluator, save_checkpoint
+from pygas.runtime import SamplingConfig
 
 
 class MeanDistanceUmbrella(MetaDProcedure):

@@ -40,8 +40,8 @@ class PhysicalBinding:
     implementation = 'Physical NEP'
     artifact = b''
     history = None
-    cv_size = 0
     log_interval = None
+    readback_boundaries = ()
 
     def __init__(self, evaluator):
         self.base = evaluator
@@ -55,6 +55,10 @@ class PhysicalBinding:
 
     def check_neighbor_service(self, service):
         return True
+
+    def native_spec(self, state):
+        """Return the optional native force addend's tensor contract."""
+        return {}
 
     def key(self):
         return None

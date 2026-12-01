@@ -1,26 +1,26 @@
-"""Native sampling tools backed by the pinned pyGAS main implementation.
+"""Compatibility imports for the optional pyGAS sampling dependency.
 
-Import CVs and biases from :mod:`pydyn.sampling.base`. The package itself stays
-lightweight and does not load Torch, CUDA or optional analysis dependencies.
+New code can import scientific APIs from :mod:`pygas` and engine bindings from
+:mod:`pygas.integrations.pydyn`. Importing this namespace alone stays lightweight.
 """
 
-from importlib import import_module
+from ._compat import load
 
 _EXPORTS = {
-    "BiasRuntime": ".runtime",
-    "SamplingConfig": ".runtime",
-    "PyGASForceModel": ".integrations.pydyn",
-    "BiasedForceEvaluator": ".integrations.pydyn",
-    "save_checkpoint": ".integrations.pydyn_checkpoint",
-    "load_checkpoint": ".integrations.pydyn_checkpoint",
-    "PairedCheckpointWriter": ".integrations.pydyn_checkpoint",
+    "BiasRuntime": "pygas.runtime",
+    "SamplingConfig": "pygas.runtime",
+    "PyGASForceModel": "pygas.integrations.pydyn",
+    "BiasedForceEvaluator": "pygas.integrations.pydyn",
+    "save_checkpoint": "pygas.integrations.pydyn",
+    "load_checkpoint": "pygas.integrations.pydyn",
+    "PairedCheckpointWriter": "pygas.integrations.pydyn",
 }
 
 
 def __getattr__(name):
     if name not in _EXPORTS:
         raise AttributeError(name)
-    value = getattr(import_module(_EXPORTS[name], __name__), name)
+    value = getattr(load(_EXPORTS[name]), name)
     globals()[name] = value
     return value
 

@@ -283,14 +283,13 @@ class Simulation:
         if has_native_loop:
             native_fragments = [
                 "op_list native integration", "shared neighbors", "NEP candidate CSR",
-                plan.resident_execution.sampling_implementation, "commit",
+                plan.resident_execution.force_implementation, "commit",
             ]
             python_boundaries = ["public run/step", "observers and output events"]
             readback_boundaries = [
                 "neighbor validity/rebuild/allocation", "NEP allocation status",
             ]
-            if plan.resident_execution.binding.cv_size:
-                readback_boundaries.extend(["dynamic sampling pair count", "sampling output and commit validation"])
+            readback_boundaries.extend(plan.resident_execution.binding.readback_boundaries)
         else:
             native_fragments = list(plan.captured)
             hybrid = getattr(plan, "hybrid_execution", None)

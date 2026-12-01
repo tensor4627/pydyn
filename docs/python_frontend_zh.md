@@ -137,7 +137,9 @@ finally:
 
 ## 原始 NEP＋pyGAS 产物
 
-在 notebook 的参数单元设置 `PROFILE = "nep_sampling"` 和实际文件路径；默认后端随之选择 `device`。`sampling.json` 由模型定义决定，例如单 CV 静态模型的配置形状为：
+安装 PyDyn 的 `sampling` extra 及兼容的 pyGAS 发行包后，在 notebook 的参数单元设置
+`PROFILE = "nep_sampling"` 和实际文件路径，默认后端随之选择 `device`。
+`sampling.json` 由模型定义决定，例如单 CV 静态模型的配置形状为：
 
 ```json
 {"mode": "static", "cv_size": 1, "neighbor_rc": 3.0, "max_neighbors": 64, "log_interval": 100}
@@ -153,7 +155,7 @@ finally:
 
 ```python
 import hashlib
-from pydyn.sampling import save_checkpoint, load_checkpoint
+from pygas.integrations.pydyn import save_checkpoint, load_checkpoint
 
 physical_id = "NEP:" + hashlib.sha256(NEP_MODEL.read_bytes()).hexdigest()
 save_checkpoint(sim, bias, OUTPUT / "checkpoint.json", physical_id=physical_id)

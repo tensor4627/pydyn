@@ -1,1 +1,1 @@
-"""Optional MD-engine bridges. Import a backend explicitly to load its dependencies."""
+"""Compatibility namespace for optional engine bridges supplied by pyGAS."""

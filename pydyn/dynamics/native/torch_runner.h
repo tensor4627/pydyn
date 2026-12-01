@@ -13,11 +13,13 @@ namespace py=pybind11;
 class ScriptRunner {
     torch::jit::Module model;
     int device;
+    std::vector<std::string> output_fields;
     uint64_t calls=0;
     std::unique_ptr<at::cuda::CUDAGraph> graph;
     std::map<std::string,torch::Tensor> captured,bindings;
 public:
-    ScriptRunner(py::bytes artifact,int index):device(index) {
+    ScriptRunner(py::bytes artifact,int index,std::vector<std::string> fields={}):
+        device(index),output_fields(std::move(fields)) {
         std::string data=artifact;
         std::istringstream stream(data);
         model=torch::jit::load(stream,torch::Device(torch::kCUDA,index));
@@ -32,15 +34,20 @@ public:
         c10::Dict<std::string,torch::Tensor> input;
         for(auto& item:values) {
             if(!item.second.is_cuda() || item.second.device().index()!=device)
-                throw std::invalid_argument("Native sampling inputs require the bound CUDA device");
+                throw std::invalid_argument("Native model inputs require the bound CUDA device");
             input.insert(item.first,item.second);
         }
-        // Match the Python runtime's stable TorchScript interpreter mode.
+        // Use the stable TorchScript interpreter mode on resident model calls.
         torch::jit::GraphOptimizerEnabledGuard guard(false);
         auto output=model.forward({input}).toGenericDict();
         std::map<std::string,torch::Tensor> result;
-        for(const char* key:{"cv_now","bias","forces","virial"})
-            result[key]=output.at(key).toTensor().detach().clone();
+        if(output_fields.empty()) {
+            for(const auto& item:output)
+                result[item.key().toStringRef()]=item.value().toTensor().detach().clone();
+        } else {
+            for(const auto& key:output_fields)
+                result[key]=output.at(key).toTensor().detach().clone();
+        }
         ++calls;
         return result;
     }

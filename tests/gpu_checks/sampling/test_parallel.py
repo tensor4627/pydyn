@@ -47,7 +47,7 @@ def _procedure(mode, center):
     return WindowUmbrella(center) if mode == 'static' else PairMetaD(mode == 'wtmetad')
 
 
-def _setup(mode, artifacts, *, batched, log_dir=None):
+def _setup(mode, artifacts, *, batched, log_dir=None, backend=None):
     path, lib = artifacts
     states = make_states()
     batch = NEPBatch(path, states, library=lib) if batched else None
@@ -61,7 +61,7 @@ def _setup(mode, artifacts, *, batched, log_dir=None):
         )
         neighbors = VerletCudaNeighborList(state.N, 64, 3., skin=.3)
         bias = PyGASForceModel(_procedure(mode, 1.8 + .2 * index), config, neighbors,
-                              log_dir=None if log_dir is None else log_dir / str(index))
+                              log_dir=None if log_dir is None else log_dir / str(index), backend=backend)
         SharedNeighborList.bind({'physical': physical, 'bias': bias}, skin=.3)
         evaluator = BiasedForceEvaluator(ForceEvaluator.from_model(physical), bias)
         context = SimulationContext(target_temp=280. + 20 * index, constraints=[])
@@ -85,10 +85,15 @@ def _compare(sim, bias, ref, ref_bias):
             torch.testing.assert_close(lhs[key], rhs[key], rtol=0, atol=1e-9)
 
 
-@pytest.mark.parametrize('mode', MODES)
-def test_parallel_bias_matches_independent_and_restores(mode, artifacts, tmp_path):
-    sims, biases, batch = _setup(mode, artifacts, batched=True, log_dir=tmp_path / 'first')
-    refs, ref_biases, _ = _setup(mode, artifacts, batched=False)
+@pytest.mark.parametrize('mode,backend', [(mode, 'torchscript') for mode in MODES] + [('wtmetad', 'eager')])
+def test_parallel_bias_matches_independent_and_restores(mode, backend, artifacts, tmp_path):
+    sims, biases, batch = _setup(mode, artifacts, batched=True, log_dir=tmp_path / 'first', backend=backend)
+    refs, ref_biases, _ = _setup(mode, artifacts, batched=False, backend=backend)
+    if backend == 'eager':
+        report = refs[0].prepare(backend='device')
+        assert report['execution_type'] != 'resident', report
+        assert any('Eager pyGAS uses Python evaluation' in reason for reason in report['fallbacks']), report
+        refs[0].prepare(optimize=False)
     events = []
     for index, (sim, bias) in enumerate(zip(sims, biases)):
         sim.attach(lambda current, i=index, b=bias: events.append(
@@ -102,6 +107,8 @@ def test_parallel_bias_matches_independent_and_restores(mode, artifacts, tmp_pat
         ref.run(6)
 
     assert batch.evaluation_count == 7
+    assert all(sim._execution_plan is None for sim in sims)
+    assert all(bias.runtime.backend == backend for bias in biases + ref_biases)
     assert events == [(i, step, step) for step in (2, 4, 6) for i in range(2)]
     assert biases[0].runtime.state['cv_traj'].data_ptr() != biases[1].runtime.state['cv_traj'].data_ptr()
     for index, (sim, bias, ref, ref_bias, physical) in enumerate(
@@ -123,7 +130,7 @@ def test_parallel_bias_matches_independent_and_restores(mode, artifacts, tmp_pat
             cp.testing.assert_array_equal(combined[key], value + bias.results[key])
     assert batch.evaluation_count == 7
 
-    resumed, next_biases, next_batch = _setup(mode, artifacts, batched=True, log_dir=tmp_path / 'resumed')
+    resumed, next_biases, next_batch = _setup(mode, artifacts, batched=True, log_dir=tmp_path / 'resumed', backend=backend)
     for sim, bias, checkpoint in zip(resumed, next_biases, checkpoints):
         load_checkpoint(sim, bias, checkpoint, physical_id='same-nep')
     next_batch.rebind([sim.state for sim in resumed])

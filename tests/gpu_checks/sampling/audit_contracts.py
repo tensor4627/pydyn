@@ -10,6 +10,7 @@ import sys
 import torch
 
 from pydyn.sampling.base.artifact import ArtifactRunner, BIAS_OUTPUTS, OPES_OUTPUTS, initial_opes_state_from_manifest
+from pygas.resources import SKILLS_ROOT
 from .models import MODES, STRUCTURE, fixture_config, PairCV, PairUmbrella, PairMetaD, PairOPES
 
 
@@ -20,7 +21,7 @@ def main():
     parser.add_argument("--cpp-loader", type=Path,
         default=Path("/home/tensor/GPUMD/build-py213-cu129/gas-aoti-smoke"))
     args = parser.parse_args()
-    validator = Path(__file__).resolve().parents[3] / "agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py"
+    validator = SKILLS_ROOT / "pygas-check-gpumd-contract/scripts/validate_model.py"
     report = {"command": sys.argv, "scope": "ABI boundaries and empty-edge C++ loader, not GPUMD MD", "cases": []}
     stamp = datetime.now(timezone.utc).strftime("abi-%Y%m%dT%H%M%SZ")
     report_path = args.task / "analysis" / (stamp + ".json")

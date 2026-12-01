@@ -1,20 +1,19 @@
 # Repository Instructions
 
-## Sampling branch and portable skills
+## Sampling and portable skills
 
-- Native sampling lives in `pydyn.sampling`; use `agents/skills/pydyn-sampling`
-  for PyDyn execution and `agents/skills/pygas-workflow` for model/export/analysis
-  workflows. GPUMD deployment uses the bundled `gpumd-gpu-sampling-wsl` skill.
-- `tools/sync_pygas.py` imports committed pyGAS `main` blobs with a recorded
-  commit, source hashes and deterministic namespace relocation. Never copy its
-  dirty worktree as the upstream source. Review local adapter changes separately.
-- Keep generic upstream `base`, `tools` and `entrypoints` out of the global
-  import namespace. `import pydyn.sampling` remains lightweight.
+- Use `agents/skills/pydyn-sampling` for PyDyn execution, the pyGAS distribution's
+  `pygas-workflow` skill for model/export/analysis, and the GPUMD deployment skill
+  from GPU-Sampling for native GPUMD execution.
+- The `sampling` extra uses the installed pyGAS distribution. pyGAS owns the
+  scientific implementation, stateful runtime, PyDyn plugin, CLI, and resources.
+  The `pydyn.sampling` compatibility namespace resolves lazily to the same classes
+  and modules. Keep generic `base`, `tools` and `entrypoints` out of top-level imports.
 - Dynamics hooks expose lifecycle/geometry events only; pyGAS owns histories.
   Evaluate candidates without committing, commit once after a completed step,
   before observers, and stop a failed hooked trajectory until fresh restoration.
 - Lockstep sampling registers exact-class physical bindings from
-  `pydyn.sampling`. Each replica routes to its own NEPBatch provider and attaches
+  the `pygas.integrations.pydyn` plugin. Each replica routes to its own NEPBatch provider and attaches
   its own bias hook and runtime. Validate the routes and ownership before a
   force barrier. Keep the ordinary evaluator and hook lifecycle for each
   replica. Exact current-geometry packets satisfy physical force reads after
@@ -33,8 +32,8 @@
 - Sampling output finite checks may pack contiguous FP64 same-device plain CUDA tensors into at most 1 MiB, or batch scalar flags for other same-device plain CUDA tensors, but must validate every output again at commit, retain serial fallback and report the first invalid field. Virial permutation indices are reusable only within the same device/stream; never cache output validity or mutate borrowed physical/bias tensors.
 - Real sampling tests live under `tests/gpu_checks/sampling`; run with that
   directory as `--confcutdir` to avoid shared Torch mocks. The regular suite
-  invokes them in an isolated subprocess. Imported upstream tests also require
-  real Torch and run separately under `pydyn/sampling/upstream_tests`.
+  invokes them in an isolated subprocess. Run pyGAS scientific regressions from
+  the pyGAS checkout using real Torch.
 
 - Grouped Torch/CuPy output handoff must retain separate DLPack-owned storage and the existing bias/force aliases and owned reordered virial. Only exact supported tensors on the current shared device use the grouped route. Establish a producer-to-consumer event dependency after all outputs are ready when streams differ; equal streams need none. Unsupported tensors keep generic conversion. Never replace capsules with unmanaged pointers or infer stream readiness from a step number.
 
@@ -235,7 +234,7 @@
 
 - Native NPT operator programs are lowered by `dynamics/compiler/npt.py` from actual `op_list` order and coefficients, not ten fixed indices. Keep source-index reports, explicit force/geometry barriers, exact runtime geometry checks, original reduction order and per-substep kinetic recomputation. Unknown/overridden operators or configuration methods must not enter a native plan, including through the legacy fixed-pattern fallback. Only known immutable provider routes permit prepare-time request coalescing. Graph slots and chain time arrays follow the compiled list; preserve state publication, callback, failure and checkpoint ownership contracts. Validate extension operator-plan ABI and never replace a running program. Benchmark the general native plan against the same-card frozen specialized backend separately from Python dispatch gains.
 
-- Rejected optimization evidence is maintained in the developer manuals under negative optimization results. Do not restore staging thermostat graphs or native-plan momentum/position fusion without a changed premise and same-GPU paired throughput evidence. Native operator-plan ABI 4 uses one timestep per instruction and separate momentum/position nodes. Retain resident graphs and public compatibility contracts; historical null results for Python dispatch do not establish that shared arithmetic can be removed from the current resident backend.
+- Rejected optimization evidence is maintained in the developer manuals under negative optimization results. Do not restore staging thermostat graphs or native-plan momentum/position fusion without a changed premise and same-GPU paired throughput evidence. Native operator-plan ABI 5 retains one timestep per instruction and separate momentum/position nodes. The registered resident binding supplies optional model tensor names, shapes, virial order and profiling labels through `native_spec(state)`. Retain resident graphs and public compatibility contracts; historical null results for Python dispatch do not establish that shared arithmetic can be removed from the current resident backend.
 
 - GPU suites that launch real-Torch/example subprocesses need a CUDA compute mode that permits parent and child contexts on the same allocated GPU. Use scheduler job exclusivity with shared/default CUDA compute mode, not EXCLUSIVE_PROCESS; cudaErrorDevicesUnavailable from a child is an allocation failure, not a numerical regression.
 

@@ -841,25 +841,20 @@ Before handing off a change:
   environment.
 
 
-## Sampling integration and source synchronization
+## Sampling integration and package ownership
 
-`pydyn.sampling.base`, `.entrypoints` and `.tools` are deterministic imports from
-pyGAS **main**, recorded with source and relocated SHA256 hashes in `upstream.json`.
-`python tools/sync_pygas.py --source /path/to/pygas --ref main` reads Git blobs,
-never dirty worktree files. `--check` verifies the recorded local import; it does
-not contact the remote. The sync rejects local modifications before writing and
-requires explicit review of upstream deletions. Update the relocation function
-for packaging adaptations instead of editing imported files. Original generic
-`base`/`tools` packages are never injected into `sys.modules`. Skills are mirrored
-at the repository root for agents and as package resources for installed GUI tools.
-Upstream manuals under `upstream_docs` are source snapshots; the native contract
-is maintained here and in the user manual. Editor metadata, caches, egg-info and
-upstream binaries are excluded. Local prototype provenance is recorded separately
-in `integration_origin.json`; it is not represented as committed pyGAS main code.
+The `sampling` extra declares the pyGAS distribution requirement. pyGAS owns
+CVs, biases, runtime, the PyDyn plugin, export and analysis tools, and their
+resources. `pydyn.sampling` uses lazy exports and resolves old submodule names
+to the canonical installed modules. These aliases preserve class identity and
+resource paths. The `pydyn-sampling` console script and `python -m pydyn.sampling`
+forward to the pyGAS CLI. PyDyn keeps its dynamics, force composition, neighbors,
+observer sequencing, and native operator loop.
 
-The native runtime accepts artifact paths or Python modules. Modules are copied
-and scripted in memory, and serialized bytes contribute to their checkpoint
-identity. BiasRuntime owns histories and OPES state; evaluate creates an owned,
+The native runtime accepts artifact paths or Python modules. It copies and
+scripts Python modules by default. Explicit eager modules use checked Python
+execution. Model identity contributes to paired checkpoint validation.
+BiasRuntime owns histories and OPES state. Evaluation creates an owned,
 revision-tagged candidate and commit advances exactly one step. Initialization
 creates step-0 E/F/virial without MetaD deposition. Geometry notifications follow
 operators in their existing order, combining position and box changes until the
@@ -911,16 +906,26 @@ checks five physical evaluations and one type mapping, and checks restart
 agreement at absolute tolerance 1e-10. This is a short regression, not evidence
 of ensemble convergence or bitwise equality between neighbor backends.
 
-Run real Torch tests independently of `tests/conftest.py` mocks:
-`python -m pytest tests/gpu_checks/sampling --confcutdir=tests/gpu_checks/sampling -q`
-and `python -m pytest pydyn/sampling/upstream_tests -q`. The full PyDyn suite invokes
-the former in a subprocess. GPU dual-backend/restart acceptance is available as
+With pyGAS installed, run the PyDyn integration tests with real Torch using
+`python -m pytest tests/gpu_checks/sampling --confcutdir=tests/gpu_checks/sampling -q`.
+The full PyDyn suite invokes that command in a subprocess. Run pyGAS scientific
+and export regressions in its own checkout. GPU dual-backend/restart acceptance is available as
 `python -m tests.gpu_checks.sampling.run_cuda workspace/TASK --dual` after workspace
 initialization. `--reuse-artifacts DIR` explicitly tests existing saved models.
 Use `audit_contracts` from the same module package for ABI boundaries and the C++
-loader. Store reports under workspace; short engineering tests do not establish
+loader. `run_cuda` records the installed pyGAS distribution version, module path,
+and installer origin when available. Store reports under workspace. Short engineering tests do not establish
 production stability, scientific convergence or a speedup. AOTI export retains
 upstream OPES buffer-reuse safeguards and never weakens loading checks.
+
+The ABI 5 integration was verified on CUDA 12.9, Torch 2.13.0+cu129 and CuPy
+13.6.0 on an RTX 4090. The tests cover resident atomic and NPT execution and
+independent NEP replica histories with eager WTMetaD, including paired restart.
+With the same scripted model and NEP library, a 300-atom GaN NPT fixture had
+median times of 5.216 ms/step for ABI 4 and 5.198 ms/step for ABI 5 across five
+alternating pairs. The difference was within between-run variation. A clean
+wheel install also exercised the legacy entry points and resources, CUDA AOTI
+loading, and eager versus exported TorchScript for `MetaDGaussianCutoffBias`.
 
 ### Resident device execution
 
@@ -928,9 +933,29 @@ upstream OPES buffer-reuse safeguards and never weakens loading checks.
 
 The thermostat graph retains CuPy kinetic reductions and fourth-order substeps. A bounded cuBLAS bridge uses the verified FP64 GEMM selection and pivoted batched LU for kinetic virial and static-work gradients; it does not replace determinants or tensor external work with zero-pressure shortcuts. Affine kernels write only resident-owned outputs, preserve ordered MTK arithmetic, and disable FMA contraction. Native control reuses existing CUDA cell-bin/search/sort/pair kernels, signed integer images, strict cutoffs, capacity checks and exact snapshots. The controller retains the large-cell corner-motion skin rule, the small-cell affine bound, and the explicit deformation/rebuild policies. Nondefault rebuild schedules retain Python. NEP is called through candidate ABI v1 on the legacy default stream; borrowed physical forces remain separate from total/bias storage. Device-to-host geometry, allocation, rebuild and validation decisions are explicit C++ boundaries, not removed checks.
 
-Resident sampling is model-agnostic: the native executor loads the unchanged original static `pairs_v1` TorchScript model, invokes its forward/backward, and checks the configured CV dimension and all FP64 outputs before force composition and again at commit. Stable pair-prefix order, per-row capacity, integer images and duplicate checks remain in the neighbor controller. `sampling_handoff` reads only the device edge count and builds a narrow Tensor view; it does not copy pair storage. The original runtime state dictionary is passed unchanged, without injected mask/count fields. There is no model-name recognition, analytic umbrella derivative or model graph capture. DLPack owns the cross-framework storage and default-stream dependencies remain explicit. Snapshot validation and independent public/history results are preserved. Static models must not carry hidden mutable trajectory state; deposition models retain Python execution. At public boundaries the complete serialized model signature freezes custom attributes, tensors and methods without model-specific knowledge. Checkpoint identity/protocol are unchanged. Legacy `masked_pairs_v1` artifacts and the masked reference helper remain Python-only compatibility paths; never reinterpret them as original artifacts.
+The exact-class pyGAS binding registers with `_execution_adapters` and supplies
+the accepted model, state tensors, input/output names, expected output shapes,
+virial permutation, and report labels through the resident binding contract.
+The ABI 5 native executor runs the original static `pairs_v1` TorchScript model
+and checks each declared FP64 output before force composition and again at commit.
+Stable pair-prefix order, per-row capacity, integer images and duplicate checks
+remain in the neighbor controller. `sampling_handoff` reads the device edge count
+and creates a Tensor view of the valid pair prefix. The plugin supplies the
+original runtime state dictionary and publishes the validated static result at
+Python boundaries. DLPack owns cross-framework storage, and default-stream
+dependencies, exact snapshot checks and independently held results are preserved.
+The complete serialized model signature freezes custom attributes, tensors and
+methods across public boundaries. Deposition, eager and `masked_pairs_v1` models
+use their checked Python paths. The model/artifact and paired checkpoint protocols
+are shared with regular execution.
 
 Build the optional target using active-environment Torch CMake paths, CUDA and C++ ABI checks. Missing extensions may fall back; installed binary mismatches fail. The backend report must distinguish native coverage from per-step Python observers and other hybrid execution. Preparation never advances the trajectory or commits history. Clearing waits for in-flight work and detaches live state; restoration clears plans. Keep old staged-graph and native-chain baselines in isolated test checkouts. Measure unprobed blocks, synchronized diagnostics, cProfile and node-visible CUDA traces separately; count real NEP calls and copies, and report graph/allocator memory independently from logical buffers. No intermediate performance gate replaces complete-path validation.
+
+Package builds select both `_native_npt` and `_native_device` with
+`PYDYN_BUILD_NATIVE_DEVICE=1` and use the active Torch environment with
+`--no-build-isolation`. Both extensions come from one CMake build with
+`PYDYN_WITH_TORCH=ON`. `PYDYN_BUILD_NATIVE_NPT=1` still enables the independent
+chain/graph extension. Set `CMAKE_BUILD_PARALLEL_LEVEL` to limit compiler jobs.
 
 Native thermostat graph teardown synchronizes its own last-launch event before releasing Python-owned capture buffers; cross-stream replay also uses that same event, with no duplicate CuPy event lifetime.
 
@@ -970,7 +995,7 @@ Before retrying a negative result, identify a changed premise such as removed st
 
 Explicit PointwiseOp uses opcode 8: bounded code generation compiles a standalone kernel, warms independent state, and captures submissions bound to resident arrays. C++ replays the graph without per-step Python apply/launch calls. Each segment retains its generated kernel and allocation pool. Resource slots and the force-reduction slot are recorded separately rather than inferring the last graph. Require original effect metadata and modifies descriptors; overrides cause fallback or invalidate an existing plan. Coordinate writes retain explicit geometry instructions; reduction/history boundaries are not crossed.
 
-### Ordinary atomic instructions (device ABI 4)
+### Ordinary atomic instructions (device ABI 5)
 
 The lowering stage separates operator semantics from resident state binding and NEP/optional-pyGAS adaptation. Atomic position and momentum use the existing FP64 pointwise generator, including the original explicit momentum FMA. The atomic NHC graph binds its own chain without a pressure extension. Berendsen captures the original power/sum/unit order and clips squared scaling before square root; zero kinetic temperature selects identity on device, without a new scalar D2H. Its target and DOF semantics must be built-in.
 
