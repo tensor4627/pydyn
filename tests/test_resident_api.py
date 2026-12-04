@@ -1,4 +1,5 @@
 """Public optional adapters select an exact layout without changing Python routes."""
+import sys
 from types import SimpleNamespace
 
 import cupy as cp
@@ -307,6 +308,43 @@ def test_public_results_are_published_after_invalidation(public_binding):
         binding=SimpleNamespace(publish=lambda _: results.update(current=True)))
     ResidentExecution._publish(execution)
     assert results == ({'current': True} if public_binding else {})
+
+
+@pytest.mark.parametrize('foreign_stream', [False, True])
+@pytest.mark.parametrize('failure', [False, True])
+def test_public_values_fence_the_native_snapshot_copy(monkeypatch, foreign_stream, failure):
+    events = []
+
+    class Stream:
+        def __init__(self, name):
+            self.name = name
+
+        def wait_stream(self, source):
+            events.append(('wait', self.name, source.name))
+
+    producer = Stream('native')
+    consumer = Stream('caller') if foreign_stream else producer
+    cuda = SimpleNamespace(default_stream=lambda device: producer,
+                           current_stream=lambda device: consumer)
+    monkeypatch.setitem(sys.modules, 'torch', SimpleNamespace(cuda=cuda))
+    snapshot = {'forces': object()}
+
+    def copy_values():
+        events.append(('copy', consumer.name))
+        if failure:
+            raise RuntimeError('copy failed')
+        return snapshot
+
+    execution = ResidentExecution.__new__(ResidentExecution)
+    execution.sim = SimpleNamespace(state=SimpleNamespace(r=SimpleNamespace(device=SimpleNamespace(id=0))))
+    execution.program = SimpleNamespace(values=copy_values)
+    if failure:
+        with pytest.raises(RuntimeError, match='copy failed'):
+            execution.committed_values()
+    else:
+        assert execution.committed_values() is snapshot
+    assert events == ([('wait', 'caller', 'native'), ('copy', 'caller'), ('wait', 'native', 'caller')]
+                      if foreign_stream else [('copy', 'native')])
 
 
 @pytest.mark.parametrize('failure', [False, True])

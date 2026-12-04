@@ -485,12 +485,13 @@ class ResidentExecution:
         consumer = torch.cuda.current_stream(device)
         if consumer == producer:
             return self.program.values()
-        with torch.cuda.stream(producer):
-            values = self.program.values()
         consumer.wait_stream(producer)
-        for value in values.values():
-            value.record_stream(consumer)
-        return values
+        try:
+            return self.program.values()
+        finally:
+            # Keep native source tensors alive through the copy without recording
+            # future allocator work on a caller-owned stream that may be destroyed.
+            producer.wait_stream(consumer)
 
     def refresh_at_current_step(self):
         """Refresh changed geometry at a public boundary without advancing MD.
