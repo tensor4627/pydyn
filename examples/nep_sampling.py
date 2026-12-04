@@ -10,6 +10,10 @@ from pathlib import Path
 import cupy as cp
 import torch
 from ase.io import read
+from pygas.base.combine import MetaDProcedure
+from pygas.base.neighbor import PCVectorLB
+from pygas.pydyn import PyGASForceModel, save_checkpoint
+from pygas.runtime import SamplingConfig
 
 from pydyn.state import State
 from pydyn.context import SimulationContext
@@ -18,14 +22,11 @@ from pydyn.forces.nep_force import NEPForceModel
 from pydyn.forces import ForceEvaluator, LinearCombinationForceModel
 from pydyn.neighbors.cuda_neighbor import CudaNeighborList
 from pydyn.neighbors import SharedNeighborList
-from pydyn.bias import SamplingConfig, PyGASForceModel, save_checkpoint
-from pydyn.bias.base.combine import MetaDProcedure
-from pydyn.bias.base.neighbor import PCVectorLB
 
 
 class MeanDistanceUmbrella(MetaDProcedure):
     def __init__(self, center: float, stiffness: float):
-        super().__init__({})
+        super().__init__()
         self.cv_dim = 1
         self.center = center
         self.stiffness = stiffness
@@ -62,16 +63,18 @@ def main():
     model = MeanDistanceUmbrella(args.center, args.stiffness)
     bias = PyGASForceModel(model, config, CudaNeighborList(len(atoms), args.max_neighbors, args.cutoff),
                           log_dir=args.output / "logs")
-    neighbors = (SharedNeighborList.bind({"nep":physical, "sampling":bias})
+    neighbors = (SharedNeighborList.bind({"nep": physical, "sampling": bias})
                  if args.neighbor_mode == "shared" else None)
     evaluator = ForceEvaluator.from_model(LinearCombinationForceModel(
-            {"physical": physical, "bias": bias}))
+        {"physical": physical, "bias": bias}))
     sim = Simulation(state, SimulationContext(target_temp=args.temperature), args.dt,
                      [MaxwellBoltzmannDistribution()], VelocityVerlet(evaluator), hooks=[bias])
-    sim.run(args.steps)
-    physical_id = "NEP:" + hashlib.sha256(args.model.read_bytes()).hexdigest()
-    save_checkpoint(sim, bias, args.output / "checkpoint.json", physical_id=physical_id)
-    sim.finalize()
+    try:
+        sim.run(args.steps)
+        physical_id = "NEP:" + hashlib.sha256(args.model.read_bytes()).hexdigest()
+        save_checkpoint(sim, args.output / "checkpoint.pt", physical_id=physical_id)
+    finally:
+        sim.finalize()
     print(f"Completed {sim.step_count} steps; CV={bias.runtime.current['cv_now'].tolist()}")
     if neighbors is not None:
         print(f"Shared neighbors: {neighbors.rebuild_count} builds, {neighbors.geometry_count} geometry refreshes")

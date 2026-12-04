@@ -9,13 +9,13 @@ from pydyn.dynamics.ensembles.npt import MTTKNPT
 from pydyn.dynamics.ensembles.nvt import NVTNoseHoover, NVTBerendsen
 from pydyn.dynamics.ensembles.verlet import VelocityVerlet
 from pydyn.forces.base import ForceModel
-from pydyn.forces.evaluator import ForceEvaluator
+from pydyn.forces import ForceEvaluator, LinearCombinationForceModel
 from pydyn.forces.properties import POTENTIAL_ENERGY, FORCES, VIRIAL
 from pydyn.neighbors.cuda_neighbor import CudaNeighborList
 from pydyn.dynamics import Simulation
 from pydyn.state import State
 
-from pydyn.bias.integrations.pydyn import PyGASForceModel, BiasedForceEvaluator
+from pygas.pydyn import PyGASForceModel
 from .models import STRUCTURE
 
 
@@ -48,7 +48,7 @@ def make_sim(artifact, config, ensemble="nve", log_dir=None, observers=None):
     state.p = cp.asarray([[0.3, 0.2, 0.1], [-0.3, -0.2, -0.1]], dtype=cp.float64)
     physical = HarmonicPair()
     bias = PyGASForceModel(artifact, config, CudaNeighborList(2, 8, 3.0), log_dir=log_dir)
-    evaluator = BiasedForceEvaluator(ForceEvaluator.from_model(physical), bias)
+    evaluator = ForceEvaluator.from_model(LinearCombinationForceModel({"physical": physical, "bias": bias}))
     if ensemble == "nve":
         integrator = VelocityVerlet(evaluator)
     elif ensemble == "nvt":

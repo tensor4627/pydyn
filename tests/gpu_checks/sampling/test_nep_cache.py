@@ -10,11 +10,11 @@ from ase.build import bulk
 from pydyn import State, SimulationContext, TargetStress
 from pydyn.dynamics import Simulation, MTTKNPT
 from pydyn.dynamics.ensembles.barostat import BarostatConfig
-from pydyn.forces import ForceEvaluator, NEPForceModel
+from pydyn.forces import ForceEvaluator, NEPForceModel, LinearCombinationForceModel
 from pydyn.neighbors.cuda_neighbor import CudaNeighborList
 from pydyn.neighbors import SharedNeighborList
-from pydyn.bias import (SamplingConfig, PyGASForceModel, BiasedForceEvaluator,
-                            save_checkpoint, load_checkpoint)
+from pygas.pydyn import PyGASForceModel, load_checkpoint, save_checkpoint
+from pygas.runtime import SamplingConfig
 from .models import PairMetaD
 
 
@@ -43,7 +43,11 @@ def test_nep_metad_npt_cache_and_restart(tmp_path, repeat):
         bias = PyGASForceModel(PairMetaD(), config, bias_neighbors)
         if physical.neighbor_backend == "pydyn":
             SharedNeighborList.bind({"nep":physical, "sampling":bias})
-        evaluator = BiasedForceEvaluator(ForceEvaluator.from_model(physical), bias)
+        combination = LinearCombinationForceModel({"physical": physical, "bias": bias})
+        if cls is UncachedNEP:
+            # The uncached reference must reach the child on every request.
+            combination.cache_state_fields = None
+        evaluator = ForceEvaluator.from_model(combination)
         context = SimulationContext(target_temp=300., constraints=[],
             target_stress=TargetStress.constant({"x": 0., "y": 0., "z": 0.}))
         sim = Simulation(state, context, 0.0001, [],
@@ -79,10 +83,10 @@ def test_nep_metad_npt_cache_and_restart(tmp_path, repeat):
         cp.testing.assert_array_equal(packet[prop], physical.results[prop] + bias.results[prop])
     assert physical.evaluation_count == calls
     cp.testing.assert_array_equal(physical.results["forces"], owned_force)
-    path = save_checkpoint(sim, bias, tmp_path / "nep.json", physical_id="GaN-cache-test")
+    path = save_checkpoint(sim, tmp_path / "nep.pt", physical_id="GaN-cache-test")
     sim.run(2)
     resumed, next_bias, _ = make()
-    load_checkpoint(resumed, next_bias, path, physical_id="GaN-cache-test")
+    load_checkpoint(resumed, path, physical_id="GaN-cache-test")
     resumed.run(2)
     for field in ("r", "p", "box"):
         cp.testing.assert_allclose(getattr(sim.state, field), getattr(resumed.state, field),

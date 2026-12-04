@@ -11,7 +11,7 @@ def serial_finite_outputs(values):
 
 def uncached_set_results(self, values):
     import torch
-    from pydyn.bias.integrations.pydyn import torch_to_cupy
+    from pydyn.forces.ml import torch_to_cupy
     from pydyn.forces.properties import POTENTIAL_ENERGY, FORCES, VIRIAL
     order = torch.tensor([0, 3, 4, 6, 1, 5, 7, 8, 2], device=values['virial'].device)
     self.results = {POTENTIAL_ENERGY: torch_to_cupy(values['bias']),
@@ -21,8 +21,8 @@ def uncached_set_results(self, values):
 
 @contextmanager
 def output_path(path):
-    from pydyn.bias import runtime
-    from pydyn.bias.integrations.pydyn import PyGASForceModel
+    from pygas import runtime
+    from pygas.pydyn import PyGASForceModel
     if path not in ('batched', 'serial'):
         raise ValueError('unknown sampling output path')
     check, setter = runtime._check_finite_outputs, PyGASForceModel._set_results

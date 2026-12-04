@@ -21,11 +21,11 @@ def test_frontend_notebook_run_all(profile, tmp_path):
                for cell in notebook.cells if cell.cell_type == 'code')
     settings = {}
     if profile == 'nep_sampling':
+        pytest.importorskip('pygas')
         model = os.getenv('PYDYN_PAIRS_MODEL')
         library = os.getenv('PYDYN_PAIRS_LIBRARY')
         if not model or not library:
             pytest.skip('Set PYDYN_PAIRS_MODEL and PYDYN_PAIRS_LIBRARY')
-        pytest.importorskip('pydyn.dynamics._native_device')
         import torch
         from ase.build import bulk
         from ase.io import write
@@ -49,10 +49,11 @@ def test_frontend_notebook_run_all(profile, tmp_path):
     kernels = tmp_path / 'kernels'
     spec = kernels / 'pydyn-test'
     spec.mkdir(parents=True)
+    python_path = os.pathsep.join(filter(None, [str(root), os.environ.get('PYTHONPATH')]))
     (spec / 'kernel.json').write_text(json.dumps({
         'argv': [sys.executable, '-m', 'ipykernel_launcher', '-f', '{connection_file}'],
         'display_name': 'PyDyn test', 'language': 'python',
-        'env': {'PYTHONPATH': str(root)},
+        'env': {'PYTHONPATH': python_path},
     }))
     manager = AsyncKernelManager(
         kernel_name='pydyn-test',
@@ -67,8 +68,8 @@ assert (OUTPUT / "final.xyz").is_file()
 assert (OUTPUT / "thermodynamics.png").is_file()
 assert sim._execution_plan is None
 if PROFILE == "nep_sampling":
-    assert report["execution_type"] == "resident", report
-    assert (OUTPUT / "checkpoint.json").is_file()
+    assert report["backend"] == "auto" and report["python_boundaries"], report
+    assert (OUTPUT / "checkpoint.pt").is_file()
     assert bias.runtime.last_step == STEPS
 '''))
     client = NotebookClient(notebook, km=manager, timeout=300,

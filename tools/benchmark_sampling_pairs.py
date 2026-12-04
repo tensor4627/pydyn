@@ -126,12 +126,13 @@ def worker(a):
     from pydyn.dynamics import Simulation, VelocityVerlet, MTTKNPT
     from pydyn.dynamics.ensembles.nvt import NVTNoseHoover
     from pydyn.dynamics.ensembles.barostat import BarostatConfig
-    from pydyn.forces import NEPForceModel, ForceEvaluator
+    from pydyn.forces import NEPForceModel, ForceEvaluator, LinearCombinationForceModel
     from pydyn.forces.cache import InputSnapshot
     from pydyn.neighbors import SharedNeighborList
     from pydyn.neighbors.shared import NeighborView
     from pydyn.neighbors.cuda_neighbor import CudaNeighborList
-    from pydyn.bias import SamplingConfig, PyGASForceModel, BiasedForceEvaluator
+    from pygas.pydyn import PyGASForceModel
+    from pygas.runtime import SamplingConfig
     from tools._sampling_pairs_reference import pair_path
     from tools._sampling_geometry_reference import geometry_path
     atoms = read(a.structure) if a.structure else bulk('GaN', 'zincblende', a=4.5, cubic=True).repeat(a.gan_repeat)
@@ -159,7 +160,7 @@ def worker(a):
     bias = PyGASForceModel(artifact, config, CudaNeighborList(len(atoms), config.max_neighbors, config.neighbor_rc),
                           log_dir=a.result.parent / (a.result.stem + '-logs') if a.write_logs else None)
     service = SharedNeighborList.bind({'nep': physical, 'sampling': bias}, skin=a.skin)
-    evaluator = BiasedForceEvaluator(ForceEvaluator.from_model(physical), bias)
+    evaluator = ForceEvaluator.from_model(LinearCombinationForceModel({"physical": physical, "bias": bias}))
     ensemble = (VelocityVerlet(evaluator) if a.ensemble == 'nve' else
                 NVTNoseHoover(a.t_tau, evaluator) if a.ensemble == 'nvt' else
                 MTTKNPT(a.t_tau, BarostatConfig.iso(a.p_tau), evaluator))
@@ -243,14 +244,19 @@ def main(argv=None):
     if args.worker:
         worker(args)
         return
+    import pygas
+
+    pygas_root = Path(pygas.__file__).resolve().parent
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=False)
     paths = [args.model, args.library, args.sampling_config]
     paths += [p for p in (args.structure, args.cv_model) if p is not None]
     paths += [Path(__file__), Path(__file__).with_name('_sampling_pairs_reference.py'),
               Path(__file__).with_name('_sampling_geometry_reference.py')]
+    paths += sorted(pygas_root.rglob('*.py'))
     repo = Path(__file__).resolve().parents[1]
     metadata = {'args': {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
+        'pygas_package_root': str(pygas_root),
         'sha256': {str(p): digest(p) for p in paths},
         'commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip(),
         'working_diff_sha256': hashlib.sha256(subprocess.check_output(['git', 'diff', 'HEAD'], cwd=repo)).hexdigest(),

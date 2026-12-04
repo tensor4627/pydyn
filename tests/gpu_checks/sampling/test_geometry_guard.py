@@ -4,8 +4,8 @@ import cupy as cp
 import numpy as np
 import pytest
 
-from pydyn.bias import PyGASForceModel
-from pydyn.bias.integrations._geometry import geometry_matches
+from pygas.pydyn import PyGASForceModel
+from pygas.pydyn import _geometry_matches as geometry_matches
 from tools._sampling_geometry_reference import separate_geometry_guard, geometry_path
 
 

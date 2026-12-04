@@ -1,6 +1,6 @@
-"""One fresh-process atomic MD + sampling benchmark; use a GPU compute node.
+"""Fresh-process atomic MD and external pyGAS sampling benchmark.
 
-Alternate generic/cupy/affine/native/device in five independent runs per route.
+Alternate generic, prepared Python and hybrid device runs on a GPU compute node.
 
 Run as python -m tools.benchmark_native_execution --help. Timings are wall times,
 not claims of kernel-only CUDA duration. Scientific inputs are explicit.
@@ -32,9 +32,8 @@ def parse_args(argv=None):
     p.add_argument('--warmup', type=int, default=20)
     p.add_argument('--steps', type=int, default=200)
     p.add_argument('--write-logs', action='store_true', help='Sampling logs at config.log_interval; default no output')
-    p.add_argument('--composition', choices=('canonical', 'legacy'), default='canonical',
-                   help='Ordinary named force composition, or the compatible constructor')
-    p.add_argument('--execution', choices=('generic','cupy','affine','native','device'), default='native')
+    p.add_argument('--execution', choices=('generic', 'cupy', 'device'), default='cupy',
+                   help='Generic, prepared Python, or device integration with checked providers')
     p.add_argument('--stepwise', action='store_true', help='Time repeated public step() entries')
     p.add_argument('--observer-interval', type=int, default=0, help='Built-in scalar history callback frequency; zero disables')
     p.add_argument('--profile', action='store_true', help='Separate Python call census; never use this timing for acceptance')
@@ -74,7 +73,8 @@ def worker(a):
     from pydyn.neighbors import SharedNeighborList
     from pydyn.neighbors.shared import NeighborView
     from pydyn.neighbors.cuda_neighbor import CudaNeighborList
-    from pydyn.bias import SamplingConfig, PyGASForceModel, BiasedForceEvaluator
+    from pygas.pydyn import PyGASForceModel
+    from pygas.runtime import SamplingConfig
     atoms = read(a.structure)
     # Match GPUMD extended XYZ units and the supplied initial conditions.
     if 'vel' not in atoms.arrays or 'mass' not in atoms.arrays:
@@ -100,9 +100,8 @@ def worker(a):
     bias = PyGASForceModel(artifact, config, CudaNeighborList(len(atoms), config.max_neighbors, config.neighbor_rc),
                           log_dir=a.result.parent / (a.result.stem + '-logs') if a.write_logs else None)
     service = SharedNeighborList.bind({'nep': physical, 'sampling': bias}, skin=a.skin)
-    evaluator = (ForceEvaluator.from_model(LinearCombinationForceModel(
-        {'physical': physical, 'bias': bias})) if a.composition == 'canonical' else
-        BiasedForceEvaluator(ForceEvaluator.from_model(physical), bias))
+    evaluator = ForceEvaluator.from_model(LinearCombinationForceModel(
+        {'physical': physical, 'bias': bias}))
     from pydyn.dynamics.ensembles import VelocityVerlet, NVTNoseHoover, NVTBerendsen
     ensemble = (MTTKNPT(a.t_tau, BarostatConfig.iso(a.p_tau), evaluator) if a.ensemble=='npt' else
                 VelocityVerlet(evaluator) if a.ensemble=='nve' else
@@ -117,7 +116,7 @@ def worker(a):
     memory = {'device_peak_observed_bytes': 0, 'cupy_pool_peak_observed_used_bytes': 0}
     # A synchronization-only boundary for both languages; allocator polling is excluded.
     probe = WallProbe(synchronize)
-    from pydyn.bias import runtime as sampling_runtime
+    from pygas import runtime as sampling_runtime
     try:
         synchronize()
         initialization_start = time.perf_counter()
@@ -129,17 +128,11 @@ def worker(a):
         preparation=None
         if mode != 'generic':
             preparation_start = time.perf_counter()
-            from tools._native_execution_reference import native_path
-            from tools._native_chains_reference import chain_path
-            with native_path(mode in ('affine','native','device')), chain_path(mode in ('native','device')):
-                preparation=sim.prepare(backend="device" if mode == "device" else "auto")
+            preparation = sim.prepare(backend="device" if mode == "device" else "auto")
             synchronize()
             preparation_seconds = time.perf_counter() - preparation_start
             if mode == 'device' and preparation['backend'] != 'device':
                 raise RuntimeError('Requested device graphs unavailable: '+str(preparation))
-            selected=any('Native CUDA' in item for item in preparation['optimized'])
-            if a.ensemble=='npt' and selected != (mode in ('affine','native','device')):
-                raise RuntimeError('Requested execution route unavailable: '+str(preparation))
         warmup_start = time.perf_counter()
         sim.run(a.warmup)
         synchronize()
@@ -177,7 +170,7 @@ def worker(a):
             (bias, '_set_results', 'bias_set_results'),
             (bias, '_evaluate', 'bias_evaluate_bridge'),
             (bias, 'compute', 'bias_compute'),
-            (BiasedForceEvaluator, 'compute', 'bias_addition'),
+            (LinearCombinationForceModel, 'compute', 'bias_addition'),
             (ForceEvaluator, '_compute', 'force_routing'),
             (sim, 'step', 'step'),
         ]
@@ -228,7 +221,7 @@ def worker(a):
             synchronize()
             elapsed = time.perf_counter() - start
         result = {
-            'composition': a.composition,
+            'composition': 'canonical',
             'initialization_seconds': initialization_seconds,
             'preparation_seconds': preparation_seconds,
             'warmup_seconds': warmup_seconds,
@@ -283,14 +276,15 @@ def worker(a):
 def provenance(args):
     import subprocess
     import pydyn
+    import pygas
     root=Path(pydyn.__file__).resolve().parents[1]
+    pygas_root = Path(pygas.__file__).resolve().parent
     paths=[getattr(args,name) for name in ('structure','model','library','sampling_config','cv_model')]
     paths += [Path(__file__),root/'tools/benchmark_sampling_pairs.py']
     paths += list((root/'pydyn/dynamics').rglob('*.py'))
     paths += list((root/'pydyn/forces').rglob('*.py'))
-    paths += list((root/'pydyn/bias').rglob('*.py'))
+    paths += sorted(pygas_root.rglob('*.py'))
     paths += [root/'pydyn/checkpoint.py']
-    paths += [root/'tools/_native_chains_reference.py', root/'tools/_native_execution_reference.py']
     paths += list((root/'pydyn/dynamics/native').glob('*'))
     paths += list((root/'pydyn/dynamics').glob('*.so'))
     paths += list((root/'pydyn/neighbors').glob('*.so'))
@@ -300,6 +294,7 @@ def provenance(args):
     except (OSError,subprocess.CalledProcessError):
         commit=dirty=None
     return {'commit':commit,'working_tree':dirty,'package_root':str(root/'pydyn'),
+            'pygas_package_root': str(pygas_root),
             'args':{k:str(v) if isinstance(v,Path) else v for k,v in vars(args).items()},
             'sha256':{str(p):digest(p) for p in paths if p is not None and p.is_file()}}
 

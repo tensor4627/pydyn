@@ -1,15 +1,15 @@
 # Repository Instructions
 
-## Sampling branch and portable skills
+## Optional sampling and portable skills
 
-- Native sampling lives in `pydyn.bias`; use `agents/skills/pydyn-sampling`
-  for PyDyn execution and `agents/skills/pygas-workflow` for model/export/analysis
-  workflows. GPUMD deployment uses the bundled `gpumd-gpu-sampling-wsl` skill.
-- `tools/sync_pygas.py` imports committed pyGAS `main` blobs with a recorded
-  commit, source hashes and deterministic namespace relocation. Never copy its
-  dirty worktree as the upstream source. Review local adapter changes separately.
-- Keep generic upstream `base`, `tools` and `entrypoints` out of the global
-  import namespace. `import pydyn.bias` remains lightweight.
+- Install standalone pyGAS for optional sampling. Use `pygas.pydyn` for the
+  provider and checkpoint APIs, `pygas.runtime` for sampling configuration, and
+  `agents/skills/pydyn-sampling` for PyDyn execution. Use the standalone
+  pyGAS project's skills for model development, export, analysis and GPUMD
+  handoff. Keep PyDyn's ordinary installation and import path independent.
+- Maintain CVs, bias algorithms, histories, model tooling and the PyDyn adapter
+  in standalone pyGAS. Keep PyDyn integration changes inside its generic force,
+  neighbor, hook and component-state contracts. Keep migration shims lazy.
 - Dynamics hooks expose lifecycle/geometry events only; pyGAS owns histories.
   Evaluate candidates without committing, commit once after a completed step,
   before observers, and stop a failed hooked trajectory until fresh restoration.
@@ -18,26 +18,21 @@
   neighbor safety contracts, directly or through matching built-in checked views.
   Public runtime probes and unknown providers retain full input checks; only the
   internal checked-view bridge may reuse a current-geometry validation result.
-  Runtime, history and providers belong to one trajectory. Sampling lifecycle guards
-  compare owned coordinate/cell snapshots exactly on every call, including
-  in-place mutations. Fused checks honor the current CuPy stream and keep the
-  generic array-equality fallback; step numbers never certify geometry.
-  Benchmark geometry-guard changes with candidate pairs on both paths, separate
-  from the filtered-versus-candidate pairs comparison.
-- Sampling output finite checks may pack contiguous FP64 same-device plain CUDA tensors into at most 1 MiB, or batch scalar flags for other same-device plain CUDA tensors, but must validate every output again at commit, retain serial fallback and report the first invalid field. Virial permutation indices are reusable only within the same device/stream; never cache output validity or mutate borrowed physical/bias tensors.
+  Runtime, history and providers belong to one trajectory. Keep exact checks
+  against owned coordinate/cell snapshots, including in-place mutations.
+  Benchmark geometry guards with candidate pairs on both paths and compare
+  filtered versus candidate pairs in a separate run.
 - Real sampling tests live under `tests/gpu_checks/sampling`; run with that
-  directory as `--confcutdir` to avoid shared Torch mocks. The regular suite
-  invokes them in an isolated subprocess. Imported upstream tests also require
-  real Torch and run separately under `pydyn/bias/upstream_tests`.
-
-- Grouped Torch/CuPy output handoff must retain separate DLPack-owned storage and the existing bias/force aliases and owned reordered virial. Only exact supported tensors on the current shared device use the grouped route. Establish a producer-to-consumer event dependency after all outputs are ready when streams differ; equal streams need none. Unsupported tensors keep generic conversion. Never replace capsules with unmanaged pointers or infer stream readiness from a step number.
+  directory as `--confcutdir` to avoid shared Torch mocks. Install standalone
+  pyGAS to exercise the joint regressions. Run model, runtime and export tests
+  in the pyGAS checkout.
 
 - Bias providers compose through `LinearCombinationForceModel` with ordinary
   `ForceEvaluator` routing. Each registered bias is a trajectory-owned lifecycle
   hook, with independent history and one commit per completed step. Invalidation
   rehydrates the saved pre-deposition force packet without evaluating again.
-  Resident adapters require exact component identities and supported weights;
-  nonunit or multiple-bias arrangements retain checked execution.
+  The standalone provider runs through checked Python force and lifecycle
+  callbacks, including when the available device plan lowers native nodes.
 - Components declare evaluator ownership through the pure `force_evaluators()`
   interface. Collect actual operator routes and declared owners by identity;
   drivers must not inspect updater internals. Validate properties per operator
@@ -240,7 +235,7 @@
 - The PyDyn-owned masked_pairs_v1 protocol retains stable prefix ordering, per-row capacity, integer-image and duplicate checks before model execution. Invalid padding uses legal indices and must be masked before singular arithmetic; valid lengths remain device scalars. Legacy artifacts are not implicitly converted. Captured model outputs require independent boundary/history copies, and static commits revalidate all outputs. Checkpoint protocol metadata and model identity must agree across backends. Temperature ramps retain reference-temperature chain masses and resolve current targets each substep.
 - Large parametrized trajectory comparisons must collect finished simulation cycles and release unused CuPy/Torch allocator caches between independent cases; GPU allocations alone do not trigger Python GC. Keep this cleanup outside benchmark timing windows and do not reduce fixtures or tolerances to hide accumulated-memory failures.
 
-- Sampling scientific definitions belong to pyGAS. Resident MD loads original static pairs_v1 TorchScript artifacts without model recognition or replacement formulas; pass zero-copy owned Tensor views and retain the explicit host edge-count boundary for dynamic shapes. Freeze the complete serialized model at public boundaries, preserve configured CV dimensions, original input dictionaries and output/history ownership, and keep deposition/masked compatibility modes on their declared fallback paths. Compare PyDyn and GPUMD engines using identical model artifacts and matched LibTorch builds; separate model execution, handoff and MD costs.
+- Sampling scientific definitions and model evaluation belong to pyGAS. When comparing PyDyn and GPUMD, use identical model artifacts and matched LibTorch builds. Measure model execution, input handoff and complete MD costs independently.
 
 - Resident thermostat graph lifetime and cross-stream ordering use the native DeviceGraph last-launch event, including launches from the C++ loop. Synchronize through that owner before releasing captured Python arrays; do not attach a second CuPy event to the native graph wrapper.
 
@@ -258,7 +253,7 @@
 
 - Continuous and hybrid native programs share the instruction cursor. A Python boundary must be explicitly acknowledged after its checked callback succeeds; a failed or pending boundary cannot restart or replay a step. Step counters, sampling commits and observers remain outside mid-step resumes.
 
-- Atomic NVE/NHC/Berendsen device plans use the common operator loop with optional original static pyGAS; pressure state is not an eligibility requirement. Preserve the atomic kick FMA and Berendsen power/sum/units, zero-temperature identity and clip-before-sqrt order. Missing sampling skips pair/model work without weakening NEP validation. Replacing a State extension invalidates resident bindings.
+- Atomic NVE/NHC/Berendsen device plans use the common operator loop without pressure state. Preserve the atomic kick FMA and Berendsen power/sum/units, zero-temperature identity and clip-before-sqrt order. Standalone sampling enters through checked provider boundaries. Replacing a State extension invalidates resident bindings.
 
 - Canonical-spin native nodes freeze the active mask and active DOF, but read current spins, momenta and validated inertias. Preserve ascending active-site compaction, inactive zeros, and a fresh original-order kinetic reduction for every thermostat substep. Magnetic providers keep checked Python requests and explicit hybrid reports; never substitute a whole Python step behind a native report.
 
@@ -274,7 +269,7 @@
 
 - Legacy composition must preserve opaque physical cache-policy overrides. Error hooks execute at checked failure boundaries rather than native MD; preserve their overrides and freeze their method identities in prepared signatures.
 
-- Portable WSL helpers require caller-selected environments and derive site-packages from the active Python version. Vendor algorithm/user resources deterministically; keep machine-specific upstream validation archives out of the tree and retain pinned source links.
+- Portable WSL helpers require caller-selected environments and derive site-packages from the active Python version. Keep machine-specific upstream validation archives out of the tree.
 
 - The TI example analyser requires at least two retained samples and two nonempty blocks in every window, and finite means and standard errors. Reject invalid statistics before reporting free energy; this minimum does not establish independence or convergence.
 

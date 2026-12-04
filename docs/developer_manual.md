@@ -36,7 +36,7 @@ Device preparation collects distinct evaluator identities from `op_list`. The op
 
 `pydyn.dynamics._execution` freezes operator structure and routing in an instance-local plan. Public run/direct-step entry and opaque callbacks revalidate structure; numeric arrays and thermodynamic targets remain live. Generated call sequences bind only internal numeric names and retain request scopes, operation order, geometry notifications and exception unwinding. Native pointwise lowering accepts immutable supported programs, never arbitrary user source text. Unknown operators become explicit Python boundaries with provider invalidation and checked cursor acknowledgment; failed partial steps lock the trajectory.
 
-The optional resident backend owns device state buffers, performs independent warmup, and captures only supported built-in graph nodes. Plain providers must remain eligible without importing `pydyn.bias` or Torch merely for eligibility checks. The shared NEP candidate adapter requires full 3D periodicity and versioned ABI; unsupported providers retain checked Python requests. Native reports distinguish actual executed regions, hybrid boundaries and fallback, and graph submissions must not be described as CUDA kernel counts. Checkpoint restoration creates a new plan rather than restoring graph pointers. Verify ordinary and native complete steps, continuation and provider cache behavior separately.
+The optional resident backend owns device state buffers, warms up on independent data and captures supported built-in graph nodes. Evaluate plain provider eligibility using only the core interfaces. The shared NEP candidate adapter requires full 3D periodicity and a versioned ABI. External providers retain checked Python requests. Reports distinguish executed native regions, hybrid boundaries and fallback. Restore the physical state before preparing a new plan. Verify ordinary and native complete steps, continuation and provider cache behavior separately.
 
 For `_native_npt`, build with `PYDYN_BUILD_NATIVE_NPT=1` and a GPU-specific `CUDA_ARCHES`. `_native_device` is an additional optional CMake build with `PYDYN_WITH_TORCH=ON`; use the active Python/Torch toolchain and a fresh build directory after source changes. Binaries and benchmark results stay untracked. Default installation does not require the sampling package.
 
@@ -192,6 +192,11 @@ NEP implementation. No performance result on an older driver establishes the
 timing of a changed upstream driver.
 
 ### NPT + sampling performance work
+
+This section records work on the earlier bundled sampling integration. Use it
+as historical implementation and benchmark context. See
+[Standalone pyGAS integration](#standalone-pygas-integration) for the current
+execution and verification paths.
 
 The baseline below was recorded against `6d1a464`; implementation status is listed separately. User-reported RTX 5090 timings for complete NPT + sampling steps
 are 13.195 ms for PyDyn Shared and approximately 6.147 ms for native
@@ -818,37 +823,33 @@ Before handing off a change:
   environment.
 
 
-## Sampling integration and source synchronization
+## Standalone pyGAS integration
 
-`pydyn.bias.base`, `.entrypoints` and `.tools` are deterministic imports from
-pyGAS **main**, recorded with source and relocated SHA256 hashes in `upstream.json`.
-`python tools/sync_pygas.py --source /path/to/pygas --ref main` reads Git blobs,
-never dirty worktree files. `--check` verifies the recorded local import; it does
-not contact the remote. The sync rejects local modifications before writing and
-requires explicit review of upstream deletions. Update the relocation function
-for packaging adaptations instead of editing imported files. Original generic
-`base`/`tools` packages are never injected into `sys.modules`. Skills are mirrored
-at the repository root for agents and as package resources for installed GUI tools.
-Upstream manuals under `upstream_docs` are source snapshots; the native contract
-is maintained here and in the user manual. Editor metadata, caches, egg-info and
-upstream binaries are excluded. Local prototype provenance is recorded separately
-in `integration_origin.json`; it is not represented as committed pyGAS main code.
+The optional provider lives in `pygas.pydyn`. The standalone package owns model
+definitions, compilation, export, sampling histories and the PyDyn-side bias
+checkpoint format. PyDyn owns the force composition, evaluation, neighbor
+services, lifecycle notifications and component state collection. For installation
+and script migration, see the [user manual](user_manual.md#native-pygas-sampling).
 
-The native runtime accepts artifact paths or Python modules. Modules are copied
-and scripted in memory, and serialized bytes contribute to their checkpoint
-identity. BiasRuntime owns histories and OPES state; evaluate creates an owned,
-revision-tagged candidate and commit advances exactly one step. Initialization
-creates step-0 E/F/virial without MetaD deposition. Geometry notifications follow
-operators in their existing order, combining position and box changes until the
-next force request. Commit occurs after completed integration and before observers.
-Failure freezes hooked trajectories. The core driver imports no sampling algorithms.
+`PyGASForceModel` uses PyDyn's `ForcePlugin` and `SimulationHook` interfaces.
+Build a `LinearCombinationForceModel` from physical and bias providers, expose it
+through `ForceEvaluator` and register each bias instance once as a hook. Hook
+validation checks that the actual force-consuming operator routes reach it.
+`BiasRuntime` in `pygas.runtime` owns history and OPES state. Evaluation creates
+an owned, revision-tagged candidate. Commit advances one complete step after
+integration and before observers. Initialization publishes a step-0 force packet.
+The next force request after geometry notifications uses the resulting position
+and cell. Failure locks the hooked trajectory.
 
-The additive evaluator preserves physical array ownership and uses provider
-invalidation APIs. Full-step checkpoints save both MD and sampling generations
-with a final SHA256 manifest, including the old-history force packet. Repeated
-queries and restarts must not deposit again. Unknown extensions, unsupported
-integrators, embedded updaters and geometry-changing constraints are rejected.
-Native NEP uses the default CUDA stream; the sampling bridge does not relax this.
+Additive composition keeps physical arrays independent and uses standard provider
+invalidation. The external hook's cache generation tracks the current force
+packet so repeated queries and restart can reuse the pre-deposition force.
+`pygas.pydyn.save_checkpoint` writes the full-step state, including bias payloads
+and the relevant thermostat/barostat extensions, to a single atomically replaced
+Torch file. The loader validates the configuration, force routing, weights, physical
+identity and sampling fingerprints before resuming. The ordinary PyDyn component
+collector remains independent. Native NEP continues to use its CUDA default-stream
+contract.
 
 The sampling request declares minimum-image semantics and its capacity. Only an
 exact built-in `NeighborView` with that request may supply checked pairs. Its
@@ -862,7 +863,7 @@ per-evaluation downloads and Python tuple creation. Exact geometry guards and
 CUDA stream synchronization remain. Checked-vs-strict trajectories and full-state
 restarts are covered by `tests/gpu_checks/sampling/test_checked_neighbors.py`.
 
-The frozen `ae2ad15` filtered-pair implementation lives in `tools/_sampling_pairs_reference.py` for tests and benchmark subprocesses only. It is not a production fallback or runtime option. Regressions compare both paths against the strict adapter, independent ASE neighbors, cutoff/capacity boundaries, errors followed by repair, and deposited-history restarts. Set `PYDYN_PAIRS_MODEL`, `PYDYN_PAIRS_LIBRARY` and `PYDYN_PAIRS_STRUCTURE` to validate an available user potential with `tests/gpu_checks/sampling/test_nep_pairs.py`: the structure must support its explicit 3 A engineering CV. It checks native E/F/full-virial parity and candidate/filtered/strict NVE/NVT/NPT plus full-state MetaD continuation at existing tolerances. This does not establish long-time ensemble statistics.
+The frozen `ae2ad15` filtered-pair implementation in `tools/_sampling_pairs_reference.py` is a test and benchmark reference. Set `PYDYN_PAIRS_MODEL`, `PYDYN_PAIRS_LIBRARY` and `PYDYN_PAIRS_STRUCTURE` to validate an available user potential with `tests/gpu_checks/sampling/test_nep_pairs.py`. Its short engineering case uses a 3 Å CV cutoff and checks energy, force, full virial and deposited-history continuation.
 
 
 ### GPU-Sampling ABI reference
@@ -888,24 +889,39 @@ checks five physical evaluations and one type mapping, and checks restart
 agreement at absolute tolerance 1e-10. This is a short regression, not evidence
 of ensemble convergence or bitwise equality between neighbor backends.
 
-Run real Torch tests independently of `tests/conftest.py` mocks:
-`python -m pytest tests/gpu_checks/sampling --confcutdir=tests/gpu_checks/sampling -q`
-and `python -m pytest pydyn/bias/upstream_tests -q`. The full PyDyn suite invokes
-the former in a subprocess. GPU dual-backend/restart acceptance is available as
-`python -m tests.gpu_checks.sampling.run_cuda workspace/TASK --dual` after workspace
-initialization. `--reuse-artifacts DIR` explicitly tests existing saved models.
-Use `audit_contracts` from the same module package for ABI boundaries and the C++
-loader. Store reports under workspace; short engineering tests do not establish
-production stability, scientific convergence or a speedup. AOTI export retains
-upstream OPES buffer-reuse safeguards and never weakens loading checks.
+Install standalone pyGAS and use a real CUDA environment to run the joint
+tests independently of `tests/conftest.py` mocks.
+
+```bash
+python -m pytest tests/gpu_checks/sampling --confcutdir=tests/gpu_checks/sampling -q
+```
+
+`test_external_pygas.py` compares ordinary PyDyn execution of eager,
+in-memory TorchScript and saved `.pt` through the same external provider. It
+checks full-step commits, observer ordering and restart with a shared-neighbor
+view. Initialize a task with the standalone `pygas-manage-workspace` skill,
+then run `python -m tests.gpu_checks.sampling.run_cuda workspace/TASK --dual` to
+exercise saved TorchScript and AOTI with a matching CUDA toolchain.
+Use `--reuse-artifacts DIR` to check existing saved artifacts. Run model, runtime
+and export regressions from the pyGAS checkout.
 
 ### Resident device execution
 
-`_resident_state` allocates before publishing instance-owned state/extension buffers. Only boundary replacements are imported; two-way thermostat staging is removed. `_resident_execution` gates the supported configuration, binds DLPack-owned Torch views, compiles graph segments on independent warmup data, and publishes independent bias/history outputs at Python boundaries. `_native_device.ResidentProgram` releases the GIL around the NPT loop; its supported continuous run does not call Python `Simulation.step()`. Unknown callbacks remain explicit boundaries or use the existing prepared route. Configuration/layout/model changes invalidate the plan, while numeric array inputs stay live.
+`_resident_state` allocates before publishing instance-owned state and extension
+buffers. `_resident_execution` gates supported configurations and compiles graph
+segments on independent warmup data. `_native_device.ResidentProgram` releases
+the GIL around the supported continuous NEP integration loop. External providers,
+including standalone pyGAS, use checked Python requests and lifecycle callbacks.
+Configuration, layout and model changes invalidate the plan. Numeric array
+inputs stay live.
 
 The thermostat graph retains CuPy kinetic reductions and fourth-order substeps. A bounded cuBLAS bridge uses the verified FP64 GEMM selection and pivoted batched LU for kinetic virial and static-work gradients; it does not replace determinants or tensor external work with zero-pressure shortcuts. Affine kernels write only resident-owned outputs, preserve ordered MTK arithmetic, and disable FMA contraction. Native control reuses existing CUDA cell-bin/search/sort/pair kernels, signed integer images, strict cutoffs, capacity checks and exact snapshots. The controller retains the large-cell corner-motion skin rule, the small-cell affine bound, and the explicit deformation/rebuild policies. Nondefault rebuild schedules retain Python. NEP is called through candidate ABI v1 on the legacy default stream; borrowed physical forces remain separate from total/bias storage. Device-to-host geometry, allocation, rebuild and validation decisions are explicit C++ boundaries, not removed checks.
 
-Resident sampling is model-agnostic: the native executor loads the unchanged original static `pairs_v1` TorchScript model, invokes its forward/backward, and checks the configured CV dimension and all FP64 outputs before force composition and again at commit. Stable pair-prefix order, per-row capacity, integer images and duplicate checks remain in the neighbor controller. `sampling_handoff` reads only the device edge count and builds a narrow Tensor view; it does not copy pair storage. The original runtime state dictionary is passed unchanged, without injected mask/count fields. There is no model-name recognition, analytic umbrella derivative or model graph capture. DLPack owns the cross-framework storage and default-stream dependencies remain explicit. Snapshot validation and independent public/history results are preserved. Static models must not carry hidden mutable trajectory state; deposition models retain Python execution. At public boundaries the complete serialized model signature freezes custom attributes, tensors and methods without model-specific knowledge. Checkpoint identity/protocol are unchanged. Legacy `masked_pairs_v1` artifacts and the masked reference helper remain Python-only compatibility paths; never reinterpret them as original artifacts.
+An eligible hybrid plan lowers supported MD nodes and calls the standalone
+provider through explicit Python boundaries. The provider uses pyGAS model
+execution for eager, TorchScript and AOTI. It owns the DLPack handoff, tensor
+contracts, geometry checks and independent history results. Validate the actual
+execution report for the selected provider, ensemble and extension.
 
 Build the optional target using active-environment Torch CMake paths, CUDA and C++ ABI checks. Missing extensions may fall back; installed binary mismatches fail. The backend report must distinguish native coverage from per-step Python observers and other hybrid execution. Preparation never advances the trajectory or commits history. Clearing waits for in-flight work and detaches live state; restoration clears plans. Keep old staged-graph and native-chain baselines in isolated test checkouts. Measure unprobed blocks, synchronized diagnostics, cProfile and node-visible CUDA traces separately; count real NEP calls and copies, and report graph/allocator memory independently from logical buffers. No intermediate performance gate replaces complete-path validation.
 
@@ -923,7 +939,7 @@ Generated pointwise regions run through the prepared dispatcher. The device back
 
 ### Effect-bearing native NPT instruction IR
 
-`compiler/npt.py` lowers each recognized original operator to an immutable instruction carrying source indices and actual substep lengths. It does not match the MTTK ten-entry sequence. Momentum and position remain separate instructions; a prepare-time pass coalesces known NEP/static-bias requests within a geometry lifetime. Explicit geometry instructions invalidate the native packet; force instructions retain exact coordinate/cell checks. The C++ `ResidentProgram` executes validated opcodes without invoking Python operators inside a chunk. Graph slots, pressure-chain time arrays and drive coefficients are built from the actual list, including repeated entries and asymmetric pressure subloops. Global reductions retain the original CuPy capture order, unit conversions and per-substep kinetic recomputation.
+`compiler/npt.py` lowers each recognized original operator to an immutable instruction carrying source indices and actual substep lengths. Momentum and position remain separate instructions. Preparation can coalesce known native NEP force requests within a geometry lifetime. Explicit geometry instructions invalidate the native packet, and force instructions retain exact coordinate/cell checks. The C++ `ResidentProgram` executes validated opcodes within a native run segment. Graph slots, pressure-chain time arrays and drive coefficients come from the actual operator list, including repeated entries and asymmetric pressure subloops. Global reductions retain the original CuPy capture order, unit conversions and per-substep kinetic recomputation.
 
 The optional device extension exposes `operator_plan_abi=4`; incompatible installed extensions require rebuilding. `configure_plan` validates opcodes/resources once and refuses replacement after installation or execution. Compilation/warmup uses independent scratch data, capture does not replay live state, and failures never replay a partially executed reference path. Native storage, model identity, stream handoff and checkpoint contracts remain those of the resident backend. Definition-time operator and barostat method identities prevent an override from silently taking a compiled route; rejected eligibility must not be bypassed by the legacy fixed-pattern resident route. That compatibility route is retained for unsupported integration combinations and test-only baseline comparisons, not exposed as a production performance switch.
 
@@ -949,13 +965,17 @@ Explicit PointwiseOp uses opcode 8: bounded code generation compiles a standalon
 
 ### Ordinary atomic instructions (device ABI 4)
 
-The lowering stage separates operator semantics from resident state binding and NEP/optional-pyGAS adaptation. Atomic position and momentum use the existing FP64 pointwise generator, including the original explicit momentum FMA. The atomic NHC graph binds its own chain without a pressure extension. Berendsen captures the original power/sum/unit order and clips squared scaling before square root; zero kinetic temperature selects identity on device, without a new scalar D2H. Its target and DOF semantics must be built-in.
+The lowering stage separates operator semantics, resident state binding and force-provider requests. Atomic position and momentum use the existing FP64 pointwise generator, including the original explicit momentum FMA. The atomic NHC graph binds its own chain without a pressure extension. Berendsen captures the original power, sum and unit order and clips squared scaling before square root. Zero kinetic temperature selects identity on device. The target and DOF semantics must be built-in.
 
 Pressure resources are allocated only when needed. A no-bias NEP program skips pair selection and model evaluation, owns its physical-force copy and retains current geometry checks. The common native cursor requires acknowledgment after a Python boundary succeeds; it never replays a partial step after failure. All captured inputs must remain owned until the graph's last event completes.
 
 ### Layered native operator coverage
 
-All 14 concrete built-in/explicit operators have native numerical nodes. A numerical node may contain a generated kernel or a captured sequence of existing kernels and reductions; this is not a claim that all operators fuse into one CUDA kernel. Full continuous resident execution covers shared-neighbor NEP with optional original static pyGAS in ordinary NVE/NHC NVT/Berendsen NVT and supported normal NPT. Magnetic providers and CuPy RNG remain checked Python boundaries, so all five spin combinations are reported as `hybrid`.
+All 14 concrete built-in/explicit operators have native numerical nodes. A node
+may contain a generated kernel or a captured sequence of kernels and reductions.
+Continuous resident execution covers supported shared-neighbor NEP configurations
+in ordinary NVE, NHC NVT, Berendsen NVT and normal NPT. Standalone sampling,
+magnetic providers and CuPy RNG use checked Python boundaries.
 
 | Concrete operator | Path | Remaining boundary or restriction |
 |---|---|---|
@@ -978,7 +998,14 @@ All 14 concrete built-in/explicit operators have native numerical nodes. A numer
 
 Canonical spin masks and active DOF are frozen; changing them requires preparation again. Spins, momenta and checked positive finite inertias remain runtime inputs. Active rows retain their original ascending order, inactive rows remain unchanged, and every thermostat substep recomputes the original kinetic reduction. SIB retains the existing component formula, one `cupy.random.randn(N, 3)` call and the same noise for both field evaluations. Its predictor uses an independent `State.copy()`; no normalization formula is substituted. Captured prefactors, noise and predictor buffers remain owned throughout graph replay. A saved raw resident array is a live view; copy it to retain history.
 
-Graphs and cursor positions are never checkpoint payloads. Existing ordinary sampling checkpoints work across execution modes with unchanged model identity. This work does not add a spin sampling protocol or a general stochastic-spin checkpoint format. SIB segmented comparisons use the same initial CuPy random state; arbitrary random-trajectory bitwise restart is not claimed. Functional coverage and throughput are separate results: five paired full-step measurements must all improve, with a median difference larger than either route’s between-process standard deviation, before reporting a confirmed speedup. `tools/benchmark_native_execution.py` supports `--ensemble nve|nhc|berendsen|npt`; `tools/benchmark_layered_spin.py` reports actual magnetic-provider evaluations and Python handoff counts on a small, explicitly labeled fixture.
+Restore supported sampling checkpoints with matching model identities and
+force routes, then prepare the desired execution mode. SIB segmented
+comparisons use the same initial CuPy random state. Confirm a speedup with
+five paired full-step measurements that all improve, with a median
+difference larger than either route's between-process standard deviation.
+`tools/benchmark_native_execution.py` supports `--ensemble nve|nhc|berendsen|npt`.
+`tools/benchmark_layered_spin.py` reports magnetic-provider evaluations and
+Python handoff counts on a small, explicitly labeled fixture.
 
 Spin timing fixtures are explicit: `benchmark_layered_spin --fixture bulk32` uses the 32-site validation system; `--fixture pair` uses a two-site system to bound the reference Heisenberg provider’s expensive axis-unique comparisons. Each paired run uses the same fixture and parameters. Neither tiny-fixture result establishes large-system throughput. Canonical-spin cross-mode state restoration is tested with independently owned `State.copy()` snapshots; it does not add a new disk checkpoint format.
 
@@ -1125,7 +1152,7 @@ Reductions, chains, spins and force adapters remain built-in implementations, ou
 | `pydyn/dynamics/compiler/codegen.py` | Ordered FP64 generation, layout preflight and launch |
 | `pydyn/dynamics/compiler/npt.py` | Actual-list atomic MD instruction lowering; historical filename |
 | `pydyn/dynamics/_hybrid_execution.py` | Numerical segments, Python boundaries and reports |
-| `pydyn/dynamics/_resident_execution.py` | Resident state and NEP/original static pyGAS connection |
+| `pydyn/dynamics/_resident_execution.py` | Resident state and NEP connection |
 | `pydyn/dynamics/native/instruction_cursor.h` | Shared cursor, boundary acknowledgment and failure |
 
 Declare original implementation identities, state requirements, effects and request timing. Validate before mutation; compile/capture only independent scratch. Own captured inputs through the final graph event. Preserve CuPy/Torch/NEP stream and output ownership contracts. Version private binary interfaces when changed and reject incompatible extensions.
@@ -1135,7 +1162,7 @@ Declare original implementation identities, state requirements, effects and requ
 Run affected tests during development and the full suite once before delivery. Real GPU tests belong on allocated compute nodes with compatible extensions and parent/child access to the job's GPU.
 
 ```bash
-python -m pytest tests/gpu_checks/sampling/test_operator_registry.py     --confcutdir=tests/gpu_checks/sampling -q
+python -m pytest tests/gpu_checks/native/test_operator_registry.py       --confcutdir=tests/gpu_checks/native -q
 python -m pytest tests/ -q
 ```
 
@@ -1208,15 +1235,13 @@ operator's requested properties through its own route. Prepared signatures
 freeze ownership method identity and routing, including opaque callback owners.
 `SimulationHook` supplies stateless lifecycle defaults without optional imports.
 
-PyGASForceModel is an additive ForceModel and a lifecycle hook. Composition uses
-LinearCombinationForceModel; the legacy evaluator only adapts its registry.
-The bias cache key uses the force-packet generation, not the history revision:
-the last completed packet precedes deposition and remains valid for the next
-first kick. Geometry notification advances that generation even for stationary
-coordinates. Full invalidation clears published results, then rehydrates the
-same owned committed/pending packet without another evaluation or commit.
-Definition-time adapter identities and component names/weights gate optional
-resident eligibility; arbitrary compositions never enter a unit-weight kernel.
+`pygas.pydyn.PyGASForceModel` is an additive force model and a lifecycle hook.
+The bias cache key tracks the force-packet generation. The last completed packet
+precedes deposition and remains valid for the next first kick. Geometry
+notification advances that generation even for stationary coordinates. Full
+invalidation clears published results and lets the provider republish the same
+owned packet. The standalone provider uses checked Python evaluation even when
+native numerical operators run in a hybrid plan.
 
 StatefulComponent is an optional paired-method protocol. `pydyn.checkpoint`
 collects stable component slots/aliases and independently owned portable values,
@@ -1226,19 +1251,19 @@ layout and clock are checked before dispatching any loader; partial failure
 requires fresh restoration. No process IDs, CUDA pointers or execution plans
 enter payloads. CheckpointWriter's opt-in companion publishes immutable files
 before an atomic manifest, uses `allow_pickle=False`, and verifies both frame
-and state hashes. Its companion supplements an atomic frame; complete biased
-MD restart continues to use the existing configured-ensemble pair loader,
-which now collects all components and validates composition routing/weights.
+and state hashes. The companion supplements an atomic frame. Standalone
+`pygas.pydyn.load_checkpoint` restores complete biased MD into a fresh configured
+simulation and checks the composition routes and weights.
 
-The legacy registry adapter refreshes current property capabilities and input dependencies before each ordinary/fresh request. Route changes and newly declared dependencies must invalidate the composed packet through its exact key/field comparison; prepared routes remain frozen.
-
-The legacy adapter disables its outer exact-cache claim when a physical provider overrides the base cache policy; the provider still owns its own recomputation behavior. Resident MD does not inline `on_error`: overrides execute at the checked failure boundary, while their identity remains frozen in the prepared signature.
+Prepared routes remain frozen. Execute error hooks at the checked failure boundary
+and include their method identity in prepared signatures.
 
 
 ### External GaN bias checks and timing scope
 
-Run `tests/gpu_checks/sampling/nep_parity.py` with explicit `--model`,
-`--library`, `--gpumd` and `--output` paths. It exports matching original
+With standalone pyGAS installed, run `tests/gpu_checks/sampling/nep_parity.py`
+with explicit `--model`, `--library`, `--gpumd` and `--output` paths.
+It uses the standalone pyGAS workflow script to generate the GPUMD input and exports matching
 TorchScript/AOTI artifacts, checks actual GPU-Sampling E/F/virial and all three
 CV-log columns, and verifies exact PyDyn continuation. Six-significant-digit
 legacy log precision is reported separately from packet accuracy.
@@ -1252,7 +1277,7 @@ must match the complete MIC-cutoff graph at every frame. Bias energy is taken
 from same-frame PLUMED COLVAR; raw thermo timing is independently checked and
 reported, including versions that call `getBias` before `performCalc`.
 
-`tools/benchmark_native_execution.py --composition canonical|legacy` separates
+`tools/benchmark_native_execution.py` records actual execution coverage and separates
 initialization, preparation, warmup and uninstrumented steady MD. Compare at
 least five alternating fresh-process pairs with identical initial arrays,
 potentials, original artifact and toolchain; verify final state and actual
@@ -1261,7 +1286,9 @@ Allocator figures exclude native NEP allocations and are not total peak memory.
 These short engineering fixtures do not establish convergence or throughput
 for larger production systems.
 
-Portable WSL tools require caller-selected environments; site-packages is derived from the active Python version. ABI audits take an explicit C++ loader. Deterministic vendoring omits the upstream developer validation archive, retains pinned guide links and records this exclusion; algorithm sources remain unchanged.
+Portable WSL tools use caller-selected environments and derive site-packages from
+the active Python version. Record the installed PyDyn and pyGAS revisions in
+validation reports.
 
 ## Fixed nominal spin field contracts
 

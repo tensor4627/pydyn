@@ -51,6 +51,21 @@ python -m pytest tests/test_constants.py::TestBoltzmannConstant::test_kb_value -
 python -m pytest tests/ --cov=pydyn --cov-report=html
 ```
 
+### PyDyn and standalone pyGAS on real CUDA
+
+Install both packages with the matching CUDA PyTorch and CuPy builds, using the
+[sampling installation instructions](docs/user_manual.md#native-pygas-sampling).
+Run the joint tests in a process without the shared Torch mocks.
+
+```bash
+python -m pytest tests/gpu_checks/sampling --confcutdir=tests/gpu_checks/sampling -q
+```
+
+`tests/gpu_checks/sampling/test_external_pygas.py` exercises ordinary PyDyn MD,
+observer order and checkpoint continuation across eager, in-memory TorchScript
+and a saved `.pt`. It uses a two-atom CUDA fixture. The sampling directory also
+contains NEP and notebook tests that use external model or library inputs.
+
 ## Test Modules
 
 ### test_constants.py (21 tests)

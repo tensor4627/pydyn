@@ -4,19 +4,10 @@ PyDyn is a GPU-accelerated molecular dynamics simulation framework leveraging CU
 
 ## Prerequisites
 
-The `sampling` branch bundles pyGAS main for native Python CV/bias definitions,
-NEP biased MD, paired restart, and `.pt`/`.pt2` deployment. Install
-`pip install -e ".[sampling,cuda12]"` in a matching Python 3.10+ CUDA environment.
-Start with [the native sampling example](examples/nep_sampling.py),
-[the user manual](docs/user_manual.md#native-pygas-sampling), or
-the [native sampling agent skill](agents/skills/pydyn-sampling/SKILL.md).
-Use `pydyn-sampling gui` for the bundled CV graph editor. Source updates are pinned
-and verified by `tools/sync_pygas.py`; ordinary `main` is maintained separately.
-
 - Python 3.10 or higher
 - CUDA Toolkit 11.0 or later
 - NVIDIA GPU with compute capability 8.0 or higher (Ampere architecture and newer)
-- CMake 3.15 or later
+- CMake 3.20 or later for the CUDA neighbor extension
 - One CuPy package matching your CUDA runtime, for example `cupy-cuda12x`
 
 ## Dependencies
@@ -60,6 +51,22 @@ Check that the environment contains a single CuPy package:
 pip freeze | grep -i cupy
 python -c "import cupy as cp; print(cp.__version__); print(cp.cuda.runtime.runtimeGetVersion())"
 ```
+
+### Optional pyGAS sampling
+
+For biased MD, install the standalone pyGAS 0.3.0 candidate in the same
+environment. Install its wheel with
+`python -m pip install /path/to/pygas-0.3.0-py3-none-any.whl` or install from a
+compatible [pyGAS source checkout](https://github.com/tensor4627/pygas) with
+`python -m pip install /path/to/pygas`. Ordinary PyDyn runs can use the installation
+above.
+
+Compose `pygas.pydyn.PyGASForceModel` with your physical force model and register
+it as a simulation hook. For example inputs, supported backends and restart,
+see the [sampling user manual](docs/user_manual.md#native-pygas-sampling),
+[NEP sampling example](examples/nep_sampling.py) and
+[PyDyn sampling skill](agents/skills/pydyn-sampling/SKILL.md). Use `pygas gui`
+for the CV graph editor.
 
 ## Dynamics API
 

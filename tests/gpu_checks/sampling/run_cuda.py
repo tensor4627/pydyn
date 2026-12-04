@@ -1,11 +1,12 @@
 """Reproducible local GPU acceptance run; artifacts stay in a managed workspace.
 
-Usage: python -m sampling_validation.run_cuda workspace/TASK [--dual]
+Usage: python -m tests.gpu_checks.sampling.run_cuda workspace/TASK [--dual]
 No material defaults: this runner only exercises the documented two-carbon fixture.
 """
 import argparse
 from dataclasses import asdict
 from datetime import datetime, timezone
+from hashlib import sha256
 import json
 from pathlib import Path
 import platform
@@ -13,10 +14,11 @@ import subprocess
 import traceback
 
 import cupy as cp
+import pygas
 import torch
 
-from pydyn.bias.integrations.pydyn_checkpoint import save_checkpoint, load_checkpoint
-from pydyn.bias.base.artifact import ArtifactBundle
+from pygas.pydyn import save_checkpoint, load_checkpoint
+from pygas.base.artifact import ArtifactBundle
 from .engine import make_sim, PHYSICAL_ID, ENSEMBLES
 from .models import MODES, make_bundle, fixture_config
 
@@ -56,10 +58,10 @@ def run_case(root, artifact, alternate, config, ensemble):
     root.mkdir(parents=True)
     sim, bias, _ = make_sim(artifact, config, ensemble, root / "full")
     sim.run(8)
-    checkpoint = save_checkpoint(sim, bias, root / "checkpoint.json", physical_id=PHYSICAL_ID)
+    checkpoint = save_checkpoint(sim, root / "checkpoint.pt", physical_id=PHYSICAL_ID)
     sim.run(12)
     resumed, resumed_bias, _ = make_sim(artifact, config, ensemble, root / "resumed")
-    load_checkpoint(resumed, resumed_bias, checkpoint, physical_id=PHYSICAL_ID)
+    load_checkpoint(resumed, checkpoint, physical_id=PHYSICAL_ID)
     resumed.run(12)
     errors = compare((sim, bias), (resumed, resumed_bias), exact=True)
     assert bias.runtime.model_calls == 21 and resumed_bias.runtime.model_calls == 12
@@ -68,7 +70,7 @@ def run_case(root, artifact, alternate, config, ensemble):
               "model_calls": bias.runtime.model_calls, "resume_model_calls": resumed_bias.runtime.model_calls}
     if alternate is not None:
         switched, switched_bias, _ = make_sim(alternate, config, ensemble, root / "cross_backend")
-        load_checkpoint(switched, switched_bias, checkpoint, physical_id=PHYSICAL_ID)
+        load_checkpoint(switched, checkpoint, physical_id=PHYSICAL_ID)
         switched.run(12)
         errors = compare((sim, bias), (switched, switched_bias), exact=False)
         result["cross_backend_max_abs"] = max(errors.values())
@@ -88,7 +90,7 @@ def main():
         raise ValueError("Initialize the task with manage_workspace.py first")
     stamp = datetime.now(timezone.utc).strftime("cuda-%Y%m%dT%H%M%SZ")
     report_path = task / "analysis" / (stamp + ".json")
-    report = {"started_utc": stamp, "fixture": "sampling_validation/models.py",
+    report = {"started_utc": stamp, "fixture": "tests/gpu_checks/sampling/models.py",
         "scope": "engineering integration acceptance, not PLUMED scientific equivalence or performance",
         "python": platform.python_version(), "torch": torch.__version__, "cupy": cp.__version__,
         "cuda": torch.version.cuda, "gpu": torch.cuda.get_device_name(),
@@ -97,7 +99,12 @@ def main():
     path = Path(__file__).resolve().parents[3]
     report["pydyn_head"] = subprocess.check_output(["git", "-C", str(path), "rev-parse", "HEAD"], text=True).strip()
     report["pydyn_status"] = subprocess.check_output(["git", "-C", str(path), "status", "--short"], text=True)
-    report["pygas_source"] = json.loads((path / "pydyn/bias/upstream.json").read_text())["commit"]
+    pygas_root = Path(pygas.__file__).resolve().parent
+    report["pygas_source"] = {
+        "package": str(pygas_root),
+        "sha256": {name: sha256((pygas_root / name).read_bytes()).hexdigest()
+                   for name in ("pydyn.py", "runtime.py", "base/artifact.py")},
+    }
     try:
         for mode in args.modes:
             if args.reuse_artifacts:
