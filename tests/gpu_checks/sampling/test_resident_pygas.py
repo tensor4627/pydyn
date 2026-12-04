@@ -71,6 +71,17 @@ def static_artifact(tmp_path_factory):
     return target
 
 
+@pytest.fixture(params=("default", "shared-nondefault"))
+def resident_stream(request):
+    if request.param == "default":
+        yield None
+        return
+    stream = cp.cuda.Stream(non_blocking=True)
+    torch_stream = torch.cuda.ExternalStream(stream.ptr, device=torch.cuda.current_device())
+    with stream, torch.cuda.stream(torch_stream):
+        yield stream
+
+
 def _prepare_resident(sim):
     report = sim.prepare(backend="device")
     assert report["execution_type"] == "resident", report
@@ -150,7 +161,9 @@ def test_static_torchscript_resident_npt_and_checkpoint(nep_npt, static_artifact
         np.testing.assert_allclose(actual, log(reference)[-len(actual):], rtol=0, atol=1e-9)
 
 
-def test_resident_geometry_refresh_keeps_log_and_checkpoint_boundary(nep_npt, static_artifact, tmp_path):
+def test_resident_geometry_refresh_keeps_log_and_checkpoint_boundary(
+    nep_npt, static_artifact, resident_stream, tmp_path,
+):
     make, physical_id = nep_npt
     sim, bias = make(static_artifact, logs=tmp_path / "resident")
     probe = BiasRuntime(static_artifact, bias.runtime.config, device="cuda")
@@ -166,6 +179,21 @@ def test_resident_geometry_refresh_keeps_log_and_checkpoint_boundary(nep_npt, st
         driver.state.r[0, 0] += 0.05
 
     def verify_refresh(driver):
+        if resident_stream is not None:
+            assert resident_stream.ptr != 0
+            assert cp.cuda.get_current_stream().ptr == resident_stream.ptr
+            assert torch.cuda.current_stream().cuda_stream == resident_stream.ptr
+        cached_forces = bias.results[FORCES]
+        committed_forces = bias.runtime.current["forces"].clone()
+        torch.testing.assert_close(torch.from_dlpack(cached_forces), committed_forces, rtol=0, atol=0)
+        original = cached_forces[0, 0].copy()
+        try:
+            cached_forces[0, 0] += 1.0
+            assert bool(cached_forces[0, 0] != original)
+            torch.testing.assert_close(bias.runtime.current["forces"], committed_forces, rtol=0, atol=0)
+        finally:
+            cached_forces[0, 0] = original
+
         expected = read_probe(driver)
         cv_before, calls_before = before_edit[-1]
         assert cv_before != pytest.approx(expected["cv_now"].item(), abs=1e-9, rel=0)
