@@ -974,6 +974,12 @@ sim.run(100)
 
 准备报告区分连续常驻执行与含 Python 交接的路径。普通 MD 保留精确几何检查、独立物理力／偏置力、回调顺序及 sampling 跨模式 checkpoint。公开边界上的同布局数组替换会导入后端存储；替换 State 扩展对象需要重新准备。
 
+### 注册可选常驻力提供者
+
+可选力提供者包可以通过 `pydyn.dynamics.resident_api.register_resident_provider` 注册自己的适配器。在调用 `prepare(backend="device")` 前加载该包的适配器，并按包的说明构造 evaluator 和 hook。PyDyn 要求提供者类型与注册类型完全一致，且实例配置通过匹配。`RESIDENT_API_VERSION = 1` 支持一条使用共享邻居的 NEP 路由，可附加一个静态 `pairs_v1` TorchScript 模型。实现细节见[适配器契约](developer_manual_zh.md#可选执行适配器)。
+
+准备报告中的 `execution_type` 与 `fallbacks` 给出实际执行路径和回退原因。公开适配器无法进入常驻循环时，力计算和生命周期 hook 走原有的 Python 检查路径，受支持的数值操作仍可走 `hybrid`。内置适配器拒绝的配置走其原有的准备路径。
+
 ### 自旋算子计划
 
 `TSPINNVE`、`TSPINNVT`、`SpinLLG`、`SpinNVTNoseHoover` 及法向 `SpinMTTKNPT` 可使用 `prepare(backend="device")`，通过原生数值节点执行，并在提供者／RNG 处明确交回 Python。报告标记为 `hybrid`，逐算子列出节点和交接原因；整步完成后的回调仍由原驱动按原顺序执行。本模式不扩展 pyGAS 的自旋采样支持域。

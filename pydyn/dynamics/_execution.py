@@ -59,6 +59,12 @@ def observer_key(observer):
     return callback_key(observer), scheduled_interval(observer), registration
 
 
+def hook_key(hook):
+    from ._execution_adapters import hook_adapter
+    return (callback_key(hook), id(hook_adapter(hook)),
+            id(function(getattr(hook, 'on_error', None))))
+
+
 def evaluator_key(evaluator):
     if evaluator is None:
         return None
@@ -68,22 +74,24 @@ def evaluator_key(evaluator):
         tuple((k, id(v), id(function(v.compute))) for k, v in sorted(registry._providers.items())),
         id(function(getattr(registry.default_model, 'compute', None))))
     from ..forces.evaluator import _EXECUTION_ORIGINALS
-    from ._execution_adapters import provider_key
+    from ._execution_adapters import evaluator_adapter, provider_key
+    adapter = evaluator_adapter(evaluator)
     provider_keys = (() if registry is None else tuple(provider_key(p) for p in
         (registry.default_model, *registry._providers.values()) if p is not None))
     return (id(evaluator), tuple(id(function(getattr(evaluator, name, None)))
                                 for name in _EXECUTION_ORIGINALS), id(function(evaluator.compute)),
             id(function(getattr(evaluator, 'planned_requests', None))), routes,
             id(getattr(evaluator, 'bias', None)),
-            evaluator_key(evaluator.base) if hasattr(evaluator, 'base') else None, provider_keys)
+            evaluator_key(evaluator.base) if hasattr(evaluator, 'base') else None,
+            None if adapter is None else tuple(id(callback) for callback in adapter), provider_keys)
 
 
-def trusted_evaluator(evaluator):
+def trusted_evaluator(evaluator, *, resident=False):
     if evaluator is None:
         return True
     import sys
     from ..forces.evaluator import ForceEvaluator, _EXECUTION_ORIGINALS
-    from ._execution_adapters import evaluator_adapter, provider_adapter
+    from ._execution_adapters import evaluator_adapter, provider_adapter, public_resident_provider
     adapter = evaluator_adapter(evaluator)
     if adapter is not None:
         return adapter[0](evaluator)
@@ -91,6 +99,8 @@ def trusted_evaluator(evaluator):
             function(getattr(evaluator, name)) is not original
             for name, original in _EXECUTION_ORIGINALS.items()):
         return False
+    if resident and public_resident_provider(evaluator) is not None:
+        return True
     registry = evaluator.registry
     providers = [registry.default_model, *registry._providers.values()]
     classes = tuple(getattr(sys.modules.get('pydyn.forces.'+m), name, None) for m, name in
@@ -103,9 +113,8 @@ def trusted_evaluator(evaluator):
 def signature(sim):
     from .ensembles.nhc import _NATIVE_CHAIN_METHOD_NAMES, FOURTH_ORDER_COEFFS
     from .compiler.planner import configuration_key
-    from ._execution_adapters import signature as adapters_signature
     ops = sim.ensemble.op_list
-    return (adapters_signature(), id(sim.ensemble), id(function(sim.ensemble.step)), sim.dt, tuple(FOURTH_ORDER_COEFFS),
+    return (id(sim.ensemble), id(function(sim.ensemble.step)), sim.dt, tuple(FOURTH_ORDER_COEFFS),
             id(function(sim.context.resolve)), id(function(getattr(sim.context,"get_temperature",None))),
             id(function(getattr(sim.context,"particle_dof",None))),
             plan_signature(ops), tuple((configuration_key(op), id(function(op.apply)), id(function(getattr(op, '_apply_forces', None))),
@@ -114,7 +123,7 @@ def signature(sim):
                 tuple((k, configuration(getattr(op, k, None))) for k in
                       ('config', 't_tau', 'tchain', 'tloop', 'pchain', 'ploop', 'thermostat_descriptor')))
                 for op, _ in ops),
-            tuple(callback_key(h) for h in sim.hooks),
+            tuple(hook_key(h) for h in sim.hooks),
             tuple(callback_key(u) for u in sim.updaters),
             tuple(observer_key(o) for o in sim.observers),
             tuple(callback_key(c) for c in sim.context.constraints), state_layout(sim.state),

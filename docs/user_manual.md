@@ -1019,6 +1019,12 @@ These nodes cannot call arbitrary Python, providers or cross-atom reductions. Co
 
 The preparation report distinguishes complete resident execution from paths with Python boundaries. Ordinary MD retains exact geometry checks, independent physical/bias forces, callback order and cross-mode sampling checkpoints. A same-layout array replacement at a public boundary is imported into owned storage; replacing a State extension requires preparing again.
 
+### Optional resident provider registration
+
+An optional force-provider package can register its own adapter through `pydyn.dynamics.resident_api.register_resident_provider`. Load the package's adapter before calling `prepare(backend="device")`, and construct the evaluator and hooks as directed by the package. PyDyn selects an adapter for the exact registered provider class and a matching instance configuration. `RESIDENT_API_VERSION = 1` supports one shared-neighbor NEP route with an optional static `pairs_v1` TorchScript model. See the [adapter contract](developer_manual.md#optional-execution-adapters) for implementation details.
+
+Check `execution_type` and `fallbacks` in the preparation report. A public adapter that cannot enter the resident loop uses checked Python force calls and lifecycle hooks, with `hybrid` numerical execution where supported. The embedded adapter sends rejected layouts to its legacy prepared path.
+
 ### Spin operator plans
 
 `TSPINNVE`, `TSPINNVT`, `SpinLLG`, `SpinNVTNoseHoover` and normal-only `SpinMTTKNPT` can use `prepare(backend="device")` with native numerical nodes and explicit Python provider/RNG boundaries. The report says `hybrid`, identifies each operator and lists boundary reasons; the normal driver still performs completed-step callbacks in their original order. This mode does not extend pyGAS to spin sampling.

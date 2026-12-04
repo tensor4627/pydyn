@@ -285,3 +285,6 @@ _EXECUTION_ORIGINALS = {name: getattr(ForceEvaluator, name) for name in
     ('compute', 'compute_fresh', '_compute', 'planned_requests', 'invalidate',
      'validate_properties', 'begin_batch', 'end_batch', '_evaluate_model',
      '_compute_method', '_validate_results', 'providers', '_notify_batch')}
+
+_RESIDENT_REGISTRY_ORIGINALS = {name: getattr(ForceRegistry, name) for name in
+    ('model_for', 'group_by_model', 'validate_properties', '_declared_properties')}

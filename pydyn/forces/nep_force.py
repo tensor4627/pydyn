@@ -335,5 +335,7 @@ class NEPForceModel(ForceModel):
 
 
 # Private native-loop selection must never bypass overridden provider methods.
-_RESIDENT_ORIGINALS = {name: getattr(NEPForceModel, name) for name in
-                       ('compute', '_evaluate', '_compute_external', 'neighbor_request', 'cache_parameter_key')}
+_RESIDENT_ORIGINALS = {name: getattr(NEPForceModel, name, None) for name in
+    ('compute', 'compute_fresh', '_compute', '_evaluate', '_compute_external',
+     '_external_csr', '_check', 'neighbor_request', 'cache_parameter_key',
+     'cache_matches', 'resolve_properties', 'invalidate_results', 'begin_batch', 'end_batch')}

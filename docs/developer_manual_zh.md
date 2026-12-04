@@ -1061,6 +1061,7 @@ flowchart LR
 | `pydyn/dynamics/compiler/npt.py` | 按实际列表生成普通原子 MD 原生指令；文件名保留历史命名 |
 | `pydyn/dynamics/_hybrid_execution.py` | 原生片段、局部 Python 交接和报告 |
 | `pydyn/dynamics/_resident_execution.py` | 常驻状态与 NEP／原始静态 pyGAS 的连接 |
+| `pydyn/dynamics/resident_api.py` | 公开的可选常驻力提供者注册和绑定 |
 | `pydyn/dynamics/native/instruction_cursor.h` | 共用指令游标、暂停确认与失败状态 |
 
 新的内置适配应声明原方法身份、状态需求、读写集合和请求时点，先校验后写入；编译／捕获只用独立临时数据。任何被捕获的输入都须持有到最后一次图执行完成。跨 CuPy/Torch/NEP 的流和所有权契约不因增加原生节点而简化。修改私有二进制接口时同步 ABI 并拒绝不兼容旧扩展。
@@ -1080,10 +1081,104 @@ python -m pytest tests/ -q
 
 ### 可选执行适配器
 
-核心动力学不会为了探测 provider/hook 而导入可选集成包。集成包注册精确类型的
-不可变信任检查和 resident binding；准备后的签名冻结注册身份。未知子类和方法
-覆盖保留经检查的 Python 边界。集成包负责模型序列化、历史发布、几何校验和日志
-调度；普通 NEP 的 model/history binding 为空。
+由维护力实现的包同时提供普通 Python 力提供者和可选常驻适配器。普通
+`ForceEvaluator` 路径使用提供者原有的运行依赖。适配器声明该提供者的哪些实例
+配置可以交给 PyDyn 设备循环，并保持等价的求力和生命周期语义。运行方先加载
+适配器，再调用 `prepare(backend="device")`。PyDyn 从注册表发现适配器，加载
+可选包由调用方负责。
+
+加载适配器时检查 `pydyn.dynamics.resident_api.RESIDENT_API_VERSION`。版本 `1`
+支持共享邻居 NEP，并可附加原始静态 `pairs_v1` TorchScript 模型。若接口模块
+缺失或版本不受支持，继续使用普通力提供者。设备准备还会检查与当前 CUDA/PyTorch
+环境配套的可选数值扩展和 LibTorch 设备扩展、NEP 候选表 ABI、经检查的共享邻居服务、全三维 PBC，以及
+支持的连续 FP64 状态和算子。在准备报告中查看 `execution_type` 和 `fallbacks`。
+
+#### 注册示例
+
+此适配器处理普通 evaluator 路由中的单个单位权重 NEP 分量，模型、hook 和分量
+发布均为空。将已配置共享邻居的精确 `NEPForceModel` 实例传给 `make_evaluator()`，
+让模拟使用返回的 evaluator 求力。
+
+```python
+from pydyn import ForceEvaluator, LinearCombinationForceModel, NEPForceModel
+from pydyn.dynamics import SimulationHook
+from pydyn.dynamics.resident_api import (
+    RESIDENT_API_VERSION, ResidentBinding, register_resident_provider,
+)
+
+def matches(model):
+    return (
+        tuple(model.components) == ("physical",)
+        and type(model.components["physical"]) is NEPForceModel
+        and model.weights["physical"] == 1.0
+        and not model.retain_component_energy
+    )
+
+
+def configuration_key(model):
+    return id(model.components["physical"]), tuple(model.weights.items())
+
+
+def build_binding(evaluator, model):
+    return ResidentBinding(ForceEvaluator.from_model(model.components["physical"]))
+
+
+def trusted_hook(hook):
+    return False  # This physical-only binding accepts an empty hook list.
+
+
+def make_evaluator(physical):
+    if RESIDENT_API_VERSION == 1:
+        register_resident_provider(
+            LinearCombinationForceModel, matches=matches, binding=build_binding,
+            key=configuration_key, hook_type=SimulationHook, trusted_hook=trusted_hook,
+        )
+    return ForceEvaluator.from_model(LinearCombinationForceModel({"physical": physical}))
+```
+
+#### 匹配与回退
+
+`matches(provider)` 检查实例配置。对于力组合，应核对分量的精确类型和身份、权重、
+求力语义及其他等价性前提。PyDyn 检查内置组合的原方法和属性，以及物理 NEP 的
+原方法，适配器负责核对自己包内的类型语义。多个包可以注册同一提供者类型。公开适配器要求有且只有
+一个匹配，内置适配器继续负责自己识别的旧配置，子类须独立注册。使用相同回调
+对象重复注册为幂等操作，同一匹配回调改绑到其他工厂、键函数或 hook 契约会报
+`ValueError`。`key(provider)` 用不可变且可安全比较的值记录匹配路由的分量身份、
+方法身份和配置，随步推进的轨迹数据直接保留在运行时。准备签名只冻结实际路由
+用到的注册项和键。无关提供者注册时计划继续有效，当前路由的配置变化后重新
+调用 `prepare()`。
+
+`build_binding(evaluator, provider)` 为普通 `ForceEvaluator` 和 `ForceRegistry`
+的唯一提供者返回 `ResidentBinding`。`base` 是只含物理 NEP 模型的普通 evaluator，
+`hooks` 是按模拟顺序列出的同一批 hook 实例。`trusted_hook(hook)` 检查精确注册类型
+的支持配置和原方法。准备和后续校验可重复调用绑定工厂及资格探测，函数应保持纯粹。
+`unsupported(sim)` 可以返回具体回退原因，`check_neighbor_service(service)` 与
+`neighbor_parameters(service)` 提供经检查的共享邻居契约。续算后首次检查式求力可按
+默认重建调度延迟创建共享服务的 Python 主邻居表，常驻计划仍然有效。实际重建调度
+变化时，计划失效。外部配置缺少可用且唯一的注册匹配时，保留 Python 求力和生命周期
+调用，受支持的数值节点可使用混合执行。内置适配器拒绝的配置走其原有的准备路径。
+
+#### 静态模型与完成步生命周期
+
+可选偏置绑定遵循现有的静态 `pairs_v1` ABI。`artifact` 提供原始 TorchScript 字节，
+`history` 提供模型的 CUDA 张量状态字典，`cv_size` 提供正的 CV 维数。原生程序填入 `positions`、
+`cell` 以及两列分别为中心和邻居的动态 `side_array`。程序在同一设备上校验有限 FP64 输出
+`cv_now`、标量 `bias`、`(N, 3)` 的 `forces` 和 9 分量的 `virial`。virial 的顺序为
+`xx, yy, zz, xy, xz, yz, yx, zx, zy`。静态模型的轨迹状态须显式保存在传入的张量中。
+`key()` 冻结绑定配置，`model_signature()` 追踪完整序列化模型，`validate(execution)` 检查执行时的
+集成约束。空模型和零 CV 维数对应仅有物理 NEP 的执行。沉积历史、使用其他输入输出
+ABI 或依赖逐步 Python hook 的模型走经检查的路径。
+
+`execution` 参数通过 `sim` 提供当前模拟，通过 `service` 提供经检查的共享邻居服务。
+执行 `publish(execution)` 时，用 `committed_step` 读取完成步号，用 `committed_values()`
+取得模型输出张量的独立副本。副本可在调用方当前设备对应的 Torch 流上使用。核心先使旧的
+Python 力缓存失效，再调用公开绑定。适配器在 observer 之前发布独立持有的历史和公开结果，
+并按正的 `log_interval` 调用 `write_logs`。
+
+`publish_boundary(execution)` 在公开边界检查适配器的精确几何快照。若坐标或晶胞变化，
+调用 `execution.refresh_at_current_step()`。PyDyn 校验计划、处理原生流和调用方流之间的
+依赖，通过 `record_calls` 记录求值，并在当前步调用 `publish`。重算期间不推进模拟时间，
+也不另行提交一条历史记录。原生刷新失败会锁定轨迹，须从保存状态重新恢复。
 
 仿射参考回退在下个图节点前将返回数组写入 resident buffer，已获取的力包只使用
 一次。chain helper 覆盖保留参考递推。CUDA 源码转换逐项验证目标文本恰好出现

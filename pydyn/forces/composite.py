@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 from collections import OrderedDict
 from collections.abc import Mapping
+from inspect import getattr_static
 from numbers import Real
 from types import MappingProxyType
 
@@ -366,6 +367,10 @@ _EXECUTION_ORIGINALS = {name: getattr(LinearCombinationForceModel, name) for nam
     ('compute', 'compute_fresh', '_compute', 'need_compute', 'cache_parameter_key',
      'invalidate_results', 'invalidate_components', 'begin_batch', 'end_batch',
      '_notify', '_unique_components', '_discard_provider')}
+
+_RESIDENT_ORIGINALS = {name: getattr_static(LinearCombinationForceModel, name) for name in
+    (*_EXECUTION_ORIGINALS, 'components', 'weights', 'retain_component_energy',
+     'resolve_properties', 'has_exact_cache')}
 
 
 __all__ = ["LinearCombinationForceModel"]
