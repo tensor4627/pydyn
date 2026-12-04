@@ -230,6 +230,44 @@ step requires a new simulation restored from an independent checkpoint. Preparin
 again cannot repair a partial step. Native counters count only steps that passed
 commit validation; a failure does not roll back mutated arrays.
 
+## Independent fixed-cell NEP trajectories on one GPU
+
+`NEPBatch` shares one native NEP engine across independent trajectories.
+`ParallelSimulation` advances Velocity-Verlet NVE, Nose–Hoover NVT, or
+Berendsen NVT ensembles with matching operator layouts and timesteps. Each
+trajectory owns its state and context. Atom counts, fixed cells, and
+temperature targets may differ between trajectories.
+
+```python
+from pydyn.dynamics import ParallelSimulation, Simulation, VelocityVerlet
+from pydyn.forces import ForceEvaluator, NEPBatch
+
+# Supply independent states and contexts on the current GPU.
+batch = NEPBatch("nep.txt", states, library="libpydyn_nep.so", skin=0.3)
+simulations = [
+    Simulation(state, context, 0.001, [],
+               VelocityVerlet(ForceEvaluator.from_model(provider)))
+    for state, context, provider in zip(states, contexts, batch.models)
+]
+group = ParallelSimulation(simulations, batch)
+group.run(1000)
+group.finalize()
+```
+
+Use unprepared simulations without embedded updaters. The supported cases have
+fixed cells, fixed periodic boundary settings, and fixed atom counts. After a failure
+during integration or observer execution, restore fresh simulations at the same
+completed step and time and create a new group. If restoration replaces the
+states, call `fresh_batch.rebind([sim.state for sim in simulations])` before
+that batch evaluates forces.
+
+The [NEP parallel runner](../examples/nep_parallel.py) accepts an explicit
+structure, model, native library, timestep, and temperatures. Rebuild the
+NEP library with `tools/build_nep_backend.py` to use the versioned batch
+candidate route. Older libraries can use the checked Cartesian-offset route.
+Run `python -m tools.benchmark_parallel --help` for paired complete-step
+timings against independent NVE simulations on the same GPU.
+
 ## Dynamics imports
 
 Dynamics drivers, initializers, and ensembles are available from

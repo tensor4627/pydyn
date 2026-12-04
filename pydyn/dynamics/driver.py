@@ -349,22 +349,29 @@ class Simulation:
         / 调用 ensemble.step() 传播动力学，更新内部时间和步数计数器，
         并通知所有观察者。
         """
-        if not self._initialized:
-            self.initialize()
-
-        conditions = self._resolve_conditions()
-        if self._execution_plan is not None:
-            from ._execution import custom_conditions
-            if custom_conditions(self.context):
-                self._execution_plan.validate()
-        self._call_hooks("before_step", self)
+        conditions = self._begin_step()
         if self._execution_plan is not None:
             self._execution_plan.execute(self.state, conditions, self.dt)
         elif self.hooks:
             self.ensemble.step(self.state, conditions, self.dt, hooks=self.hooks)
         else:
             self.ensemble.step(self.state, conditions, self.dt)
+        self._finish_step(conditions)
 
+    def _begin_step(self):
+        """Shared ordinary/group lifecycle before integrating one step."""
+        if not self._initialized:
+            self.initialize()
+        conditions = self._resolve_conditions()
+        if self._execution_plan is not None:
+            from ._execution import custom_conditions
+            if custom_conditions(self.context):
+                self._execution_plan.validate()
+        self._call_hooks("before_step", self)
+        return conditions
+
+    def _finish_step(self, conditions):
+        """Commit the existing updater/hook/observer lifecycle exactly once."""
         self.time += self.dt
         self.step_count += 1
 
@@ -467,3 +474,7 @@ class Simulation:
             finalize_observers(self.observers)
         finally:
             self._call_hooks("on_finalize", self)
+
+
+_PARALLEL_ORIGINALS = {name: getattr(Simulation, name) for name in
+    ('initialize', '_begin_step', '_finish_step', '_step', 'step', 'run')}

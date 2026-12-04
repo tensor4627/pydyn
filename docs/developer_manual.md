@@ -40,6 +40,23 @@ The optional resident backend owns device state buffers, performs independent wa
 
 For `_native_npt`, build with `PYDYN_BUILD_NATIVE_NPT=1` and a GPU-specific `CUDA_ARCHES`. `_native_device` is an additional optional CMake build with `PYDYN_WITH_TORCH=ON`; use the active Python/Torch toolchain and a fresh build directory after source changes. Binaries and benchmark results stay untracked. Default installation does not require the sampling package.
 
+## Batched NEP and independent trajectory groups
+
+`NEPBatch` concatenates coordinates and full directed neighbor CSR data for
+disconnected trajectories and makes one native E/F/virial evaluation per force
+barrier. Each row uses its replica's fixed cell. Independent neighbor services
+validate geometry and rebuild bounds. Replica providers publish owned force
+packets with exact geometry keys. Batch ABI v1 uses integer images for built-in
+neighbor implementations. Overridden methods and older NEP libraries use the
+checked Cartesian-offset CSR path.
+
+`ParallelSimulation` validates state binding, force routing, clocks, device,
+operator layout, and disjoint replica storage. It reuses ordinary pre-step
+logic, operator scopes, geometry hooks, and step completion. Operators advance
+in lockstep. Each replica's observers run after that replica commits its step.
+A partial failure invalidates caches and locks the group. Restart with fresh
+simulations and rebind the new batch before its first force evaluation.
+
 ## Native NEP backend
 
 `pydyn/forces/native/nep_bridge.cu` owns GPUMD `NEP` and device buffers. The

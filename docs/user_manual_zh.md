@@ -243,6 +243,38 @@ CuPy 13.6.0 FP64 LU 接口；其他版本、未知接口或开启 linalg 错误�
 `prepare()`。原生/混合步中途失败需要从独立检查点新建模拟；重新 prepare
 不能修复半步状态。原生计数器只记录成功完成提交校验的步，失败不会回滚数组。
 
+## 单 GPU 固定晶胞 NEP 多轨迹
+
+`NEPBatch` 让独立轨迹共享一个原生 NEP 引擎。`ParallelSimulation` 按相同的
+算子布局和时间步推进 Velocity-Verlet NVE、Nose–Hoover NVT 或 Berendsen NVT。
+每条轨迹拥有自己的状态与热力学上下文，原子数、固定晶胞和目标温度可以不同。
+
+```python
+from pydyn.dynamics import ParallelSimulation, Simulation, VelocityVerlet
+from pydyn.forces import ForceEvaluator, NEPBatch
+
+# 提供当前 GPU 上彼此独立的 states 和 contexts。
+batch = NEPBatch("nep.txt", states, library="libpydyn_nep.so", skin=0.3)
+simulations = [
+    Simulation(state, context, 0.001, [],
+               VelocityVerlet(ForceEvaluator.from_model(provider)))
+    for state, context, provider in zip(states, contexts, batch.models)
+]
+group = ParallelSimulation(simulations, batch)
+group.run(1000)
+group.finalize()
+```
+
+使用未调用 `prepare()`、未嵌入 updater 的模拟。当前支持固定晶胞、固定周期边界
+条件和固定原子数。若积分或观察者在步内出错，将新建的各副本恢复到同一完成步和
+模拟时间，再创建轨迹组。若恢复替换了状态，在新批次第一次计算力之前调用
+`fresh_batch.rebind([sim.state for sim in simulations])`。
+
+[并行 NEP 示例](../examples/nep_parallel.py) 接收显式的结构、模型、原生库、时间步
+和温度。用 `tools/build_nep_backend.py` 重新构建 NEP 库可启用批量候选邻居接口，
+旧库可走带检查的笛卡尔位移路径。`python -m tools.benchmark_parallel --help` 提供
+与同一 GPU 上独立 NVE 模拟配对对比的完整步计时入口。
+
 ## 动力学导入入口
 
 动力学驱动器、初始化器和系综统一从 `pydyn.dynamics` 导入，与

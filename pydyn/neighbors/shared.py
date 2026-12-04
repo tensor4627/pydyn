@@ -289,3 +289,8 @@ class NeighborView:
                 raise ValueError('Neighbor images, duplicates or capacity violate the minimum-image contract')
         self.service._pairs[request] = pairs
         return pairs
+
+
+_BATCH_DEFINITIONS = {cls: {name: value for name, value in vars(cls).items()
+                           if callable(value) or isinstance(value, property)}
+                      for cls in (SharedNeighborList, NeighborView)}
