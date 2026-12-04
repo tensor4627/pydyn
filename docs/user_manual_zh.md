@@ -970,7 +970,7 @@ sim.run(100)
 
 ### 普通原子 MD 的原生执行
 
-`prepare(backend="device")` 也支持内置 `VelocityVerlet`、`NVTNoseHoover` 和 `NVTBerendsen` 的算子列表及受支持的拆分和重排组合。它们与 NPT 共用原生指令循环，支持共享近邻 NEP 和符合条件的静态 pyGAS TorchScript。NVE/NVT 无需压力链扩展。常量及线性温度调度仍是运行时输入。可选设备扩展需重编译至指令 ABI 4。
+`prepare(backend="device")` 也支持内置 `VelocityVerlet`、`NVTNoseHoover` 和 `NVTBerendsen` 的算子列表及受支持的拆分、重排组合。它们与 NPT 共用原生指令循环，使用共享邻居 NEP，并可使用适配器提供的静态 `pairs_v1` 模型。NVE/NVT 无需压力链扩展，常量及线性温度调度仍是运行时输入。默认 `auto` 使用本地准备路径。可选设备扩展需重编译至指令 ABI 4。
 
 准备报告区分连续常驻执行与含 Python 交接的路径。普通 MD 保留精确几何检查、独立物理力／偏置力、回调顺序及 sampling 跨模式 checkpoint。公开边界上的同布局数组替换会导入后端存储；替换 State 扩展对象需要重新准备。
 

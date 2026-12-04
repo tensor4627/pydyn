@@ -1209,7 +1209,7 @@ Reductions, chains, spins and force adapters remain built-in implementations, ou
 | `pydyn/dynamics/compiler/codegen.py` | Ordered FP64 generation, layout preflight and launch |
 | `pydyn/dynamics/compiler/npt.py` | Actual-list atomic MD instruction lowering; historical filename |
 | `pydyn/dynamics/_hybrid_execution.py` | Numerical segments, Python boundaries and reports |
-| `pydyn/dynamics/_resident_execution.py` | Resident state and NEP connection |
+| `pydyn/dynamics/_resident_execution.py` | Resident state and NEP/original static pyGAS connection |
 | `pydyn/dynamics/native/instruction_cursor.h` | Shared cursor, boundary acknowledgment and failure |
 
 Declare original implementation identities, state requirements, effects and request timing. Validate before mutation; compile/capture only independent scratch. Own captured inputs through the final graph event. Preserve CuPy/Torch/NEP stream and output ownership contracts. Version private binary interfaces when changed and reject incompatible extensions.

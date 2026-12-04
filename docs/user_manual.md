@@ -1015,7 +1015,7 @@ These nodes cannot call arbitrary Python, providers or cross-atom reductions. Co
 
 ### Native ordinary atomic MD
 
-`prepare(backend="device")` also accepts the built-in `VelocityVerlet`, `NVTNoseHoover` and `NVTBerendsen` operator lists, including supported reordered/split entries. These lists use the same native instruction loop as NPT for supported shared-neighbor NEP, including eligible static pyGAS TorchScript. NVE/NVT can run without a pressure-chain extension. Constant and linear temperature schedules remain runtime inputs. Rebuild the optional device extension for instruction ABI 4.
+`prepare(backend="device")` also accepts the built-in `VelocityVerlet`, `NVTNoseHoover` and `NVTBerendsen` operator lists, including supported reordered/split entries. These lists use the same native instruction loop as NPT, with shared-neighbor NEP and an optional static `pairs_v1` model supplied by an adapter. NVE/NVT do not require a pressure-chain extension. Constant and linear temperature schedules remain runtime inputs. The default `auto` path uses local prepared dispatch. Rebuild the optional device extension for instruction ABI 4.
 
 The preparation report distinguishes complete resident execution from paths with Python boundaries. Ordinary MD retains exact geometry checks, independent physical/bias forces, callback order and cross-mode sampling checkpoints. A same-layout array replacement at a public boundary is imported into owned storage; replacing a State extension requires preparing again.
 

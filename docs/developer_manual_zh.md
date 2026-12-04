@@ -1060,7 +1060,7 @@ flowchart LR
 | `pydyn/dynamics/compiler/codegen.py` | 有序 FP64 CUDA 生成、布局检查和启动 |
 | `pydyn/dynamics/compiler/npt.py` | 按实际列表生成普通原子 MD 原生指令；文件名保留历史命名 |
 | `pydyn/dynamics/_hybrid_execution.py` | 原生片段、局部 Python 交接和报告 |
-| `pydyn/dynamics/_resident_execution.py` | 常驻状态与 NEP 的连接 |
+| `pydyn/dynamics/_resident_execution.py` | 常驻状态与 NEP／原始静态 pyGAS 的连接 |
 | `pydyn/dynamics/native/instruction_cursor.h` | 共用指令游标、暂停确认与失败状态 |
 
 新的内置适配应声明原方法身份、状态需求、读写集合和请求时点，先校验后写入；编译／捕获只用独立临时数据。任何被捕获的输入都须持有到最后一次图执行完成。跨 CuPy/Torch/NEP 的流和所有权契约不因增加原生节点而简化。修改私有二进制接口时同步 ABI 并拒绝不兼容旧扩展。
