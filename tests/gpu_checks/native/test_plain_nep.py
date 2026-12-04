@@ -98,3 +98,30 @@ def test_class_evaluator_override_preserves_checked_force_composition(make_plain
     for name in ('r', 'p', 'box'):
         cp.testing.assert_allclose(getattr(reference.state, name), getattr(compiled.state, name),
                                    rtol=0, atol=1e-10)
+
+
+@pytest.mark.parametrize('compatibility', [False, True])
+def test_operator_owned_nep_enters_resident(make_plain, compatibility):
+    from pydyn.dynamics.ensembles.base import Ensemble
+    reference, _ = make_plain('nve')
+    sim, _ = make_plain('nve')
+    evaluator = sim.ensemble.op_list[0][0].force_evaluator
+    ensemble = Ensemble()
+    ensemble.op_list = sim.ensemble.op_list
+    sim.ensemble = ensemble
+    if compatibility:
+        # A valid but unused ensemble route must not replace the actual route.
+        ensemble.force_evaluator = reference.ensemble.force_evaluator
+    sim.initialize()
+    before = sim.state.copy()
+    report = sim.prepare(backend='device')
+    assert report['execution_type'] == 'resident', report
+    assert sim._execution_plan.resident_execution.binding.base is evaluator
+    for name in ('r', 'p', 'box'):
+        cp.testing.assert_array_equal(getattr(sim.state, name), getattr(before, name))
+    sim.step = lambda: (_ for _ in ()).throw(AssertionError('Entered Python step'))
+    reference.run(2)
+    sim.run(2)
+    for name in ('r', 'p', 'box'):
+        cp.testing.assert_allclose(getattr(sim.state, name), getattr(reference.state, name),
+                                   rtol=0, atol=1e-10)

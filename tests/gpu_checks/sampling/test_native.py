@@ -3,7 +3,7 @@ import cupy as cp
 import pytest
 import torch
 
-from pydyn.sampling import BiasRuntime, save_checkpoint, load_checkpoint
+from pydyn.bias import BiasRuntime, save_checkpoint, load_checkpoint
 from .models import PairCV, PairUmbrella, PairMetaD, PairOPES, fixture_config, MODES
 from .engine import make_sim, PHYSICAL_ID
 

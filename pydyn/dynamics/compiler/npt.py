@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import math
 from ..ensembles import npt, nhc, base, nvt
 
-# Values are versioned with ResidentProgram.configure_plan (ABI 5).
+# Values are versioned with ResidentProgram.configure_plan (ABI 4).
 BAROSTAT, THERMOSTAT, DRIVE, MOMENTUM, POSITION, BOX, FORCE, GEOMETRY, POINTWISE, ATOMIC_POSITION, ATOMIC_MOMENTUM, BERENDSEN = range(12)
 _TYPES = {nhc.MTTKNPTBarostatOp: BAROSTAT, nhc.NoseHooverChainThermostatOp: THERMOSTAT,
           npt.BoxMomentumOp: DRIVE, npt.MomentumOp: MOMENTUM,
@@ -41,8 +41,11 @@ def lower_program(sim):
     """Return a complete program or an explicit unsupported-boundary reason."""
     from .._execution import function, trusted_evaluator, trusted_hook
     from .._npt_fusion import supported
+    from .._evaluator_routes import resident_evaluator
+    evaluator, reason = resident_evaluator(sim.ensemble)
+    if reason:
+        return None, reason
     config = pressure_config(sim)
-    evaluator = getattr(sim.ensemble, 'force_evaluator', None)
     chain = sim.state.get_extension('mttk_barostat')
     if config is not None and (chain is None or not supported(config, sim.state, chain)):
         return None, 'Native operator plan requires supported normal-only FP64 NPT state'
@@ -167,7 +170,7 @@ def prepare(plan, sim):
         plan.fallbacks.append('Native operator plan requires optional current-environment extensions')
         return False
     from .. import _native_device
-    if getattr(_native_device, 'operator_plan_abi', None) != 5:
+    if getattr(_native_device, 'operator_plan_abi', None) != 4:
         raise RuntimeError('Native operator-plan ABI mismatch; rebuild the device extensions')
     from .._resident_state import ResidentState
     from .._device_execution import ResidentThermostatGraph
@@ -215,6 +218,6 @@ def prepare(plan, sim):
     plan.optimized = ['Compiled native operator program from op_list',
                       'Native CUDA operator-plan executor',
                       'Native integration with explicit force/geometry boundaries',
-                      plan.resident_execution.force_implementation]
+                      plan.resident_execution.sampling_implementation]
     plan.fallbacks = []
     return True

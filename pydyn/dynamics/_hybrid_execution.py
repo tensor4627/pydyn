@@ -9,6 +9,7 @@ from ..forces.properties import FORCES, MAGNETIC_FORCES, SPIN_TORQUES, VIRIAL
 from ..forces.planning import compile_force_plan
 from .ensembles import base, nhc, npt, nvt, spin, tspin
 from ._resident_execution import CapturedSegment
+from ._evaluator_routes import device_evaluators
 
 
 @dataclass(frozen=True)
@@ -31,8 +32,9 @@ def supported(sim):
         return 'Layered execution requires built-in contiguous FP64 State'
     if not 1 <= len(sim.ensemble.op_list) <= 128:
         return 'Layered execution supports 1..128 declared operators'
-    from ._execution_adapters import evaluator_adapter
-    if evaluator_adapter(sim.ensemble.force_evaluator) is not None:
+    from ._execution_adapters import has_optional_integration
+    evaluators = device_evaluators(sim.ensemble)
+    if any(has_optional_integration(e) for e in evaluators):
         return "Optional force integrations rejected by their resident adapter retain their original path"
     arrays = [sim.state.r, sim.state.p, sim.state.m, sim.state.box]
     for _, extension in sim.state.iter_extensions():
@@ -54,9 +56,7 @@ def supported(sim):
             return f'Operator {i}: missing callable apply'
     reasons = [native_reason(sim,op,scale,i) for i,(op,scale) in enumerate(sim.ensemble.op_list)]
     if any(reasons):
-        evaluators = [sim.ensemble.force_evaluator, *(getattr(op,'force_evaluator',None)
-                      for op,_ in sim.ensemble.op_list)]
-        if any(e is not None and not callable(getattr(e,'invalidate',None)) for e in evaluators):
+        if any(not callable(getattr(e,'invalidate',None)) for e in evaluators):
             return 'Opaque operators require provider result invalidation support'
     if all(reasons):
         return 'No native numerical nodes: retain original execution'
@@ -248,11 +248,9 @@ class HybridExecution:
     def apply_opaque(self, op, dt):
         # Unknown mutations include provider parameters, not only State fields.
         # Invalidate all routes before/after and never infer validity from dt.
-        evaluators = {id(e):e for e in [self.sim.ensemble.force_evaluator,
-            *(getattr(node,'force_evaluator',None) for node,_ in self.sim.ensemble.op_list)]
-            if e is not None}
+        evaluators = device_evaluators(self.sim.ensemble)
         def invalidate():
-            for evaluator in evaluators.values():
+            for evaluator in evaluators:
                 callback = getattr(evaluator,'invalidate',None)
                 if callable(callback):
                     callback()
@@ -433,5 +431,5 @@ def prepare(plan,sim):
     plan.captured = [f"{r['operators'][0]}: native numerical graph" for r in executor.operator_report
                      if r["kind"] == "native_numerical_nodes"]
     plan.optimized = ['Resumable native instruction program',*plan.captured]
-    plan.fallbacks = sorted({b.reason for b in executor.boundaries})
+    plan.fallbacks = sorted(set(plan.fallbacks) | {b.reason for b in executor.boundaries})
     return True

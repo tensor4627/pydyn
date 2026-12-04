@@ -70,7 +70,18 @@ class Ensemble:
             self._force_plan = compile_force_plan(self.op_list)
             self._force_plan_signature = signature
         for (op, ts), planned in zip(self.op_list, self._force_plan):
-            _apply_operator(op, planned, state, context, dt * ts, hooks)
+            with ExitStack() as scopes:
+                for evaluator, requests in planned.requests.items():
+                    scopes.enter_context(evaluator.planned_requests(state, requests))
+                op.apply(state, context, dt * ts)
+            if hooks:
+                changed = getattr(op, "modifies", None)
+                geometry = {"r", "box"} if changed is None else {"r", "box"}.intersection(changed)
+                if geometry:
+                    for hook in hooks:
+                        callback = getattr(hook, "geometry_changed", None)
+                        if callback is not None:
+                            callback(state, context, frozenset(geometry))
         for constraint in context.constraints:
             constraint.apply(state, context)
 
@@ -112,25 +123,6 @@ class Ensemble:
             / 压力值（以适当的单位），或如果不适用则返回 None。
         """
         return None
-
-
-_ENSEMBLE_STEP = Ensemble.step
-
-
-def _apply_operator(op, planned, state, context, dt, hooks):
-    """Preserve force scopes and geometry notifications in ordinary/group MD."""
-    with ExitStack() as scopes:
-        for evaluator, requests in planned.requests.items():
-            scopes.enter_context(evaluator.planned_requests(state, requests))
-        op.apply(state, context, dt)
-    if hooks:
-        changed = getattr(op, "modifies", None)
-        geometry = {"r", "box"} if changed is None else {"r", "box"}.intersection(changed)
-        if geometry:
-            for hook in hooks:
-                callback = getattr(hook, "geometry_changed", None)
-                if callback is not None:
-                    callback(state, context, frozenset(geometry))
 
 
 class Operator:

@@ -7,7 +7,7 @@ from .ensembles import __all__ as _ensemble_exports
 _LAZY_EXPORTS = {name: ".ensembles" for name in _ensemble_exports}
 _LAZY_EXPORTS.update({
     "Simulation": ".driver",
-    "ParallelSimulation": ".parallel",
+    "SimulationHook": ".hooks",
     "VelocityInitializer": ".initializer",
     "MaxwellBoltzmannDistribution": ".initializer",
     "TSPINMaxwellBoltzmannDistribution": ".initializer",

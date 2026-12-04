@@ -1,8 +1,6 @@
 """Verify a wheel installation without importing a sibling pyGAS checkout."""
 import argparse
-from importlib import import_module
 import importlib.abc
-from importlib.resources import files
 import json
 from pathlib import Path
 import sys
@@ -23,27 +21,17 @@ def main():
     target = args.installation.resolve()
     sys.path.insert(0, str(target))
     sys.meta_path.insert(0, RejectLegacyImports())
-    import pydyn.sampling
-    assert Path(pydyn.sampling.__file__).is_relative_to(target)
-    assert not {"pygas", "torch", "cupy"}.intersection(sys.modules)
-    import pygas
+    import pydyn.bias
+    assert Path(pydyn.bias.__file__).is_relative_to(target)
+    assert "torch" not in sys.modules
     import torch
-    from pydyn.sampling import BiasRuntime, SamplingConfig, PyGASForceModel
-    from pydyn.sampling.entrypoints.cli import build_parser
-    from pydyn.sampling.tools.cv_bias_gui_server import UI_PATH, GRAPH_UI_PATH, build_catalog
+    from pydyn.bias import BiasRuntime, SamplingConfig, PyGASForceModel
+    from pydyn.bias.entrypoints.cli import build_parser
+    from pydyn.bias.tools.cv_bias_gui_server import ROOT, UI_PATH, GRAPH_UI_PATH, build_catalog
     from pydyn.neighbors.cuda_neighbor import CudaNeighborList
-    from pygas import runtime
-    from pygas.integrations import pydyn as plugin
-    from pygas.resources import SKILLS_ROOT
-    assert Path(pygas.__file__).is_relative_to(target)
-    assert BiasRuntime is runtime.BiasRuntime and SamplingConfig is runtime.SamplingConfig
-    assert PyGASForceModel is plugin.PyGASForceModel
-    for module in ("base.artifact", "entrypoints.cli", "tools.cv_bias_gui_server", "tools.yaml_to_build"):
-        assert import_module(f"pydyn.sampling.{module}") is import_module(f"pygas.{module}")
     assert UI_PATH.is_file() and GRAPH_UI_PATH.is_file()
-    assert files("pydyn.sampling.tools").joinpath("cv_bias_gui", "graph.html").is_file()
-    assert build_catalog()["cv"]
-    assert (SKILLS_ROOT / "pygas-check-gpumd-contract/scripts/write_gascfg.py").is_file()
+    assert build_catalog(ROOT)["cv"]
+    assert (ROOT / "agents/skills/pygas-check-gpumd-contract/scripts/write_gascfg.py").is_file()
     assert build_parser().parse_args(["gui"]).command == "gui"
     neighbors = CudaNeighborList(2, 8, 3.0)
     cfg = SamplingConfig("static", (6, 6), 1, 3.0, 8, history_capacity=32, kernel_capacity=8)
@@ -54,8 +42,7 @@ def main():
     runtime.commit(runtime.evaluate(pos, cell, edges))
     assert runtime.runner.backend == "aoti"
     assert torch.isfinite(runtime.current["forces"]).all()
-    print(json.dumps({"installation": str(target), "package": pydyn.sampling.__file__,
-                      "pygas_package": pygas.__file__,
+    print(json.dumps({"installation": str(target), "package": pydyn.bias.__file__,
                       "backend": runtime.runner.backend, "cv": runtime.current["cv_now"].tolist(),
                       "bias": runtime.current["bias"].item(), "legacy_imports": "blocked",
                       "gui_resources": "present", "neighbor_extension": "loaded", "status": "passed"}))

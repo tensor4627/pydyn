@@ -3,7 +3,7 @@ from dataclasses import replace
 import pytest
 import torch
 
-from pydyn.sampling.runtime import BiasRuntime
+from pydyn.bias.runtime import BiasRuntime
 from .models import MODES, make_bundle
 
 
@@ -16,7 +16,7 @@ def test_transaction_and_restart(tmp_path, mode):
         before = runtime.state_dict()
         first = runtime.evaluate(*geometry)
         if mode == "opes":
-            from pydyn.sampling.base.artifact import OPES_OUTPUTS
+            from pydyn.bias.base.artifact import OPES_OUTPUTS
             assert set(first.values) == set(OPES_OUTPUTS)
         second = runtime.evaluate(*geometry)
         assert runtime.last_step == step - 1

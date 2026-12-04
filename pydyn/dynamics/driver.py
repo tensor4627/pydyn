@@ -10,6 +10,7 @@ import inspect
 import time
 
 from ..forces.cache import normalize_fields
+from ..forces.ownership import component_evaluators, distinct_evaluators
 
 from ..observers import (
     CallbackObserver,
@@ -200,12 +201,19 @@ class Simulation:
         if hasattr(self.ensemble, "validate_state"):
             self.ensemble.validate_state(self.state)
 
-        if hasattr(self.ensemble, "required_properties") and hasattr(
-            self.ensemble, "force_evaluator"
-        ):
-            self.ensemble.force_evaluator.validate_properties(
-                self.ensemble.required_properties
-            )
+        operators = getattr(self.ensemble, "op_list", ())
+        if operators:
+            for op, _ in operators:
+                properties = getattr(op, "required_properties", ())
+                evaluator = getattr(op, "force_evaluator", None)
+                if evaluator is None:
+                    evaluator = getattr(self.ensemble, "force_evaluator", None)
+                if properties and evaluator is not None:
+                    evaluator.validate_properties(properties)
+        else:
+            evaluator = getattr(self.ensemble, "force_evaluator", None)
+            if evaluator is not None:
+                evaluator.validate_properties(getattr(self.ensemble, "required_properties", ()))
 
         for constraint in conditions.constraints:
             constraint.apply(self.state, conditions)
@@ -283,13 +291,14 @@ class Simulation:
         if has_native_loop:
             native_fragments = [
                 "op_list native integration", "shared neighbors", "NEP candidate CSR",
-                plan.resident_execution.force_implementation, "commit",
+                plan.resident_execution.sampling_implementation, "commit",
             ]
             python_boundaries = ["public run/step", "observers and output events"]
             readback_boundaries = [
                 "neighbor validity/rebuild/allocation", "NEP allocation status",
             ]
-            readback_boundaries.extend(plan.resident_execution.binding.readback_boundaries)
+            if plan.resident_execution.binding.cv_size:
+                readback_boundaries.extend(["dynamic sampling pair count", "sampling output and commit validation"])
         else:
             native_fragments = list(plan.captured)
             hybrid = getattr(plan, "hybrid_execution", None)
@@ -340,29 +349,22 @@ class Simulation:
         / 调用 ensemble.step() 传播动力学，更新内部时间和步数计数器，
         并通知所有观察者。
         """
-        conditions = self._begin_step()
-        if self._execution_plan is not None:
-            self._execution_plan.execute(self.state, conditions, self.dt)
-        elif self.hooks:
-            self.ensemble.step(self.state, conditions, self.dt, hooks=self.hooks)
-        else:
-            self.ensemble.step(self.state, conditions, self.dt)
-        self._finish_step(conditions)
-
-    def _begin_step(self):
-        """Shared ordinary/group lifecycle before integrating one step."""
         if not self._initialized:
             self.initialize()
+
         conditions = self._resolve_conditions()
         if self._execution_plan is not None:
             from ._execution import custom_conditions
             if custom_conditions(self.context):
                 self._execution_plan.validate()
         self._call_hooks("before_step", self)
-        return conditions
+        if self._execution_plan is not None:
+            self._execution_plan.execute(self.state, conditions, self.dt)
+        elif self.hooks:
+            self.ensemble.step(self.state, conditions, self.dt, hooks=self.hooks)
+        else:
+            self.ensemble.step(self.state, conditions, self.dt)
 
-    def _finish_step(self, conditions):
-        """Commit the existing updater/hook/observer lifecycle exactly once."""
         self.time += self.dt
         self.step_count += 1
 
@@ -387,6 +389,13 @@ class Simulation:
                 observer(self)
                 self._execution_plan.validate()
 
+    def force_evaluators(self):
+        """All declared force routes owned by this simulation's components."""
+        owners = (*(op for op, _ in getattr(self.ensemble, "op_list", ())),
+                  self.ensemble, *self.hooks, *self.updaters)
+        return distinct_evaluators(evaluator for owner in owners
+                                   for evaluator in component_evaluators(owner))
+
     def invalidate_caches(self, fields=None):
         """Notify caches after external writes; None denotes unknown changes."""
         fields = normalize_fields(fields)
@@ -395,17 +404,7 @@ class Simulation:
         callback = getattr(self.ensemble, "on_state_modified", None)
         if callable(callback):
             callback(fields)
-        owners = [self.ensemble, *(op for op, _ in getattr(self.ensemble, "op_list", ()))]
-        for updater in self.updaters:
-            energy = getattr(getattr(updater, "sampler", None), "energy", None)
-            if energy is not None:
-                owners.append(energy)
-        seen = set()
-        for owner in owners:
-            evaluator = getattr(owner, "force_evaluator", None)
-            if evaluator is None or id(evaluator) in seen:
-                continue
-            seen.add(id(evaluator))
+        for evaluator in self.force_evaluators():
             invalidate = getattr(evaluator, "invalidate", None)
             if callable(invalidate):
                 invalidate(fields, state=self.state, context=self.conditions)
@@ -468,7 +467,3 @@ class Simulation:
             finalize_observers(self.observers)
         finally:
             self._call_hooks("on_finalize", self)
-
-
-_PARALLEL_ORIGINALS = {name: getattr(Simulation, name) for name in
-    ('initialize', '_begin_step', '_finish_step', '_step', 'step', 'run')}

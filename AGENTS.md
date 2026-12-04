@@ -1,23 +1,18 @@
 # Repository Instructions
 
-## Sampling and portable skills
+## Sampling branch and portable skills
 
-- Use `agents/skills/pydyn-sampling` for PyDyn execution, the pyGAS distribution's
-  `pygas-workflow` skill for model/export/analysis, and the GPUMD deployment skill
-  from GPU-Sampling for native GPUMD execution.
-- The `sampling` extra uses the installed pyGAS distribution. pyGAS owns the
-  scientific implementation, stateful runtime, PyDyn plugin, CLI, and resources.
-  The `pydyn.sampling` compatibility namespace resolves lazily to the same classes
-  and modules. Keep generic `base`, `tools` and `entrypoints` out of top-level imports.
+- Native sampling lives in `pydyn.bias`; use `agents/skills/pydyn-sampling`
+  for PyDyn execution and `agents/skills/pygas-workflow` for model/export/analysis
+  workflows. GPUMD deployment uses the bundled `gpumd-gpu-sampling-wsl` skill.
+- `tools/sync_pygas.py` imports committed pyGAS `main` blobs with a recorded
+  commit, source hashes and deterministic namespace relocation. Never copy its
+  dirty worktree as the upstream source. Review local adapter changes separately.
+- Keep generic upstream `base`, `tools` and `entrypoints` out of the global
+  import namespace. `import pydyn.bias` remains lightweight.
 - Dynamics hooks expose lifecycle/geometry events only; pyGAS owns histories.
   Evaluate candidates without committing, commit once after a completed step,
   before observers, and stop a failed hooked trajectory until fresh restoration.
-- Lockstep sampling registers exact-class physical bindings from
-  the `pygas.integrations.pydyn` plugin. Each replica routes to its own NEPBatch provider and attaches
-  its own bias hook and runtime. Validate the routes and ownership before a
-  force barrier. Keep the ordinary evaluator and hook lifecycle for each
-  replica. Exact current-geometry packets satisfy physical force reads after
-  batching. Save and restore each replica's paired checkpoint independently.
 - Bias force addition must not mutate borrowed physical force arrays. Use the
   provider invalidation API, including metadata bindings, and retain independent
   neighbor safety contracts, directly or through matching built-in checked views.
@@ -32,12 +27,32 @@
 - Sampling output finite checks may pack contiguous FP64 same-device plain CUDA tensors into at most 1 MiB, or batch scalar flags for other same-device plain CUDA tensors, but must validate every output again at commit, retain serial fallback and report the first invalid field. Virial permutation indices are reusable only within the same device/stream; never cache output validity or mutate borrowed physical/bias tensors.
 - Real sampling tests live under `tests/gpu_checks/sampling`; run with that
   directory as `--confcutdir` to avoid shared Torch mocks. The regular suite
-  invokes them in an isolated subprocess. Run pyGAS scientific regressions from
-  the pyGAS checkout using real Torch.
+  invokes them in an isolated subprocess. Imported upstream tests also require
+  real Torch and run separately under `pydyn/bias/upstream_tests`.
 
 - Grouped Torch/CuPy output handoff must retain separate DLPack-owned storage and the existing bias/force aliases and owned reordered virial. Only exact supported tensors on the current shared device use the grouped route. Establish a producer-to-consumer event dependency after all outputs are ready when streams differ; equal streams need none. Unsupported tensors keep generic conversion. Never replace capsules with unmanaged pointers or infer stream readiness from a step number.
 
+- Bias providers compose through `LinearCombinationForceModel` with ordinary
+  `ForceEvaluator` routing. Each registered bias is a trajectory-owned lifecycle
+  hook, with independent history and one commit per completed step. Invalidation
+  rehydrates the saved pre-deposition force packet without evaluating again.
+  Resident adapters require exact component identities and supported weights;
+  nonunit or multiple-bias arrangements retain checked execution.
+- Components declare evaluator ownership through the pure `force_evaluators()`
+  interface. Collect actual operator routes and declared owners by identity;
+  drivers must not inspect updater internals. Validate properties per operator
+  route and freeze ownership/routing in prepared signatures.
+- Optional component restart uses paired `state_dict(state, conditions)` and
+  `load_state_dict(payload, state, conditions)` methods. Preserve registered slot
+  aliases, independently owned nested values, complete chain/reference metadata
+  and the committed bias packet. Validate layout/clock before loading; lock after
+  partial failure. Never instantiate checkpoint-provided classes or serialize
+  execution plans. Component companions supplement atomic frames; complete biased
+  MD restart also verifies physical identity and composition routing/weights.
+
 ## Repository hygiene and documentation
+
+- Support Python 3.10 and later. Keep packaging metadata and installation guidance consistent with this minimum; use syntax and runtime APIs available on Python 3.10.
 
 - Keep only portable project skills in the repository; personal environment setup skills and machine-specific paths stay outside the project.
 
@@ -51,6 +66,12 @@
 
 - Benchmark reference switches must use plain callables that do not retain arguments; recording mocks can keep historical device arrays alive and distort memory/allocation timings.
 - Revision benchmarks must verify the imported package root. Restoring source files with older timestamps can leave incremental-build binaries stale; use a fresh build directory or force recompilation before recording source/library provenance. Reuse untracked compiled extensions across checkouts only after checking their corresponding sources match, and record library hashes. Measure combined gains directly; do not add percentages from separate optimization rounds. Report component gains separately from complete-step measurements; median shifts within between-run variation are not confirmed throughput improvements.
+
+- TI example windows record raw component energies, path direction and input/model
+  fingerprints. Analysis checks each sampled Hamiltonian and cadence before
+  integrating. Distinct window seeds and two quadratures do not establish
+  equilibration, independence or convergence. Real HotPP TI validation remains
+  isolated under tests/gpu_checks and uses external, untracked weights.
 
 - Real HotPP integration checks run as standalone scripts under
   `tests/gpu_checks/`: the shared pytest fixtures mock Torch. Compare identical
@@ -69,30 +90,20 @@
 
 ## Force cache invariants
 
-- NEPBatch owns one native engine for disconnected fixed-cell replicas. Keep
-  every directed image edge inside its replica, independent neighbor safety
-  checks and owned per-replica E/F/virial packets. Batch candidate ABI v1 uses
-  per-row cells and exact original built-in neighbor methods. Retain rebuild
-  bounds, producer lifetimes and fresh geometry checks. Overrides and older
-  libraries use checked offset graphs. ParallelSimulation reuses existing
-  NVE/NVT operators and the ordinary lifecycle. Require a distinct neighbor
-  service for each replica and lock the group after partial execution failure.
-  Report throughput from paired complete-step timings.
+- Candidate rows and images may persist until rebuild, while distances and exact geometry validity must be refreshed against current coordinates and cell. Native NEP applies its physical cutoffs to the whole candidate graph, including skin and larger shared requests. Preserve every image edge, row capacity and current-stream ownership.
 
-- Linear force composition owns weighted totals and unscaled component
-  snapshots. Copy borrowed child arrays before evaluating the next one.
-  Weight changes are atomic between completed steps, affect cache parameter
-  keys and invalidate wrapper and child results. Forward fresh calls,
-  invalidation and batch boundaries to every unique child.
+- Linear force composition owns scaled totals and unscaled component snapshots.
+  Copy each child's borrowed arrays before invoking the next. Weight updates are
+  atomic between completed steps and belong in cache parameter keys; coefficient
+  changes invalidate wrapper and child result packets. Invalidation, failures, fresh
+  calls and batch boundaries still reach all children. Extra component energy
+  is opt-in; unknown providers retain checked execution.
 
 - UFM pair parameters are immutable and explicit by unordered atomic-number
   pair. Include its optional energy shift in cache keys; shifting energy must
   not change force or virial. Preserve distinct image edges and full validation
   for unknown half-neighbor providers. Only exact built-in checked views may
   reuse current-geometry packet checks.
-
-- The legacy `CudaNeighborList` extension launches on CUDA's default stream. Bridge nondefault CuPy streams before coordinate search and after output conversion.
-- Candidate rows and images may persist until rebuild, while distances and exact geometry validity must be refreshed against current coordinates and cell. Native NEP applies its physical cutoffs to the whole candidate graph, including skin and larger shared requests. Preserve every image edge, row capacity and current-stream ownership.
 
 - Shared neighbors are explicit and trajectory-local. Collect component cutoffs
   before execution, build at max cutoff plus skin, and preserve full/half and
@@ -160,6 +171,10 @@
 
 ## Dynamics package boundaries
 
+- Defer automatic cyclic garbage collection while Python submits a CUDA graph
+  capture; old CUDA resource destructors must run outside capture. Restore
+  the caller's GC setting on success, begin/end errors and body failures.
+
 - Optional execution integrations register immutable exact-class adapters from
   their own package. Core provider/hook probes must not import optional packages.
   Freeze registrations in prepared signatures; unknown overrides retain checked
@@ -167,8 +182,9 @@
   consume acquired force packets once. Partial native/hybrid failures require
   fresh restoration; native counters advance only after commit validation.
 
+- Prepared execution is explicit and instance-local. Freeze operator structure and routing, but keep numeric arrays and thermodynamic targets live. Revalidate at public run/direct-step entry and after opaque callbacks; preserve request scopes, operation order, geometry notifications, failure locking and checkpoint restoration without plans. Trust built-in operators only against definition-time method identities; class and instance overrides must remain checked boundaries before subsequent work.
+- Plain provider eligibility must work without importing the optional sampling or Torch stack. Plain ensembles may omit force_evaluator; device eligibility and opaque-boundary invalidation must preserve this contract. Device routes are identity-deduplicated from op_list; the ensemble evaluator only supplements compatibility checks and invalidation. Hybrid nodes retain their own evaluators. Resident binding requires exactly one actual operator evaluator and reports missing/multiple routes before allocation; preserve these reasons in hybrid preparation reports. Freeze the optional compatibility route in prepared signatures. Native resident execution owns its buffers, warms up independent data, and reports resident, hybrid and fallback coverage separately. Unknown operators remain checked Python boundaries; graph submissions are not kernel counts or throughput evidence.
 
-- Prepared execution is explicit and instance-local. Freeze operator structure, routing, specialization and layouts; validate at public run/direct-step entry and after opaque callbacks. Runtime arrays and thermodynamic values stay live; never use a plan as evidence of geometry/cache validity. Preserve generic ensemble overrides, force request scopes, notification/commit order, and checkpoint restoration without plans. Preparation warmup must use independent scratch, never trial steps on a real trajectory.
 - Generated prepared call sequences bind only internally generated numeric names, never user source text. Preserve request context entry/exit, exception unwinding, opaque validation and callback order; empty requests need no context manager. Bound request-method changes invalidate plans. Keep a bounded interpreted fallback and frozen interpreter/fragment references in tooling. Precompute only static kernel arguments; retain current-array and returned-force checks before launch.
 - Prepared NPT momentum/position fusion is restricted to the exact built-in normal-only sequence and supported FP64 storage/providers/hooks. Preserve ordered arithmetic, original time coefficients, units, MTK correction, current stream and owned outputs. Fallback after obtaining a force packet must consume that packet without a second force evaluation. Compare generic, plan-only and fused complete steps independently; keep fusion-disable switches in tooling.
 
@@ -234,7 +250,7 @@
 
 - Native NPT operator programs are lowered by `dynamics/compiler/npt.py` from actual `op_list` order and coefficients, not ten fixed indices. Keep source-index reports, explicit force/geometry barriers, exact runtime geometry checks, original reduction order and per-substep kinetic recomputation. Unknown/overridden operators or configuration methods must not enter a native plan, including through the legacy fixed-pattern fallback. Only known immutable provider routes permit prepare-time request coalescing. Graph slots and chain time arrays follow the compiled list; preserve state publication, callback, failure and checkpoint ownership contracts. Validate extension operator-plan ABI and never replace a running program. Benchmark the general native plan against the same-card frozen specialized backend separately from Python dispatch gains.
 
-- Rejected optimization evidence is maintained in the developer manuals under negative optimization results. Do not restore staging thermostat graphs or native-plan momentum/position fusion without a changed premise and same-GPU paired throughput evidence. Native operator-plan ABI 5 retains one timestep per instruction and separate momentum/position nodes. The registered resident binding supplies optional model tensor names, shapes, virial order and profiling labels through `native_spec(state)`. Retain resident graphs and public compatibility contracts; historical null results for Python dispatch do not establish that shared arithmetic can be removed from the current resident backend.
+- Rejected optimization evidence is maintained in the developer manuals under negative optimization results. Do not restore staging thermostat graphs or native-plan momentum/position fusion without a changed premise and same-GPU paired throughput evidence. Native operator-plan ABI 4 uses one timestep per instruction and separate momentum/position nodes. Retain resident graphs and public compatibility contracts; historical null results for Python dispatch do not establish that shared arithmetic can be removed from the current resident backend.
 
 - GPU suites that launch real-Torch/example subprocesses need a CUDA compute mode that permits parent and child contexts on the same allocated GPU. Use scheduler job exclusivity with shared/default CUDA compute mode, not EXCLUSIVE_PROCESS; cudaErrorDevicesUnavailable from a child is an allocation failure, not a numerical regression.
 
@@ -253,3 +269,25 @@
 - Validate chain dimensions and storage before graph warmup/capture. Re-preparation refreshes canonical active DOF before freezing metadata; it must not silently reinitialize chain masses or history after a mask change.
 
 - Exact-class pointwise registrations are immutable state-only IR contracts; no inherited registration or arbitrary source compilation. Freeze registration identity and effect validity in prepared signatures. Opaque local operators terminate property lookahead and fully invalidate providers before/after invocation; validate/rebind before cursor acknowledgment, retain geometry notifications, and lock partial failures even without sampling hooks. Static graph submission counts must not be reported as kernel counts or throughput evidence.
+
+- Legacy registry compatibility adapters refresh live routes/capabilities/dependencies before cached or fresh requests; constructor-time dependency unions must not certify later provider routes. Prepared routing still remains frozen.
+
+- Legacy composition must preserve opaque physical cache-policy overrides. Error hooks execute at checked failure boundaries rather than native MD; preserve their overrides and freeze their method identities in prepared signatures.
+
+- Portable WSL helpers require caller-selected environments and derive site-packages from the active Python version. Vendor algorithm/user resources deterministically; keep machine-specific upstream validation archives out of the tree and retain pinned source links.
+
+- The TI example analyser requires at least two retained samples and two nonempty blocks in every window, and finite means and standard errors. Reject invalid statistics before reporting free energy; this minimum does not establish independence or convergence.
+
+- Fixed-nominal SIB fields use m=nominal_mu*vector even at nonunit midpoints.
+  SpinExtension copies must preserve independently owned vector/magnitude/inverse
+  arrays exactly and call subclass constructors with the original spins keyword.
+  Zero-moment markers keep geometry and zero directions. Eager SOC freezes a
+  private model copy while retaining fresh raw-moment gradients; request full
+  magnetic_forces and publish SPIN_TORQUES=nominal_mu*F_m once. Filter validated
+  full neighbor packets at the strict model cutoff using current FP64 geometry.
+  Preserve directed edge order and distinct images. Never reuse HOTPP derived
+  input dictionaries/graphs or substitute internal feature formulas. Legacy
+  TorchScript spin models use scoped unoptimized execution for every request
+  so earlier direction or geometry calls cannot drop later radial derivatives.
+  Real Torch spin-field tests run separately under tests/gpu_checks/spin_fields
+  to avoid Torch mocks.

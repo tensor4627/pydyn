@@ -23,11 +23,10 @@ from pydyn.constants import Constants
 from pydyn.context import SimulationContext
 from pydyn.dynamics import Simulation, VelocityVerlet
 from pydyn.forces.nep_force import NEPForceModel
-from pydyn.forces.evaluator import ForceEvaluator
+from pydyn.forces import ForceEvaluator, LinearCombinationForceModel
 from pydyn.neighbors.cuda_neighbor import CudaNeighborList
-from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator, save_checkpoint, load_checkpoint
-from pydyn.sampling.base.artifact import export_model_bundle, representative_inputs_from_atoms
-from pygas.resources import SKILLS_ROOT
+from pydyn.bias import SamplingConfig, PyGASForceModel, save_checkpoint, load_checkpoint
+from pydyn.bias.base.artifact import export_model_bundle, representative_inputs_from_atoms
 
 
 def main():
@@ -62,7 +61,8 @@ def main():
         state.p = cp.asarray(velocities * geometry.get_masses()[:, None])
         physical = NEPForceModel(args.model, library=args.library)
         bias = PyGASForceModel(artifact, cfg, CudaNeighborList(len(atoms), 64, 3.0))
-        evaluator = BiasedForceEvaluator(ForceEvaluator.from_model(physical), bias)
+        evaluator = ForceEvaluator.from_model(LinearCombinationForceModel(
+            {"physical": physical, "bias": bias}))
         sim = Simulation(state, SimulationContext(constraints=[]), 0.0001, [],
                          VelocityVerlet(evaluator), hooks=[bias])
         return sim, bias
@@ -70,13 +70,15 @@ def main():
     results = {"scope": __doc__, "torch": torch.__version__, "cases": [],
                "inputs_sha256": {str(p): hashlib.sha256(p.read_bytes()).hexdigest()
                                  for p in (args.model, args.library, args.gpumd)}}
+    source_root = Path(__file__).resolve().parents[3]
     for artifact in (bundle.torchscript, bundle.aoti):
         run = root / artifact.suffix[1:]
         run.mkdir()
         initial = atoms.copy()
         initial.arrays["vel"] = velocities / 1000.0
-        write(run / "model.xyz", initial, columns=["symbols", "positions", "vel"])
-        command = [sys.executable, str(SKILLS_ROOT / "pygas-check-gpumd-contract/scripts/write_gascfg.py"),
+        initial.arrays["mass"] = initial.get_masses()
+        write(run / "model.xyz", initial, columns=["symbols", "positions", "mass", "vel"])
+        command = [sys.executable, str(source_root / "agents/skills/pygas-check-gpumd-contract/scripts/write_gascfg.py"),
                    str(run / "model.xyz"), str(run / "GAScfg.yaml"), "--mode", "bias", "--model", str(artifact),
                    "--cv-size", "1", "--neighbor-rc", "3", "--max-neighbors", "64", "--max-cv-nums", "2",
                    "--cv-storage-interval", "100", "--cv-log-interval", "1"]
@@ -88,6 +90,10 @@ def main():
         frames = read(run / "dump.xyz", index=":")
         assert len(frames) == 8
         sim, bias = make(artifact)
+        sim.initialize()
+        expected_log = [[float(bias.runtime.current["bias"]),
+                         float(bias.runtime.current["cv_now"][0]),
+                         float(bias.runtime.current["forces"].norm(dim=1).mean())]]
         positions = []
         packet_errors = []
         for frame in frames:
@@ -97,10 +103,19 @@ def main():
             positions.append(float(np.max(np.abs(delta))))
             probe, probe_bias = make(artifact, frame)
             probe.initialize()
+            expected_log.append([float(probe_bias.runtime.current["bias"]),
+                                 float(probe_bias.runtime.current["cv_now"][0]),
+                                 float(probe_bias.runtime.current["forces"].norm(dim=1).mean())])
             packet = probe.ensemble.force_evaluator.compute(probe.state, probe.conditions)
             packet_errors.append([abs(float(packet["potential_energy"]) - frame.get_potential_energy()),
                 float(np.max(np.abs(cp.asnumpy(packet["forces"]) - frame.get_forces()))),
                 float(np.max(np.abs(cp.asnumpy(packet["virial"]) - np.asarray(frame.info["virial"]).reshape(3, 3))))])
+        # GPU-Sampling's legacy log writes six significant digits. Match
+        # explicit step-0 + eight final-geometry rows at that output precision.
+        logged = np.loadtxt(run / "GASCVlog.txt", ndmin=2)
+        assert logged.shape == (9, 3), logged.shape
+        log_errors = np.max(np.abs(logged - np.asarray(expected_log)), axis=0)
+        assert log_errors[0] < 5.1e-10 and log_errors[1] < 5.1e-6 and log_errors[2] < 5.1e-12, log_errors
         errors = np.max(packet_errors, axis=0)
         assert max(positions) < 1e-4, positions
         assert errors[0] / len(atoms) < 2e-5 and errors[1] < 3e-4 and errors[2] / len(atoms) < 3e-5, errors
@@ -113,7 +128,11 @@ def main():
         cp.testing.assert_array_equal(sim.state.p, resumed.state.p)
         row = {"artifact": str(artifact), "position_max_A": max(positions),
                "energy_max_eV": float(errors[0]), "force_max_eV_A": float(errors[1]),
-               "virial_max_eV": float(errors[2]), "restart": "exact"}
+               "virial_max_eV": float(errors[2]), "restart": "exact",
+               "cv_log_max_A": float(log_errors[1]), "bias_log_max_eV": float(log_errors[0]),
+               "mean_bias_force_log_max_eV_A": float(log_errors[2]),
+               "log_columns": ["bias_eV", "cv_A", "mean_bias_force_eV_A"],
+               "log_significant_digits": 6, "log_steps": list(range(9))}
         results["cases"].append(row)
         print(json.dumps(row), flush=True)
     results["status"] = "passed"

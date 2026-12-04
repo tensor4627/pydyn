@@ -147,3 +147,7 @@ dmypy.json
 # Notebook-local inputs and generated runs
 /examples/notebooks/inputs/
 /examples/notebooks/workspace/
+
+# Optional component checkpoint generations and published companions
+.pydyn-checkpoints/
+*.components.json

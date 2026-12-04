@@ -1,9 +1,5 @@
-"""Run the pyGAS workflow and analysis CLI from the legacy entry points."""
-from ._compat import load
+"""Legacy CLI entry point."""
+from pydyn.bias.entrypoints.cli import main
 
-
-def main():
-    return load("pygas.entrypoints.cli").main()
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+if __name__ == '__main__':
+    main()

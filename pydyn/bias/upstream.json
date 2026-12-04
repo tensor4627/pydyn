@@ -1,0 +1,676 @@
+{
+  "repository": "https://gitlab.com/tensor4627/pygas.git",
+  "ref": "123e43258f89f71d5b3eedc332b4f8be30ca5c2d",
+  "commit": "123e43258f89f71d5b3eedc332b4f8be30ca5c2d",
+  "relocation_version": 3,
+  "excluded": [
+    "generated caches",
+    "egg-info",
+    "source/gpumd binary",
+    "editor settings",
+    "uncommitted files",
+    "machine-specific developer validation archive"
+  ],
+  "files": [
+    {
+      "source": "GPU-MetaD_Manual_CN.md",
+      "destination": "pydyn/bias/upstream_docs/GPU-MetaD_Manual_CN.md",
+      "source_sha256": "1b8b1e4efb82feaf1c195a3241d0a1ce1ac243fb2e2520446c8bcd49d4ac3fef",
+      "imported_sha256": "1b8b1e4efb82feaf1c195a3241d0a1ce1ac243fb2e2520446c8bcd49d4ac3fef"
+    },
+    {
+      "source": "GPU-MetaD_Manual_EN.md",
+      "destination": "pydyn/bias/upstream_docs/GPU-MetaD_Manual_EN.md",
+      "source_sha256": "e9aa00979f624d799e53e1806fcdcb58ce283f269a160b22f2e22a7e9b311c5b",
+      "imported_sha256": "e9aa00979f624d799e53e1806fcdcb58ce283f269a160b22f2e22a7e9b311c5b"
+    },
+    {
+      "source": "README.md",
+      "destination": "pydyn/bias/upstream_docs/README.md",
+      "source_sha256": "a9109323bfed1448429e6c6c34e1a280e66cfc302979972d0bc67e1e79a44940",
+      "imported_sha256": "a6d9ecc432c8fc57442fd63a1cf70d8f710f456cde6cd10fb8715938e42b5c74"
+    },
+    {
+      "source": "agents/skills/pygas-analyze-trajectory/SKILL.md",
+      "destination": "agents/skills/pygas-analyze-trajectory/SKILL.md",
+      "source_sha256": "7eb69565619fa8c57a6d513a52840cc07ce832252e25e0a629e8ec3e762a78cd",
+      "imported_sha256": "7eb69565619fa8c57a6d513a52840cc07ce832252e25e0a629e8ec3e762a78cd"
+    },
+    {
+      "source": "agents/skills/pygas-analyze-trajectory/SKILL.md",
+      "destination": "pydyn/bias/agents/skills/pygas-analyze-trajectory/SKILL.md",
+      "source_sha256": "7eb69565619fa8c57a6d513a52840cc07ce832252e25e0a629e8ec3e762a78cd",
+      "imported_sha256": "7eb69565619fa8c57a6d513a52840cc07ce832252e25e0a629e8ec3e762a78cd"
+    },
+    {
+      "source": "agents/skills/pygas-analyze-trajectory/agents/openai.yaml",
+      "destination": "agents/skills/pygas-analyze-trajectory/agents/openai.yaml",
+      "source_sha256": "d39e3e6bf210b32ac146fa5ea7f3ed216e95b905791540e357bf233338220a89",
+      "imported_sha256": "d39e3e6bf210b32ac146fa5ea7f3ed216e95b905791540e357bf233338220a89"
+    },
+    {
+      "source": "agents/skills/pygas-analyze-trajectory/agents/openai.yaml",
+      "destination": "pydyn/bias/agents/skills/pygas-analyze-trajectory/agents/openai.yaml",
+      "source_sha256": "d39e3e6bf210b32ac146fa5ea7f3ed216e95b905791540e357bf233338220a89",
+      "imported_sha256": "d39e3e6bf210b32ac146fa5ea7f3ed216e95b905791540e357bf233338220a89"
+    },
+    {
+      "source": "agents/skills/pygas-analyze-trajectory/references/trajectory-contract.md",
+      "destination": "agents/skills/pygas-analyze-trajectory/references/trajectory-contract.md",
+      "source_sha256": "4de7a2f49dc74c6c863812ea857bd8d85274f09f026ce915adba40ab177ccdcd",
+      "imported_sha256": "4de7a2f49dc74c6c863812ea857bd8d85274f09f026ce915adba40ab177ccdcd"
+    },
+    {
+      "source": "agents/skills/pygas-analyze-trajectory/references/trajectory-contract.md",
+      "destination": "pydyn/bias/agents/skills/pygas-analyze-trajectory/references/trajectory-contract.md",
+      "source_sha256": "4de7a2f49dc74c6c863812ea857bd8d85274f09f026ce915adba40ab177ccdcd",
+      "imported_sha256": "4de7a2f49dc74c6c863812ea857bd8d85274f09f026ce915adba40ab177ccdcd"
+    },
+    {
+      "source": "agents/skills/pygas-analyze-trajectory/scripts/analyze_trajectory.py",
+      "destination": "agents/skills/pygas-analyze-trajectory/scripts/analyze_trajectory.py",
+      "source_sha256": "43827562cad97bde4cf04c085b2643842c9562a0575a4dab96c83159272fba61",
+      "imported_sha256": "9137ea531f20f17c9a41f6de5d8994ab4a8003860bf24408c8e8b619dc4b3267"
+    },
+    {
+      "source": "agents/skills/pygas-analyze-trajectory/scripts/analyze_trajectory.py",
+      "destination": "pydyn/bias/agents/skills/pygas-analyze-trajectory/scripts/analyze_trajectory.py",
+      "source_sha256": "43827562cad97bde4cf04c085b2643842c9562a0575a4dab96c83159272fba61",
+      "imported_sha256": "9137ea531f20f17c9a41f6de5d8994ab4a8003860bf24408c8e8b619dc4b3267"
+    },
+    {
+      "source": "agents/skills/pygas-build-bias-model/SKILL.md",
+      "destination": "agents/skills/pygas-build-bias-model/SKILL.md",
+      "source_sha256": "41132e9e28c3ff4323422f099b99e900e5f4f6cbea860845a9a7be80623a08cc",
+      "imported_sha256": "712200b909ae8cedf58f2a3a7b03b26e27163be8cd92a4ec30625e3be0e49a73"
+    },
+    {
+      "source": "agents/skills/pygas-build-bias-model/SKILL.md",
+      "destination": "pydyn/bias/agents/skills/pygas-build-bias-model/SKILL.md",
+      "source_sha256": "41132e9e28c3ff4323422f099b99e900e5f4f6cbea860845a9a7be80623a08cc",
+      "imported_sha256": "712200b909ae8cedf58f2a3a7b03b26e27163be8cd92a4ec30625e3be0e49a73"
+    },
+    {
+      "source": "agents/skills/pygas-build-bias-model/agents/openai.yaml",
+      "destination": "agents/skills/pygas-build-bias-model/agents/openai.yaml",
+      "source_sha256": "1b61db28866604a4b332dca09eca389ceba80c2a65edc09ac2b5477d4e5cca91",
+      "imported_sha256": "1b61db28866604a4b332dca09eca389ceba80c2a65edc09ac2b5477d4e5cca91"
+    },
+    {
+      "source": "agents/skills/pygas-build-bias-model/agents/openai.yaml",
+      "destination": "pydyn/bias/agents/skills/pygas-build-bias-model/agents/openai.yaml",
+      "source_sha256": "1b61db28866604a4b332dca09eca389ceba80c2a65edc09ac2b5477d4e5cca91",
+      "imported_sha256": "1b61db28866604a4b332dca09eca389ceba80c2a65edc09ac2b5477d4e5cca91"
+    },
+    {
+      "source": "agents/skills/pygas-build-bias-model/assets/build_umbrella_cn.py",
+      "destination": "agents/skills/pygas-build-bias-model/assets/build_umbrella_cn.py",
+      "source_sha256": "fa8a8ceaa647c01c093b8fe580b608d0b87fc6284e3fdd983c8073114edc97cb",
+      "imported_sha256": "7b70ff3a417a0a5773ff5cbd149da2b04a3373be6dcb764c7d6717cbb194ca7e"
+    },
+    {
+      "source": "agents/skills/pygas-build-bias-model/assets/build_umbrella_cn.py",
+      "destination": "pydyn/bias/agents/skills/pygas-build-bias-model/assets/build_umbrella_cn.py",
+      "source_sha256": "fa8a8ceaa647c01c093b8fe580b608d0b87fc6284e3fdd983c8073114edc97cb",
+      "imported_sha256": "7b70ff3a417a0a5773ff5cbd149da2b04a3373be6dcb764c7d6717cbb194ca7e"
+    },
+    {
+      "source": "agents/skills/pygas-build-bias-model/assets/build_wtmetad_cn.py",
+      "destination": "agents/skills/pygas-build-bias-model/assets/build_wtmetad_cn.py",
+      "source_sha256": "d947a0ad4600abb6169bb28d30e04bbbfc844ce2f68d674139d82679ed4b4721",
+      "imported_sha256": "0d9aa2b2bce3334eda2ce844e90ee0aeb40fab257328a2f8536a389a507b3433"
+    },
+    {
+      "source": "agents/skills/pygas-build-bias-model/assets/build_wtmetad_cn.py",
+      "destination": "pydyn/bias/agents/skills/pygas-build-bias-model/assets/build_wtmetad_cn.py",
+      "source_sha256": "d947a0ad4600abb6169bb28d30e04bbbfc844ce2f68d674139d82679ed4b4721",
+      "imported_sha256": "0d9aa2b2bce3334eda2ce844e90ee0aeb40fab257328a2f8536a389a507b3433"
+    },
+    {
+      "source": "agents/skills/pygas-build-bias-model/references/bias-model-contract.md",
+      "destination": "agents/skills/pygas-build-bias-model/references/bias-model-contract.md",
+      "source_sha256": "fa51ba5b260fcf94c1be73576593be2596b79df319ab33d3cc858f1264a3b77c",
+      "imported_sha256": "fa51ba5b260fcf94c1be73576593be2596b79df319ab33d3cc858f1264a3b77c"
+    },
+    {
+      "source": "agents/skills/pygas-build-bias-model/references/bias-model-contract.md",
+      "destination": "pydyn/bias/agents/skills/pygas-build-bias-model/references/bias-model-contract.md",
+      "source_sha256": "fa51ba5b260fcf94c1be73576593be2596b79df319ab33d3cc858f1264a3b77c",
+      "imported_sha256": "fa51ba5b260fcf94c1be73576593be2596b79df319ab33d3cc858f1264a3b77c"
+    },
+    {
+      "source": "agents/skills/pygas-build-cv-model/SKILL.md",
+      "destination": "agents/skills/pygas-build-cv-model/SKILL.md",
+      "source_sha256": "69cb6f566904557669685000a02e73d371a7b3184c90c11a5669a6ee4daddfec",
+      "imported_sha256": "69cb6f566904557669685000a02e73d371a7b3184c90c11a5669a6ee4daddfec"
+    },
+    {
+      "source": "agents/skills/pygas-build-cv-model/SKILL.md",
+      "destination": "pydyn/bias/agents/skills/pygas-build-cv-model/SKILL.md",
+      "source_sha256": "69cb6f566904557669685000a02e73d371a7b3184c90c11a5669a6ee4daddfec",
+      "imported_sha256": "69cb6f566904557669685000a02e73d371a7b3184c90c11a5669a6ee4daddfec"
+    },
+    {
+      "source": "agents/skills/pygas-build-cv-model/agents/openai.yaml",
+      "destination": "agents/skills/pygas-build-cv-model/agents/openai.yaml",
+      "source_sha256": "a149da1cd3ef0290e4a12b75b483d9b7efda49787edbfa9946c0c0aa42d8fa7f",
+      "imported_sha256": "a149da1cd3ef0290e4a12b75b483d9b7efda49787edbfa9946c0c0aa42d8fa7f"
+    },
+    {
+      "source": "agents/skills/pygas-build-cv-model/agents/openai.yaml",
+      "destination": "pydyn/bias/agents/skills/pygas-build-cv-model/agents/openai.yaml",
+      "source_sha256": "a149da1cd3ef0290e4a12b75b483d9b7efda49787edbfa9946c0c0aa42d8fa7f",
+      "imported_sha256": "a149da1cd3ef0290e4a12b75b483d9b7efda49787edbfa9946c0c0aa42d8fa7f"
+    },
+    {
+      "source": "agents/skills/pygas-build-cv-model/assets/build_cvonly_cn.py",
+      "destination": "agents/skills/pygas-build-cv-model/assets/build_cvonly_cn.py",
+      "source_sha256": "c97c36c479b02512a04199953c4ee2a70e3c1511016b2fe8e2b65c58e92eb1f2",
+      "imported_sha256": "d8b268b5deb5dcfd2e0ef42310ff1a004738c5b3708dc9f3506e45a5703d4045"
+    },
+    {
+      "source": "agents/skills/pygas-build-cv-model/assets/build_cvonly_cn.py",
+      "destination": "pydyn/bias/agents/skills/pygas-build-cv-model/assets/build_cvonly_cn.py",
+      "source_sha256": "c97c36c479b02512a04199953c4ee2a70e3c1511016b2fe8e2b65c58e92eb1f2",
+      "imported_sha256": "d8b268b5deb5dcfd2e0ef42310ff1a004738c5b3708dc9f3506e45a5703d4045"
+    },
+    {
+      "source": "agents/skills/pygas-build-cv-model/references/cvonly-contract.md",
+      "destination": "agents/skills/pygas-build-cv-model/references/cvonly-contract.md",
+      "source_sha256": "d221d4a8ad686d62cbb5d0c7b373066f31f11ac5a0a5fdd0c2b9ebb031fa8050",
+      "imported_sha256": "d221d4a8ad686d62cbb5d0c7b373066f31f11ac5a0a5fdd0c2b9ebb031fa8050"
+    },
+    {
+      "source": "agents/skills/pygas-build-cv-model/references/cvonly-contract.md",
+      "destination": "pydyn/bias/agents/skills/pygas-build-cv-model/references/cvonly-contract.md",
+      "source_sha256": "d221d4a8ad686d62cbb5d0c7b373066f31f11ac5a0a5fdd0c2b9ebb031fa8050",
+      "imported_sha256": "d221d4a8ad686d62cbb5d0c7b373066f31f11ac5a0a5fdd0c2b9ebb031fa8050"
+    },
+    {
+      "source": "agents/skills/pygas-build-monitor-model/SKILL.md",
+      "destination": "agents/skills/pygas-build-monitor-model/SKILL.md",
+      "source_sha256": "87e079b71f2938b7f54a0b5ea4676742ee2c46d0ca2cb295bd1461467623272c",
+      "imported_sha256": "87e079b71f2938b7f54a0b5ea4676742ee2c46d0ca2cb295bd1461467623272c"
+    },
+    {
+      "source": "agents/skills/pygas-build-monitor-model/SKILL.md",
+      "destination": "pydyn/bias/agents/skills/pygas-build-monitor-model/SKILL.md",
+      "source_sha256": "87e079b71f2938b7f54a0b5ea4676742ee2c46d0ca2cb295bd1461467623272c",
+      "imported_sha256": "87e079b71f2938b7f54a0b5ea4676742ee2c46d0ca2cb295bd1461467623272c"
+    },
+    {
+      "source": "agents/skills/pygas-build-monitor-model/agents/openai.yaml",
+      "destination": "agents/skills/pygas-build-monitor-model/agents/openai.yaml",
+      "source_sha256": "912129360dca27b6b72c216c67fd07438d69b8cae00c3c9967b87448cc91bd2d",
+      "imported_sha256": "912129360dca27b6b72c216c67fd07438d69b8cae00c3c9967b87448cc91bd2d"
+    },
+    {
+      "source": "agents/skills/pygas-build-monitor-model/agents/openai.yaml",
+      "destination": "pydyn/bias/agents/skills/pygas-build-monitor-model/agents/openai.yaml",
+      "source_sha256": "912129360dca27b6b72c216c67fd07438d69b8cae00c3c9967b87448cc91bd2d",
+      "imported_sha256": "912129360dca27b6b72c216c67fd07438d69b8cae00c3c9967b87448cc91bd2d"
+    },
+    {
+      "source": "agents/skills/pygas-build-monitor-model/assets/build_path_cn.py",
+      "destination": "agents/skills/pygas-build-monitor-model/assets/build_path_cn.py",
+      "source_sha256": "2dcef976a0a99615dc5b4adc8ffaf880a96bf850993b6872e4c5b4f9e3db3d45",
+      "imported_sha256": "b76061a2f29705bf766723bc81a8091fa43fc4a008f53aa0c3582b1ac8079657"
+    },
+    {
+      "source": "agents/skills/pygas-build-monitor-model/assets/build_path_cn.py",
+      "destination": "pydyn/bias/agents/skills/pygas-build-monitor-model/assets/build_path_cn.py",
+      "source_sha256": "2dcef976a0a99615dc5b4adc8ffaf880a96bf850993b6872e4c5b4f9e3db3d45",
+      "imported_sha256": "b76061a2f29705bf766723bc81a8091fa43fc4a008f53aa0c3582b1ac8079657"
+    },
+    {
+      "source": "agents/skills/pygas-build-monitor-model/references/monitor-contract.md",
+      "destination": "agents/skills/pygas-build-monitor-model/references/monitor-contract.md",
+      "source_sha256": "10f468f5a252f5689044d04bfc364174494b63fa9aba7b6a43e871c6ce2745b3",
+      "imported_sha256": "10f468f5a252f5689044d04bfc364174494b63fa9aba7b6a43e871c6ce2745b3"
+    },
+    {
+      "source": "agents/skills/pygas-build-monitor-model/references/monitor-contract.md",
+      "destination": "pydyn/bias/agents/skills/pygas-build-monitor-model/references/monitor-contract.md",
+      "source_sha256": "10f468f5a252f5689044d04bfc364174494b63fa9aba7b6a43e871c6ce2745b3",
+      "imported_sha256": "10f468f5a252f5689044d04bfc364174494b63fa9aba7b6a43e871c6ce2745b3"
+    },
+    {
+      "source": "agents/skills/pygas-check-gpumd-contract/SKILL.md",
+      "destination": "agents/skills/pygas-check-gpumd-contract/SKILL.md",
+      "source_sha256": "409ff79ec44668d97bc88f115bb8a0bb3f81280fa690608ed79cf97186960f37",
+      "imported_sha256": "409ff79ec44668d97bc88f115bb8a0bb3f81280fa690608ed79cf97186960f37"
+    },
+    {
+      "source": "agents/skills/pygas-check-gpumd-contract/SKILL.md",
+      "destination": "pydyn/bias/agents/skills/pygas-check-gpumd-contract/SKILL.md",
+      "source_sha256": "409ff79ec44668d97bc88f115bb8a0bb3f81280fa690608ed79cf97186960f37",
+      "imported_sha256": "409ff79ec44668d97bc88f115bb8a0bb3f81280fa690608ed79cf97186960f37"
+    },
+    {
+      "source": "agents/skills/pygas-check-gpumd-contract/agents/openai.yaml",
+      "destination": "agents/skills/pygas-check-gpumd-contract/agents/openai.yaml",
+      "source_sha256": "3f31f598f7ea5b137f8d630530d0703289dcbf626fcccdd701071f3420ea0193",
+      "imported_sha256": "3f31f598f7ea5b137f8d630530d0703289dcbf626fcccdd701071f3420ea0193"
+    },
+    {
+      "source": "agents/skills/pygas-check-gpumd-contract/agents/openai.yaml",
+      "destination": "pydyn/bias/agents/skills/pygas-check-gpumd-contract/agents/openai.yaml",
+      "source_sha256": "3f31f598f7ea5b137f8d630530d0703289dcbf626fcccdd701071f3420ea0193",
+      "imported_sha256": "3f31f598f7ea5b137f8d630530d0703289dcbf626fcccdd701071f3420ea0193"
+    },
+    {
+      "source": "agents/skills/pygas-check-gpumd-contract/references/gpumd-contract.md",
+      "destination": "agents/skills/pygas-check-gpumd-contract/references/gpumd-contract.md",
+      "source_sha256": "f5f62d404fd04abc08ec016a566f10893389d182c2bc4cfe34839785cada14cd",
+      "imported_sha256": "f5f62d404fd04abc08ec016a566f10893389d182c2bc4cfe34839785cada14cd"
+    },
+    {
+      "source": "agents/skills/pygas-check-gpumd-contract/references/gpumd-contract.md",
+      "destination": "pydyn/bias/agents/skills/pygas-check-gpumd-contract/references/gpumd-contract.md",
+      "source_sha256": "f5f62d404fd04abc08ec016a566f10893389d182c2bc4cfe34839785cada14cd",
+      "imported_sha256": "f5f62d404fd04abc08ec016a566f10893389d182c2bc4cfe34839785cada14cd"
+    },
+    {
+      "source": "agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py",
+      "destination": "agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py",
+      "source_sha256": "4cada07957d50387510a5d9bb82d7646b26d433b2bfdb9ac026b59265479718f",
+      "imported_sha256": "48469e97ade88ef39cb317bd8df9c0837e682855a61093a6f0ccd9e42dba0ff0"
+    },
+    {
+      "source": "agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py",
+      "destination": "pydyn/bias/agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py",
+      "source_sha256": "4cada07957d50387510a5d9bb82d7646b26d433b2bfdb9ac026b59265479718f",
+      "imported_sha256": "48469e97ade88ef39cb317bd8df9c0837e682855a61093a6f0ccd9e42dba0ff0"
+    },
+    {
+      "source": "agents/skills/pygas-check-gpumd-contract/scripts/write_gascfg.py",
+      "destination": "agents/skills/pygas-check-gpumd-contract/scripts/write_gascfg.py",
+      "source_sha256": "0b6d0002c13b20556ba989464e0635eb820cbf3fda21222defb06b2c4056bdb8",
+      "imported_sha256": "0b6d0002c13b20556ba989464e0635eb820cbf3fda21222defb06b2c4056bdb8"
+    },
+    {
+      "source": "agents/skills/pygas-check-gpumd-contract/scripts/write_gascfg.py",
+      "destination": "pydyn/bias/agents/skills/pygas-check-gpumd-contract/scripts/write_gascfg.py",
+      "source_sha256": "0b6d0002c13b20556ba989464e0635eb820cbf3fda21222defb06b2c4056bdb8",
+      "imported_sha256": "0b6d0002c13b20556ba989464e0635eb820cbf3fda21222defb06b2c4056bdb8"
+    },
+    {
+      "source": "agents/skills/pygas-manage-workspace/SKILL.md",
+      "destination": "agents/skills/pygas-manage-workspace/SKILL.md",
+      "source_sha256": "0a3e3443b8640f6650eb7fa848085e1576890b005b884e327b43732ebe4a61e5",
+      "imported_sha256": "2fea4af703ff3ca6a0f75503ff708d402a14819204731833baf5e71629d031ff"
+    },
+    {
+      "source": "agents/skills/pygas-manage-workspace/SKILL.md",
+      "destination": "pydyn/bias/agents/skills/pygas-manage-workspace/SKILL.md",
+      "source_sha256": "0a3e3443b8640f6650eb7fa848085e1576890b005b884e327b43732ebe4a61e5",
+      "imported_sha256": "2fea4af703ff3ca6a0f75503ff708d402a14819204731833baf5e71629d031ff"
+    },
+    {
+      "source": "agents/skills/pygas-manage-workspace/agents/openai.yaml",
+      "destination": "agents/skills/pygas-manage-workspace/agents/openai.yaml",
+      "source_sha256": "d1e0b8c436cd5802ab736654cb43aed27382dec8a1fe52cc7e54b4dc8b04a4b4",
+      "imported_sha256": "d1e0b8c436cd5802ab736654cb43aed27382dec8a1fe52cc7e54b4dc8b04a4b4"
+    },
+    {
+      "source": "agents/skills/pygas-manage-workspace/agents/openai.yaml",
+      "destination": "pydyn/bias/agents/skills/pygas-manage-workspace/agents/openai.yaml",
+      "source_sha256": "d1e0b8c436cd5802ab736654cb43aed27382dec8a1fe52cc7e54b4dc8b04a4b4",
+      "imported_sha256": "d1e0b8c436cd5802ab736654cb43aed27382dec8a1fe52cc7e54b4dc8b04a4b4"
+    },
+    {
+      "source": "agents/skills/pygas-manage-workspace/scripts/manage_workspace.py",
+      "destination": "agents/skills/pygas-manage-workspace/scripts/manage_workspace.py",
+      "source_sha256": "fbceafdc59f11ecae2abe44efcc3d9783c580df4fa9580e70a47fc53704db9e7",
+      "imported_sha256": "fbceafdc59f11ecae2abe44efcc3d9783c580df4fa9580e70a47fc53704db9e7"
+    },
+    {
+      "source": "agents/skills/pygas-manage-workspace/scripts/manage_workspace.py",
+      "destination": "pydyn/bias/agents/skills/pygas-manage-workspace/scripts/manage_workspace.py",
+      "source_sha256": "fbceafdc59f11ecae2abe44efcc3d9783c580df4fa9580e70a47fc53704db9e7",
+      "imported_sha256": "fbceafdc59f11ecae2abe44efcc3d9783c580df4fa9580e70a47fc53704db9e7"
+    },
+    {
+      "source": "agents/skills/pygas-opes/SKILL.md",
+      "destination": "agents/skills/pygas-opes/SKILL.md",
+      "source_sha256": "04df2ec0a50b5a2b8429d0fc9a456fa1628529766ea882eccbd54dec82b25ba9",
+      "imported_sha256": "bc008aa7437d9887531a8552ca19f8779b25a1a8419a70c950587035901672bc"
+    },
+    {
+      "source": "agents/skills/pygas-opes/SKILL.md",
+      "destination": "pydyn/bias/agents/skills/pygas-opes/SKILL.md",
+      "source_sha256": "04df2ec0a50b5a2b8429d0fc9a456fa1628529766ea882eccbd54dec82b25ba9",
+      "imported_sha256": "bc008aa7437d9887531a8552ca19f8779b25a1a8419a70c950587035901672bc"
+    },
+    {
+      "source": "agents/skills/pygas-opes/agents/openai.yaml",
+      "destination": "agents/skills/pygas-opes/agents/openai.yaml",
+      "source_sha256": "af63969f1fa55352e92e085bc0f7d05780a92121b0a1f5f0538faae3ba6da6d5",
+      "imported_sha256": "af63969f1fa55352e92e085bc0f7d05780a92121b0a1f5f0538faae3ba6da6d5"
+    },
+    {
+      "source": "agents/skills/pygas-opes/agents/openai.yaml",
+      "destination": "pydyn/bias/agents/skills/pygas-opes/agents/openai.yaml",
+      "source_sha256": "af63969f1fa55352e92e085bc0f7d05780a92121b0a1f5f0538faae3ba6da6d5",
+      "imported_sha256": "af63969f1fa55352e92e085bc0f7d05780a92121b0a1f5f0538faae3ba6da6d5"
+    },
+    {
+      "source": "agents/skills/pygas-opes/assets/build_alanine_phi_psi_opes.py",
+      "destination": "agents/skills/pygas-opes/assets/build_alanine_phi_psi_opes.py",
+      "source_sha256": "78fa76d2dbb46ff5a3d7093c3f735c79ec1378c9eb891d026a7cc130ecd3d58e",
+      "imported_sha256": "cc6d549e167ed7ee1e29fcb4b4932f6ecc6a58e410c072edce5f59086f931755"
+    },
+    {
+      "source": "agents/skills/pygas-opes/assets/build_alanine_phi_psi_opes.py",
+      "destination": "pydyn/bias/agents/skills/pygas-opes/assets/build_alanine_phi_psi_opes.py",
+      "source_sha256": "78fa76d2dbb46ff5a3d7093c3f735c79ec1378c9eb891d026a7cc130ecd3d58e",
+      "imported_sha256": "cc6d549e167ed7ee1e29fcb4b4932f6ecc6a58e410c072edce5f59086f931755"
+    },
+    {
+      "source": "agents/skills/pygas-opes/references/opes-contract.md",
+      "destination": "agents/skills/pygas-opes/references/opes-contract.md",
+      "source_sha256": "71d198a5e96a8951676f1bf9d6cc3f8301e59e5adadae19a614ad37d87f750a0",
+      "imported_sha256": "71d198a5e96a8951676f1bf9d6cc3f8301e59e5adadae19a614ad37d87f750a0"
+    },
+    {
+      "source": "agents/skills/pygas-opes/references/opes-contract.md",
+      "destination": "pydyn/bias/agents/skills/pygas-opes/references/opes-contract.md",
+      "source_sha256": "71d198a5e96a8951676f1bf9d6cc3f8301e59e5adadae19a614ad37d87f750a0",
+      "imported_sha256": "71d198a5e96a8951676f1bf9d6cc3f8301e59e5adadae19a614ad37d87f750a0"
+    },
+    {
+      "source": "agents/skills/pygas-opes/references/plumed-validation.md",
+      "destination": "agents/skills/pygas-opes/references/plumed-validation.md",
+      "source_sha256": "5f8787e5f4560eea45b0bbfbcf887e253a8a0b5176fc2177265c84fb592a4d2d",
+      "imported_sha256": "5f8787e5f4560eea45b0bbfbcf887e253a8a0b5176fc2177265c84fb592a4d2d"
+    },
+    {
+      "source": "agents/skills/pygas-opes/references/plumed-validation.md",
+      "destination": "pydyn/bias/agents/skills/pygas-opes/references/plumed-validation.md",
+      "source_sha256": "5f8787e5f4560eea45b0bbfbcf887e253a8a0b5176fc2177265c84fb592a4d2d",
+      "imported_sha256": "5f8787e5f4560eea45b0bbfbcf887e253a8a0b5176fc2177265c84fb592a4d2d"
+    },
+    {
+      "source": "agents/skills/pygas-opes/scripts/compare_opes_fes.py",
+      "destination": "agents/skills/pygas-opes/scripts/compare_opes_fes.py",
+      "source_sha256": "3a9488a51fc5a3544598660354b84c4ea80bdcbe8ea7b6193f3d41b24b1394fe",
+      "imported_sha256": "cc117de1ea0e763fea085a521d922bbe2db75a20b5b842c308153d3500a8171b"
+    },
+    {
+      "source": "agents/skills/pygas-opes/scripts/compare_opes_fes.py",
+      "destination": "pydyn/bias/agents/skills/pygas-opes/scripts/compare_opes_fes.py",
+      "source_sha256": "3a9488a51fc5a3544598660354b84c4ea80bdcbe8ea7b6193f3d41b24b1394fe",
+      "imported_sha256": "cc117de1ea0e763fea085a521d922bbe2db75a20b5b842c308153d3500a8171b"
+    },
+    {
+      "source": "agents/skills/pygas-reweight-metad/SKILL.md",
+      "destination": "agents/skills/pygas-reweight-metad/SKILL.md",
+      "source_sha256": "1e6dcedb9bc7232d39703d9a9901367d1036e5efe2822e790b96ccaedeb2c892",
+      "imported_sha256": "fd71d2ebf7fa9c1865a731e7d343c789daf7045a62dc776c2fb8c84469da075b"
+    },
+    {
+      "source": "agents/skills/pygas-reweight-metad/SKILL.md",
+      "destination": "pydyn/bias/agents/skills/pygas-reweight-metad/SKILL.md",
+      "source_sha256": "1e6dcedb9bc7232d39703d9a9901367d1036e5efe2822e790b96ccaedeb2c892",
+      "imported_sha256": "fd71d2ebf7fa9c1865a731e7d343c789daf7045a62dc776c2fb8c84469da075b"
+    },
+    {
+      "source": "agents/skills/pygas-reweight-metad/agents/openai.yaml",
+      "destination": "agents/skills/pygas-reweight-metad/agents/openai.yaml",
+      "source_sha256": "c2115d7a1099536dccbe465db83d858d582f05db5c4642de7e7cb17353d4c155",
+      "imported_sha256": "c2115d7a1099536dccbe465db83d858d582f05db5c4642de7e7cb17353d4c155"
+    },
+    {
+      "source": "agents/skills/pygas-reweight-metad/agents/openai.yaml",
+      "destination": "pydyn/bias/agents/skills/pygas-reweight-metad/agents/openai.yaml",
+      "source_sha256": "c2115d7a1099536dccbe465db83d858d582f05db5c4642de7e7cb17353d4c155",
+      "imported_sha256": "c2115d7a1099536dccbe465db83d858d582f05db5c4642de7e7cb17353d4c155"
+    },
+    {
+      "source": "agents/skills/pygas-reweight-metad/references/reweighting-contract.md",
+      "destination": "agents/skills/pygas-reweight-metad/references/reweighting-contract.md",
+      "source_sha256": "b05470002576706457d450a7839af4180dfe52a31fe3b9910683a238941fa3a5",
+      "imported_sha256": "fcb9b56a581b9a9dbfc9f0962331ebc03be21b3c1c3cdb01ad8789dec302d2ee"
+    },
+    {
+      "source": "agents/skills/pygas-reweight-metad/references/reweighting-contract.md",
+      "destination": "pydyn/bias/agents/skills/pygas-reweight-metad/references/reweighting-contract.md",
+      "source_sha256": "b05470002576706457d450a7839af4180dfe52a31fe3b9910683a238941fa3a5",
+      "imported_sha256": "fcb9b56a581b9a9dbfc9f0962331ebc03be21b3c1c3cdb01ad8789dec302d2ee"
+    },
+    {
+      "source": "agents/skills/pygas-reweight-metad/scripts/analyze_cvlog_convergence.py",
+      "destination": "agents/skills/pygas-reweight-metad/scripts/analyze_cvlog_convergence.py",
+      "source_sha256": "d5616cd422693ceda4a4465d4b10f2a2a324d2c21fded71b1350e0729dc2c158",
+      "imported_sha256": "dcf347cbc05915861013e8968291b445542d140c50a16764d50f907cc7d97ee1"
+    },
+    {
+      "source": "agents/skills/pygas-reweight-metad/scripts/analyze_cvlog_convergence.py",
+      "destination": "pydyn/bias/agents/skills/pygas-reweight-metad/scripts/analyze_cvlog_convergence.py",
+      "source_sha256": "d5616cd422693ceda4a4465d4b10f2a2a324d2c21fded71b1350e0729dc2c158",
+      "imported_sha256": "dcf347cbc05915861013e8968291b445542d140c50a16764d50f907cc7d97ee1"
+    },
+    {
+      "source": "agents/skills/pygas-workflow/SKILL.md",
+      "destination": "agents/skills/pygas-workflow/SKILL.md",
+      "source_sha256": "ecc871b0be8660a7035e4b917f4e00bd089b4c98914544f2f80737300f1aa61a",
+      "imported_sha256": "9512b85ddb73027f07b1cae2d467dd8cd8e6a67b12b6353d4346cb7b6b745b73"
+    },
+    {
+      "source": "agents/skills/pygas-workflow/SKILL.md",
+      "destination": "pydyn/bias/agents/skills/pygas-workflow/SKILL.md",
+      "source_sha256": "ecc871b0be8660a7035e4b917f4e00bd089b4c98914544f2f80737300f1aa61a",
+      "imported_sha256": "9512b85ddb73027f07b1cae2d467dd8cd8e6a67b12b6353d4346cb7b6b745b73"
+    },
+    {
+      "source": "agents/skills/pygas-workflow/agents/openai.yaml",
+      "destination": "agents/skills/pygas-workflow/agents/openai.yaml",
+      "source_sha256": "83c88eda329c47febb04891956b4cb4f1cc94be492dd5bbc2fda449c8a91c913",
+      "imported_sha256": "83c88eda329c47febb04891956b4cb4f1cc94be492dd5bbc2fda449c8a91c913"
+    },
+    {
+      "source": "agents/skills/pygas-workflow/agents/openai.yaml",
+      "destination": "pydyn/bias/agents/skills/pygas-workflow/agents/openai.yaml",
+      "source_sha256": "83c88eda329c47febb04891956b4cb4f1cc94be492dd5bbc2fda449c8a91c913",
+      "imported_sha256": "83c88eda329c47febb04891956b4cb4f1cc94be492dd5bbc2fda449c8a91c913"
+    },
+    {
+      "source": "agents/skills/pygas-workflow/references/workflow-map.md",
+      "destination": "agents/skills/pygas-workflow/references/workflow-map.md",
+      "source_sha256": "290b6b4f9a5aa160b51c96ee9bcd7d2c29ef2c0680565f0fa8ce8740628368f9",
+      "imported_sha256": "290b6b4f9a5aa160b51c96ee9bcd7d2c29ef2c0680565f0fa8ce8740628368f9"
+    },
+    {
+      "source": "agents/skills/pygas-workflow/references/workflow-map.md",
+      "destination": "pydyn/bias/agents/skills/pygas-workflow/references/workflow-map.md",
+      "source_sha256": "290b6b4f9a5aa160b51c96ee9bcd7d2c29ef2c0680565f0fa8ce8740628368f9",
+      "imported_sha256": "290b6b4f9a5aa160b51c96ee9bcd7d2c29ef2c0680565f0fa8ce8740628368f9"
+    },
+    {
+      "source": "base/__init__.py",
+      "destination": "pydyn/bias/base/__init__.py",
+      "source_sha256": "b4f300320208bb85da9868ff80f63eb3f109917740b767e0b3006e199b3ba038",
+      "imported_sha256": "b5dd314d66d43238d9233ed80b011096457cb253a9cb45d7890b4282b5cea959"
+    },
+    {
+      "source": "base/analysis.py",
+      "destination": "pydyn/bias/base/analysis.py",
+      "source_sha256": "6f96c0be6a023147a87a091544ceb550ade776d2a3f18d18baa62c909615483b",
+      "imported_sha256": "88a0ee29224ec219a65ab113f152d24eb1ec254c0080f32d73d24bfef3fdc637"
+    },
+    {
+      "source": "base/artifact.py",
+      "destination": "pydyn/bias/base/artifact.py",
+      "source_sha256": "13853907674aace4e240ac7a844d4576b51287b0e2e34dd6d4e343794bd446df",
+      "imported_sha256": "3e4fb161c709dd019d45a6531089f266d1a54991b6d8efff5c8dcb8cbcf48049"
+    },
+    {
+      "source": "base/bias.py",
+      "destination": "pydyn/bias/base/bias.py",
+      "source_sha256": "100b10512e4966c9a9d14924a696c77b9c747be5bb227d891e56307e488e14a4",
+      "imported_sha256": "100b10512e4966c9a9d14924a696c77b9c747be5bb227d891e56307e488e14a4"
+    },
+    {
+      "source": "base/colvar.py",
+      "destination": "pydyn/bias/base/colvar.py",
+      "source_sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+      "imported_sha256": "632bf442afdd5e63567604e83d40a1b1161ccfaedd48c639612ac7134734b149"
+    },
+    {
+      "source": "base/combine.py",
+      "destination": "pydyn/bias/base/combine.py",
+      "source_sha256": "bbc30b78685c61c796e2a5874d445c582dd9b73366eb7e2a083eed1dc1f1101b",
+      "imported_sha256": "6dc42c3a930428d50c9e49776547c7349f463838a984097d54e0bea1cce49f9d"
+    },
+    {
+      "source": "base/linalg.py",
+      "destination": "pydyn/bias/base/linalg.py",
+      "source_sha256": "103126cc960a84c860aaf3fb07367c4bb66cd3ee1b789d983e87f7a0ba2ba428",
+      "imported_sha256": "103126cc960a84c860aaf3fb07367c4bb66cd3ee1b789d983e87f7a0ba2ba428"
+    },
+    {
+      "source": "base/modify.py",
+      "destination": "pydyn/bias/base/modify.py",
+      "source_sha256": "a2317f53a73e5a9353ef7a34164942111230013a1fe796c30e274f3a882595ab",
+      "imported_sha256": "2e9e1b76ecadac54d73161756a02484cc553d1f90d9d046e769141d39843be47"
+    },
+    {
+      "source": "base/neighbor.py",
+      "destination": "pydyn/bias/base/neighbor.py",
+      "source_sha256": "32768b1cd3a672eb70d6e7dc0ec9042459bf81bb13fa2cf0b16778a4210d41e0",
+      "imported_sha256": "fd7d00416af9ca6f26d81223fe6229a044b70c14ca1a7c92ea8b98053fb99d38"
+    },
+    {
+      "source": "base/opes.py",
+      "destination": "pydyn/bias/base/opes.py",
+      "source_sha256": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+      "imported_sha256": "1e35e894d643e45bafa0d087d774d6dda1c8bb1d2eb393b7a04961e9cd8eadac"
+    },
+    {
+      "source": "base/opes_analysis.py",
+      "destination": "pydyn/bias/base/opes_analysis.py",
+      "source_sha256": "1daea0b9b5062dccb36e2150b26a503fe1c014be4d7101e036a80362a06bade3",
+      "imported_sha256": "1daea0b9b5062dccb36e2150b26a503fe1c014be4d7101e036a80362a06bade3"
+    },
+    {
+      "source": "base/switch.py",
+      "destination": "pydyn/bias/base/switch.py",
+      "source_sha256": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d",
+      "imported_sha256": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d"
+    },
+    {
+      "source": "base/utils.py",
+      "destination": "pydyn/bias/base/utils.py",
+      "source_sha256": "5d9953c595ecf0f1b2cf16917dc0e9c84db406d6c0bbfedeadb8c1171cadc815",
+      "imported_sha256": "5d9953c595ecf0f1b2cf16917dc0e9c84db406d6c0bbfedeadb8c1171cadc815"
+    },
+    {
+      "source": "entrypoints/__init__.py",
+      "destination": "pydyn/bias/entrypoints/__init__.py",
+      "source_sha256": "ea87240844711b2a891ebf75fa9bf1ffe1b2ea3d75837055e9882959e4db584f",
+      "imported_sha256": "ea87240844711b2a891ebf75fa9bf1ffe1b2ea3d75837055e9882959e4db584f"
+    },
+    {
+      "source": "entrypoints/cli.py",
+      "destination": "pydyn/bias/entrypoints/cli.py",
+      "source_sha256": "d249e7aff7a91199be37ba5f6499537440c98e7b9fcd0a18c2390def96a1807b",
+      "imported_sha256": "cd3d3f41c39fabcc4d5e0d2763e217b478616873f7e2012bc4a7ecfe07d79238"
+    },
+    {
+      "source": "manual/pyGAS_User_Guide_CN.md",
+      "destination": "pydyn/bias/upstream_docs/manual/pyGAS_User_Guide_CN.md",
+      "source_sha256": "d8bb41f97c3ac6c74e9af3fc07e5ec7dc84c9f532b23daefbac675717b7cc25c",
+      "imported_sha256": "2088db06d28e0d32c3166c45108ce4a8b41ceb455e560c15ae4c5b09bb12db5a"
+    },
+    {
+      "source": "manual/pyGAS_User_Guide_EN.md",
+      "destination": "pydyn/bias/upstream_docs/manual/pyGAS_User_Guide_EN.md",
+      "source_sha256": "e5574e21943b0fb706997e721f2a4c649e0613f26eaa430009dc8ea650410b5a",
+      "imported_sha256": "6be490b68a6398c4436f88acce7b59748ecc5bacebf84541a51a3f8f474f76fa"
+    },
+    {
+      "source": "tests/__init__.py",
+      "destination": "pydyn/bias/upstream_tests/__init__.py",
+      "source_sha256": "37b38ad6841867e2f46b36e865931de84f26b96259a4901ee908ed2ab1f98f22",
+      "imported_sha256": "37b38ad6841867e2f46b36e865931de84f26b96259a4901ee908ed2ab1f98f22"
+    },
+    {
+      "source": "tests/opes_models.py",
+      "destination": "pydyn/bias/upstream_tests/opes_models.py",
+      "source_sha256": "5c9d630e20c360e1c6805c5ff4efc5838fde3404fcb459332934bb9e6ad3459b",
+      "imported_sha256": "43aee16418dae7032b201943612ec9fe11f1cdc36a5497ecc4bd35e9e6ea23bb"
+    },
+    {
+      "source": "tests/test_artifact.py",
+      "destination": "pydyn/bias/upstream_tests/test_artifact.py",
+      "source_sha256": "1c6f242df5edf83a8980b30e46e13bbdb9be5118421b20706fffc2d4c2fe7b2b",
+      "imported_sha256": "d96b693efde3298eb8bf697143ffe2234024d819671cf6bd43dbfcaf2cac35ff"
+    },
+    {
+      "source": "tests/test_export_opes.py",
+      "destination": "pydyn/bias/upstream_tests/test_export_opes.py",
+      "source_sha256": "b930997094bd211568e5d2510d55a6a754e8dab8bf03edfdc60f62e547de2c53",
+      "imported_sha256": "acf816c961df6dcf57747026508ac4a5d7f419b2be5f07ec03837b08afc3115c"
+    },
+    {
+      "source": "tests/test_graph_workflow.py",
+      "destination": "pydyn/bias/upstream_tests/test_graph_workflow.py",
+      "source_sha256": "fa621a3129de9f3084d11b3429833f91641dc76c75be610396794d62e347a658",
+      "imported_sha256": "97d8d4951e8d0dfe5e27c712f7744978980ebdda50a410d5e48293baa05d1179"
+    },
+    {
+      "source": "tests/test_opes.py",
+      "destination": "pydyn/bias/upstream_tests/test_opes.py",
+      "source_sha256": "96efe51c79ff1dc96c68d936393d717367b371e52b076da3d76611caf64df000",
+      "imported_sha256": "b35974631f5b4f2072ee721052870d7d5d63a405647e86a8c0dfc35a857696fb"
+    },
+    {
+      "source": "tests/test_opes_analysis.py",
+      "destination": "pydyn/bias/upstream_tests/test_opes_analysis.py",
+      "source_sha256": "207f7bb89c391e29c8b67af26c8fbcddfdbdc3ef130b0fffef5fa54bf54e3079",
+      "imported_sha256": "a43b43e514c89b07ab93ce17b94dc3274fae92bec5b83b372a73723b4d511493"
+    },
+    {
+      "source": "tests/test_skill_workflows.py",
+      "destination": "pydyn/bias/upstream_tests/test_skill_workflows.py",
+      "source_sha256": "13364715922123188c79436a8a26376a44f71b8a06bb557f3425f0d457190625",
+      "imported_sha256": "6576ab4fb8f6ddd63f12dfdda5c4798036ed3890a63b8836b98df9c2fa844426"
+    },
+    {
+      "source": "tools/cv_bias_gui/graph.html",
+      "destination": "pydyn/bias/tools/cv_bias_gui/graph.html",
+      "source_sha256": "c053042e7be91a4ac013d55fb9137964cd98c3d8674a7f3055896d1b00609b64",
+      "imported_sha256": "c053042e7be91a4ac013d55fb9137964cd98c3d8674a7f3055896d1b00609b64"
+    },
+    {
+      "source": "tools/cv_bias_gui/index.html",
+      "destination": "pydyn/bias/tools/cv_bias_gui/index.html",
+      "source_sha256": "30e3e129ef6e273707ed990bdbf39d2c075cb46d1518eaa3fb5fe1e70ee02d94",
+      "imported_sha256": "30e3e129ef6e273707ed990bdbf39d2c075cb46d1518eaa3fb5fe1e70ee02d94"
+    },
+    {
+      "source": "tools/cv_bias_gui_server.py",
+      "destination": "pydyn/bias/tools/cv_bias_gui_server.py",
+      "source_sha256": "32ee9cf7c4d4f1bdfe5db42a8312bd723a35a5c5ca13c530671c3dc4a609fcae",
+      "imported_sha256": "0d179c11eb3896fb4b891b5b3e3bc7823efd8b50d54e3d9d9141a1c04c8560d8"
+    },
+    {
+      "source": "tools/generated_build_pt.py",
+      "destination": "pydyn/bias/tools/generated_build_pt.py",
+      "source_sha256": "1d6bed84312a4b799ceee2a40d2dce4b6d397ccc1f84a538eced0a5d32781158",
+      "imported_sha256": "0cae093df920de6731179acdb232160a9b280e30906ed230cf68d16b49515e3b"
+    },
+    {
+      "source": "tools/graph_workflow.py",
+      "destination": "pydyn/bias/tools/graph_workflow.py",
+      "source_sha256": "023f4e1a4427fe812e7e646fc191798c5c90f14d5b4f9c4679ac7ff4a3497b6d",
+      "imported_sha256": "b099c6417b685531a33adad5c7bea949a6cda8dcb0fbd42228d08dc5bc15e0c5"
+    },
+    {
+      "source": "tools/yaml_to_build.py",
+      "destination": "pydyn/bias/tools/yaml_to_build.py",
+      "source_sha256": "9e7b3d6c96b604c84cc14cb0daaa5304ae9c03bc97fdf52272d7f8db98a2fe9a",
+      "imported_sha256": "c3d4ba7b055378d627715cd9256ce209cab8abc9e3c1d6ceb8ed60192009d384"
+    }
+  ]
+}

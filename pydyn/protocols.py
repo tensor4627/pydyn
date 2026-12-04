@@ -158,3 +158,21 @@ class OptimizerLike(Protocol):
     def update(self, x: Any, forces: Any) -> Any:
         """Return updated DOF values from current values and forces."""
         ...
+
+
+class ForceEvaluatorOwner(Protocol):
+    """Optional explicit ownership shared by operators, hooks and updaters."""
+
+    def force_evaluators(self) -> Iterable[ForceEvaluatorLike]:
+        """Pure ownership query; an empty iterable means no owned evaluator."""
+        ...
+
+
+class StatefulComponent(Protocol):
+    """Optional owned restart payload shared by updaters/operators/extensions."""
+
+    def state_dict(self, state: Any, conditions: Any) -> Dict[str, Any]:
+        ...
+
+    def load_state_dict(self, payload: Dict[str, Any], state: Any, conditions: Any) -> None:
+        ...

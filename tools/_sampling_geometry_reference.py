@@ -12,7 +12,7 @@ def separate_geometry_guard(self, state):
 
 @contextmanager
 def geometry_path(name):
-    from pydyn.sampling import PyGASForceModel
+    from pydyn.bias import PyGASForceModel
     original = PyGASForceModel._assert_geometry
     if name not in ('fused', 'separate'):
         raise ValueError(name)

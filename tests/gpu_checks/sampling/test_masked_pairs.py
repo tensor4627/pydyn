@@ -2,9 +2,9 @@ import io
 import cupy as cp
 import pytest
 import torch
-from pydyn.sampling.masked import MaskedMeanDistanceUmbrella
+from pydyn.bias.masked import MaskedMeanDistanceUmbrella
 from examples.nep_sampling import MeanDistanceUmbrella
-from pydyn.sampling.runtime import BiasRuntime, SamplingConfig
+from pydyn.bias.runtime import BiasRuntime, SamplingConfig
 
 
 @pytest.mark.parametrize('edges',[0,2,6])

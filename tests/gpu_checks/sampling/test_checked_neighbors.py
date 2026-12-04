@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from pydyn.neighbors import SharedNeighborList
-from pydyn.sampling import save_checkpoint, load_checkpoint
+from pydyn.bias import save_checkpoint, load_checkpoint
 from .engine import make_sim, ENSEMBLES, PHYSICAL_ID
 from .models import MODES, fixture_config
 from .test_native import model_for

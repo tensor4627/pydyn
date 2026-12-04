@@ -2,8 +2,10 @@
 import ctypes as ct
 from types import SimpleNamespace
 import cupy as cp
+from ._capture_guard import capture_guard
 import numpy as np
 from ..constants import Constants
+from ._evaluator_routes import resident_evaluator
 
 
 class CapturedSegment:
@@ -16,16 +18,8 @@ class CapturedSegment:
             stream.wait_event(ready)
             warm()
             stream.synchronize()
-            self.graph.begin()
-            try:
+            with capture_guard(self.graph):
                 self.keep = capture()
-            except BaseException:
-                try:
-                    self.graph.end()
-                except Exception:
-                    pass
-                raise
-            self.graph.end()
 
     def __del__(self):
         graph = getattr(self, 'graph', None)
@@ -58,6 +52,9 @@ def stress_schedules(sim):
 
 
 def native_support(sim, instructions=None):
+    evaluator, reason = resident_evaluator(sim.ensemble)
+    if reason:
+        return reason
     from ._atomic_nodes import thermal_methods_supported
     if not thermal_methods_supported(sim):
         return "Custom temperature/DOF semantics retain Python execution"
@@ -75,9 +72,7 @@ def native_support(sim, instructions=None):
         return 'Overridden context/stress resolution retains Python execution'
     # Plain providers must not import the optional sampling/Torch stack merely
     # to discover that the native NEP adapter does not apply.
-    from ..forces.evaluator import ForceEvaluator
     from ..forces.nep_force import NEPForceModel
-    evaluator = sim.ensemble.force_evaluator
     binding = resident_binding(evaluator)
     if binding is None or not trusted_evaluator(evaluator):
         return 'Unknown force evaluator retains checked Python execution'
@@ -100,8 +95,6 @@ def native_support(sim, instructions=None):
         return 'Different NPT component configurations retain Python execution'
     if instructions is None:
         return 'Resident execution requires a compiled operator program'
-    evaluator = sim.ensemble.force_evaluator
-    from ..forces.evaluator import ForceEvaluator
     from ..constraints import RemoveCOMMomentum, _RESIDENT_COM_APPLY
     if (sim.hooks != binding.hooks or sim.updaters
             or any(type(c) is not RemoveCOMMomentum or function(c.apply) is not _RESIDENT_COM_APPLY for c in sim.context.constraints)):
@@ -143,6 +136,9 @@ def native_support(sim, instructions=None):
 
 class ResidentExecution:
     def __init__(self, sim, plan, module):
+        evaluator, reason = resident_evaluator(sim.ensemble)
+        if reason:
+            raise RuntimeError(reason)
         import torch
         from . import _native_npt
         from ._native_neighbor_kernels import kernel_packet
@@ -153,7 +149,6 @@ class ResidentExecution:
         self.sim, self.plan = sim, plan
         instructions = getattr(plan, "native_operator_program", None)
         from .compiler.npt import BAROSTAT, THERMOSTAT, DRIVE, POINTWISE, ATOMIC_POSITION, ATOMIC_MOMENTUM, BERENDSEN
-        evaluator = sim.ensemble.force_evaluator
         from ._execution_adapters import resident_binding
         self.binding = resident_binding(evaluator)
         self.physical = self.binding.base.registry.default_model
@@ -312,12 +307,12 @@ class ResidentExecution:
         bridge = [ct.cast(self.physical._candidates,ct.c_void_p).value,
                   ct.cast(self.physical._lib.pydyn_nep_error,ct.c_void_p).value,self.engine.ptr]
         axes = [config.components.index(a) if config is not None and a in config.components else -1 for a in ('x','y','z')]
-        self.force_implementation = self.binding.implementation
+        self.sampling_implementation = self.binding.implementation
         self.program = module.ResidentProgram(self.tensors,self.binding.history or {},graphlist,self.neighbors,
             self.binding.artifact,bridge,axes,sim.dt,Constants.e_to_mv2,Constants.kB*(sim.conditions.target_temp if sim.conditions.target_temp is not None else 1.),
             sim.conditions.particle_dof(state),Constants.mv2_to_e,
             barostat.pressure_dof if barostat is not None else 0.,len(barostat.R)-1 if barostat is not None else 0,
-            self.binding.native_spec(state))
+            self.binding.cv_size)
         if instructions is not None:
             thermal_slots = {g.operator_index:i for i,g in enumerate(thermal)}
             drive_slots = iter(range(len(thermal),len(thermal)+len(self.drive_segments)))
@@ -379,7 +374,7 @@ class ResidentExecution:
         if cp.cuda.runtime.getDevice()!=self.sim.state.r.device.id:
             raise RuntimeError("Current CUDA device differs from resident state")
         if self._model_signature() != self.model_signature:
-            raise RuntimeError('Native force model/configuration changed; call prepare() again')
+            raise RuntimeError('Native sampling model/configuration changed; call prepare() again')
         if self.key()!=self.frozen:
             raise RuntimeError('Native configuration changed; call prepare() again')
         self.binding.validate(self)

@@ -361,4 +361,11 @@ class LinearCombinationForceModel(ForceModel):
             )
 
 
+# Definition-time identities used by optional exact-class execution adapters.
+_EXECUTION_ORIGINALS = {name: getattr(LinearCombinationForceModel, name) for name in
+    ('compute', 'compute_fresh', '_compute', 'need_compute', 'cache_parameter_key',
+     'invalidate_results', 'invalidate_components', 'begin_batch', 'end_batch',
+     '_notify', '_unique_components', '_discard_provider')}
+
+
 __all__ = ["LinearCombinationForceModel"]

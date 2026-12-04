@@ -60,7 +60,7 @@ def trusted_evaluator(evaluator):
         return True
     import sys
     from pydyn.forces.evaluator import ForceEvaluator
-    module = sys.modules.get('pygas.integrations.pydyn._adapter')
+    module = sys.modules.get('pydyn.bias.integrations.pydyn')
     if module is not None and type(evaluator) is module.BiasedForceEvaluator:
         return 'compute' not in vars(evaluator) and trusted_hook(evaluator.bias) and trusted_evaluator(evaluator.base)
     if type(evaluator) is not ForceEvaluator or 'compute' in vars(evaluator):
@@ -90,7 +90,7 @@ def signature(sim):
 def trusted_hook(hook):
     # Public/custom hooks are barriers even when they inherit a built-in class.
     import sys
-    module = sys.modules.get('pygas.integrations.pydyn._adapter')
+    module = sys.modules.get('pydyn.bias.integrations.pydyn')
     cls = getattr(module, 'PyGASForceModel', None)
     return cls is not None and type(hook) is cls and not any(
         name in vars(hook) for name in ('before_step', 'after_step', 'geometry_changed'))

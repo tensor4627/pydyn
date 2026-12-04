@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Convert PyDyn's full directed CSR/image offsets to GPUMD NEP's SoA planes.
 #pragma once
-template<bool integer_images, bool multiple_cells = false>
+template<bool integer_images>
 __global__ void pydyn_pack_neighbors(
   int n, int capacity, NEP::ParaMB params, const int* types,
   const double* positions, const int* neighbors, const long long* rows,
-  const double* offsets, const long long* images, const double* cells, const int* replicas,
+  const double* offsets, const long long* images, const double* cell,
   int* nr, int* jr, int* na, int* ja, float* vectors) {
   int i = blockIdx.x*blockDim.x + threadIdx.x;
   if (i >= n) return;
-  const double* cell = multiple_cells ? cells + 9LL*replicas[i] : cells;
   int radial = 0, angular = 0, stride = n*capacity;
   for (long long e=rows[i]; e<rows[i+1]; ++e) {
     int j = neighbors[e];

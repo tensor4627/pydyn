@@ -1,12 +1,11 @@
 """Reproducible local GPU acceptance run; artifacts stay in a managed workspace.
 
-Usage: python -m tests.gpu_checks.sampling.run_cuda workspace/TASK [--dual]
+Usage: python -m sampling_validation.run_cuda workspace/TASK [--dual]
 No material defaults: this runner only exercises the documented two-carbon fixture.
 """
 import argparse
 from dataclasses import asdict
 from datetime import datetime, timezone
-from importlib import metadata
 import json
 from pathlib import Path
 import platform
@@ -15,10 +14,9 @@ import traceback
 
 import cupy as cp
 import torch
-import pygas
 
-from pydyn.sampling.integrations.pydyn_checkpoint import save_checkpoint, load_checkpoint
-from pydyn.sampling.base.artifact import ArtifactBundle
+from pydyn.bias.integrations.pydyn_checkpoint import save_checkpoint, load_checkpoint
+from pydyn.bias.base.artifact import ArtifactBundle
 from .engine import make_sim, PHYSICAL_ID, ENSEMBLES
 from .models import MODES, make_bundle, fixture_config
 
@@ -90,7 +88,7 @@ def main():
         raise ValueError("Initialize the task with manage_workspace.py first")
     stamp = datetime.now(timezone.utc).strftime("cuda-%Y%m%dT%H%M%SZ")
     report_path = task / "analysis" / (stamp + ".json")
-    report = {"started_utc": stamp, "fixture": "tests/gpu_checks/sampling/models.py",
+    report = {"started_utc": stamp, "fixture": "sampling_validation/models.py",
         "scope": "engineering integration acceptance, not PLUMED scientific equivalence or performance",
         "python": platform.python_version(), "torch": torch.__version__, "cupy": cp.__version__,
         "cuda": torch.version.cuda, "gpu": torch.cuda.get_device_name(),
@@ -99,10 +97,7 @@ def main():
     path = Path(__file__).resolve().parents[3]
     report["pydyn_head"] = subprocess.check_output(["git", "-C", str(path), "rev-parse", "HEAD"], text=True).strip()
     report["pydyn_status"] = subprocess.check_output(["git", "-C", str(path), "status", "--short"], text=True)
-    distribution = metadata.distribution("pygas")
-    origin = distribution.read_text("direct_url.json")
-    report["pygas_source"] = {"version": distribution.version, "module": str(Path(pygas.__file__).resolve()),
-                              "install_origin": json.loads(origin) if origin else None}
+    report["pygas_source"] = json.loads((path / "pydyn/bias/upstream.json").read_text())["commit"]
     try:
         for mode in args.modes:
             if args.reuse_artifacts:

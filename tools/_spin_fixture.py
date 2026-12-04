@@ -46,4 +46,3 @@ def make(kind, empty=False, pair=False):
                     if kind=='spin_nvt' else SpinMTTKNPT(.1,BarostatConfig.iso(1.),evaluator))
     context = SimulationContext(target_temp=300.,constraints=[],target_stress=TargetStress(dict.fromkeys(('x','y','z'),0.),unit='GPa'))
     return Simulation(state,context,1e-5,[],ensemble)
-

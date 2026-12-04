@@ -28,6 +28,11 @@ class MonteCarloUpdater:
         self._state: Optional[Any] = None
         self._initialized = False
 
+    def force_evaluators(self):
+        """Declare the sampler's energy route without exposing it to drivers."""
+        evaluator = getattr(getattr(self.sampler, 'energy', None), 'force_evaluator', None)
+        return () if evaluator is None else (evaluator,)
+
     def initialize(self, state: Any, conditions: Any) -> None:
         """Validate and bind the shared sampler to the Simulation state."""
         if self._initialized:

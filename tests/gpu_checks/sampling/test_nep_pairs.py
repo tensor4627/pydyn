@@ -18,7 +18,7 @@ from pydyn.dynamics.ensembles.barostat import BarostatConfig
 from pydyn.forces import ForceEvaluator, NEPForceModel
 from pydyn.neighbors import SharedNeighborList
 from pydyn.neighbors.cuda_neighbor import CudaNeighborList
-from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator, save_checkpoint, load_checkpoint
+from pydyn.bias import SamplingConfig, PyGASForceModel, BiasedForceEvaluator, save_checkpoint, load_checkpoint
 from tools._sampling_pairs_reference import pair_path
 from tools._neighbor_sort_reference import candidate_sort_path
 from tools._sampling_outputs_reference import output_path

@@ -249,14 +249,21 @@ class TrajectoryWriter(Observer):
 
 
 class CheckpointWriter(Observer):
-    """Overwrite a single-frame checkpoint with the current atomic state."""
+    """Write an atomic frame; opt in to a matched component-state companion."""
 
-    def __init__(self, filename, interval=100, file_format="extxyz"):
+    def __init__(self, filename, interval=100, file_format="extxyz", *, components=False):
         super().__init__(interval)
+        if type(components) is not bool:
+            raise TypeError("components must be bool")
         self.filename = filename
         self.file_format = file_format
+        self.components = components
 
     def observe(self, sim):
+        if self.components:
+            from .checkpoint import save_component_checkpoint
+            save_component_checkpoint(sim, self.filename, file_format=self.file_format)
+            return
         atoms = sim.state.to_atoms()
         _ensure_parent(self.filename)
         write(self.filename, atoms, format=self.file_format, append=False)

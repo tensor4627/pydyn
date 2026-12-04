@@ -20,7 +20,7 @@ def individual_set_results(self, values):
 
 @contextmanager
 def handoff_path(path):
-    from pydyn.sampling.integrations.pydyn import PyGASForceModel
+    from pydyn.bias.integrations.pydyn import PyGASForceModel
     if path == 'individual':
         with patch.object(PyGASForceModel, '_set_results', new=individual_set_results):
             yield

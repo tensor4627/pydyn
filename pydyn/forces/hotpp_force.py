@@ -95,6 +95,12 @@ class MiaoForceModel(TorchMLForceModel):
         return data
 
     def run_model(self, inputs, model_properties):
+        if self.spin:
+            # Directional and geometry derivatives can specialize shared spin
+            # features without the radial gradient needed by magnetic_forces.
+            # Use one unoptimized execution path for a spin model's requests.
+            with torch.jit.optimized_execution(False):
+                return self.model(inputs, model_properties, create_graph=False)
         return self.model(inputs, model_properties, create_graph=False)
 
     def update_results(self, outputs, properties, state, context):

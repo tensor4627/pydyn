@@ -1,5 +1,7 @@
 # PyDyn User Manual
 
+PyDyn requires Python 3.10 or later and a compatible CuPy/CUDA runtime.
+
 ## Readable Python frontend and notebooks
 
 Start with the [frontend reference (Chinese)](python_frontend_zh.md) and [executable notebook](../examples/notebooks/md_frontend.ipynb). The default Cu/EMT example needs a CUDA CuPy environment but no private model. Its optional NEP/sampling route loads unchanged model artifacts; EMT is a teaching case, not a resident-backend benchmark.
@@ -19,6 +21,7 @@ Prepared execution freezes operator order, time coefficients, timestep, provider
 
 Custom operators, ensemble overrides, shear barostats and unsupported arrays keep generic execution where needed. The first fused fragment requires built-in NEP/EMT providers (optionally wrapped by the built-in sampling bridge); arbitrary Python force providers remain checked barriers. Existing safety checks and sampling commit order are retained. Plans are not serialized: restore a checkpoint into a fresh simulation, then call `prepare()` again. This is an opt-in experimental execution mode, not a general Python JIT or a promise of native performance.
 
+PyDyn requires Python 3.10 or later and a compatible CuPy/CUDA runtime.
 
 English | [中文](user_manual_zh.md)
 
@@ -32,50 +35,17 @@ cell, and spin degrees of freedom. It is currently a research-code style
 project: examples are the best starting point, and the public API is still
 being tightened.
 
-## Independent NEP replicas on one GPU
+## Explicit accelerated dynamics
 
-Create `NEPBatch(model_file, states, library=..., skin=0.3)` and give each
-trajectory its corresponding provider from `batch.models`. Construct ordinary
-`Simulation` instances with `ForceEvaluator.from_model(provider)` and use
-`ParallelSimulation(simulations, batch).run(nsteps)` to advance the group.
+After constructing a `Simulation`, call `sim.prepare()` to enable instance-local operator dispatch and supported NPT/thermostat CUDA fragments. `sim.prepare(backend="device")` requests the experimental resident operator loop; the returned report distinguishes complete `resident` execution, `hybrid` execution with checked Python boundaries, and `fallback`. The default `auto` backend retains the prepared Python/CuPy path. `sim.prepare(optimize=False)` clears a plan. Preparation uses independent warmup arrays and does not advance an initialized trajectory.
 
-The group supports fixed-cell Velocity-Verlet NVE and Nose–Hoover or Berendsen
-NVT. Replicas must share an operator layout and timestep, and start at the same
-completed step and time. Neighbor services, thermostat state and outputs belong
-to each trajectory. Cells and atom counts may differ across replicas. Restore
-every replica from a fresh state after a partial group failure.
+The device route requires the optional native extension, a compatible CUDA/Torch build, supported built-in operators and providers, and FP64 device storage. Plain NEP runs do not load the sampling package. Unsupported custom operations keep explicit checked Python execution. Check the report and compare full steps against the ordinary path before interpreting speed measurements; native graph submissions are not kernel counts. Plans and graph pointers are not checkpoints, so prepare again after restoring a simulation.
 
-[The `nep_parallel.py` example](../examples/nep_parallel.py) runs independent
-replicas with explicit model, structure, temperatures and output paths. The
-`tools.benchmark_parallel` module measures complete MD steps against sequential
-execution on the same GPU.
+Operators may own different force evaluators without an ensemble-level evaluator. Hybrid device execution preserves these routes. Full resident execution currently requires one distinct operator evaluator; zero or multiple evaluators produce an explicit resident fallback reason, while a supported hybrid/Python route can still run.
 
-### Independent umbrella and metadynamics replicas
+Use `sim.attach(callback, interval=100)` for a callback after completed steps 100, 200, and so on. Registration and ordering are shared by ordinary, prepared and resident execution; there is no automatic step-zero call. Register callbacks before preparation or prepare again after changing them. Explicit supported schedules permit native batching up to the next callback.
 
-For each trajectory, wrap `ForceEvaluator.from_model(batch.models[i])` in a
-`pygas.integrations.pydyn.BiasedForceEvaluator` and pass that trajectory's
-`PyGASForceModel` in `Simulation(..., hooks=[bias])`. Create a separate bias
-runtime and log directory for every replica. `SharedNeighborList.bind` can
-share the physical and bias neighbor search within one replica.
-For Python model objects, `backend="eager"` also works with the ordinary lockstep
-operators. Each replica evaluates and commits its own bias at the same lifecycle
-boundaries as a scripted model.
-
-The [parallel example](../examples/nep_parallel.py) accepts
-`--mode static` for umbrella, `--mode metad`, and `--mode wtmetad`. Supply
-`--bias-artifact` once to instantiate the same model independently in every
-replica, or pass one artifact per replica for separate umbrella centers.
-`--cv-size`, `--bias-cutoff`, `--max-neighbors` and `--history-capacity` must
-match the artifact metadata. MetaD and WTMetaD also require `--deposit-interval`.
-Each fixed-cell NVE or NVT replica evaluates its own CV and bias. The batch
-combines only the physical NEP calculation.
-
-The example saves CV steps, hills where applicable, a final frame, and one
-paired checkpoint under each `replica-N` directory. To continue from the
-checkpoints, configure fresh simulations with `initializer=[]` and new log
-directories. Load each checkpoint with `load_checkpoint`, then call
-`batch.rebind([sim.state for sim in simulations])` on the fresh, unevaluated
-batch before constructing the new `ParallelSimulation`.
+The immutable `pydyn.dynamics.compiler` pointwise API can compose supported FP64 state expressions. The [model-free example](../examples/dynamics/operator-compiler/run.py) shows generated regions and compares them with independent kernels. Force requests, geometry publication, reductions and unknown callbacks remain boundaries. Generated coverage alone does not establish complete-step speedup.
 
 ## Accelerated HotPP quick start
 
@@ -420,6 +390,58 @@ vectors in `atoms.info["spin"]`.
 `SpinExtension.get_spin_temperature`, including returning zero when its
 denominator is near zero. Changing only the moment magnitudes in a
 direction-only Heisenberg model does not rescale this diagnostic temperature.
+
+### Interfacial DMI and frozen eager SOC fields
+
+`InterfacialDMIForceModel` accepts oriented half `bonds` and optional integer
+`images` (r_ij = r_j - r_i + image @ box). Supply either polar `normals` (3,)
+or (M,3), or axial `d_vectors` (M,3) in eV. The defaults are J = 0.001 eV and
+D0 = 0.00055 eV, with D_ij = D0 * (normalized_normal x rhat_ij). Each image
+bond occurs once; reversing it changes both its image and D sign. Distinct
+periodic images are retained. Connectivity is explicit, with no cutoff.
+Normal-derived D follows current coordinates/cell; update the supplied normals
+when the structure's normal changes. In-place normal/parameter changes invalidate
+reference results. For O(3), geometry/normals are polar and spins/D/fields axial.
+
+`EagerSOCMiaoForceModel(neighbors, loaded_model, cutoff=3.0)` accepts an already
+loaded eager HOTPP SOC model. It owns a frozen CUDA FP32 copy and keeps the
+input moment differentiable. Supply the original cutoff if the eager module
+has no cutoff metadata, and a full directed neighbor provider covering it.
+The adapter keeps edges strictly inside the model cutoff, including distinct
+periodic images within that range.
+Every request builds fresh owned inputs and a fresh graph; HOTPP's original
+feature definitions remain intact. It requests `magnetic_forces`, the full
+raw-moment derivative F_m = -dE/dm. It does not use HOTPP's `spin_torques`
+direction derivative. Parameters remain frozen without disabling input gradients.
+
+Both providers expose `MAGNETIC_ENERGY` (eV), `MAGNETIC_FORCES` (eV/mu_B), and
+`SPIN_TORQUES = nominal_mu * F_m` (eV); the eager provider also exposes total
+`POTENTIAL_ENERGY`. They supply fields for spin dynamics. Coupled atomic MD
+requires an atomic force provider routed separately. The existing SIB supplies
+its own inverse nominal moment and cross products. An optional boolean
+`magnetic_mask` must match nominal moments > 0.01 mu_B. Inactive markers require
+exactly zero nominal moment and direction, retain their geometry and stay zero.
+
+At a SIB midpoint the direction array may be nonunit: m = fixed_nominal_mu *
+vector. Neither adapter nor `SpinExtension.copy()` renormalizes this state.
+The DMI reference extends its stated bilinear Hamiltonian off the sphere;
+the eager path differentiates the original HOTPP energy at that raw m. These
+continuations need not agree even for models fitting the same static labels.
+
+With the TorchScript `MiaoForceModel(..., spin=True)` interface, `SPIN_TORQUES`
+requests the direction derivative. An explicit `MAGNETIC_FORCES` request returns
+the full raw-moment derivative, including after direction and geometry requests.
+Spin-enabled TorchScript calls run with JIT optimization disabled for this
+gradient consistency.
+
+The [bounded example](../examples/spin/dmi-soc-sib/README.md) uses the same
+SIB with dt = 0.001 ps, alpha = 0.1, T = 0 K and four steps for either path.
+State/integration and results are FP64; the eager model is FP32 without
+autocast. B in Tesla is F_m / mu_B_eV_per_T, not the eV-valued SPIN_TORQUES.
+`python -m tools.validate_spin_fields --help` describes the external loaded-model
+factory and ASE full-label inputs. It reports reference/label parity, original
+FP32 model parity, an independent ASE/FP64 comparison, fitting errors and short
+SIB finiteness separately. It does not train or run a production trajectory.
 
 ### Context
 
@@ -778,25 +800,22 @@ input boundary when convenient.
 
 ## Native pyGAS sampling
 
-In a matching Python 3.10+ CUDA environment, install the validated pyGAS 0.2.0
-wheel or the paired Git revision first. Then run
-`python -m pip install -e ".[sampling,cuda12]"` from this PyDyn checkout. Use
-`cuda11` for CUDA 11. See the exact commands in the [installation instructions](../README.md#prerequisites).
-Importing `pydyn.sampling` alone leaves the optional dependencies unloaded.
+Install the optional workflow dependencies with `pip install -e ".[sampling,cuda12]"`
+in a matching Python 3.10+ CUDA environment. PyDyn's base package remains lightweight;
+CV/model imports load Torch on demand. This branch bundles pyGAS main, with the exact
+source commit in `pydyn/bias/upstream.json`; no sibling checkout is needed.
 
-Define CVs and biases with the `pygas.base` Python procedure API.
+Define CVs and biases with `pydyn.bias.base` (the upstream Python procedure API).
 `PyGASForceModel` accepts a Python `torch.nn.Module`, a `.pt`, a `.pt2`, or a manifest.
-The default for Python modules privately copies, converts to FP64 and scripts
-the model in memory. To run a Python module eagerly, specify `backend="eager"`
-on `PyGASForceModel` and use checked Python step execution. Export with
-`pygas.base.artifact.export_model_bundle` for deployment. AOTI artifacts
+Python modules are privately copied, converted to FP64 and scripted in memory;
+they do not require an intermediate model file. Export with
+`pydyn.bias.base.artifact.export_model_bundle` for deployment. AOTI artifacts
 retain their exact Torch/CUDA/C++ ABI/device/shape checks; failures never trigger
 an implicit TorchScript fallback.
 
 ```python
-from pygas.runtime import SamplingConfig
-from pygas.integrations.pydyn import PyGASForceModel, BiasedForceEvaluator
-from pydyn.forces.evaluator import ForceEvaluator
+from pydyn.bias import SamplingConfig, PyGASForceModel
+from pydyn.forces import ForceEvaluator, LinearCombinationForceModel
 from pydyn.dynamics import Simulation, VelocityVerlet
 from pydyn.neighbors.cuda_neighbor import CudaNeighborList
 
@@ -804,7 +823,8 @@ config = SamplingConfig(mode="static", atomic_numbers=tuple(map(int, atoms.numbe
                         cv_size=1, neighbor_rc=cutoff, max_neighbors=capacity)
 bias = PyGASForceModel(cv_bias_model, config,
                       CudaNeighborList(len(atoms), capacity, cutoff), log_dir=log_dir)
-evaluator = BiasedForceEvaluator(ForceEvaluator.from_model(physical_model), bias)
+evaluator = ForceEvaluator.from_model(LinearCombinationForceModel(
+    {"physical": physical_model, "bias": bias}))
 sim = Simulation(state, context, dt_ps, initializers,
                  VelocityVerlet(evaluator), hooks=[bias])
 sim.run(steps)
@@ -815,7 +835,7 @@ mean-directed-neighbor-distance umbrella. Supply structure/model/library/output,
 center (angstrom), stiffness (eV/angstrom^2), cutoff (angstrom), temperature (K),
 dt (ps), max-neighbors and steps explicitly. This engineering CV has a hard
 neighbor cutoff and is not a universal production CV. Physical and bias E/F/virial
-are added; every force consumer must use the same biased evaluator.
+are composed; every force consumer must route through the registered bias providers.
 
 The example defaults to `--neighbor-mode shared`. Before initialization, bind
 `SharedNeighborList.bind({"nep": physical_model, "sampling": bias}, skin=0.3)`
@@ -834,24 +854,22 @@ constraints. Legacy `CudaNeighborList` searches in FP32; shared PyDyn Verlet
 geometry uses FP64, while native NEP retains its own mixed precision.
 Optimized Verlet, spin, embedded MC, stochastic restart, multiple walkers and
 native FFS/path stopping are not part of this adapter; monitor construction/export
-and GPUMD FFS/path workflows are available in pyGAS.
+and GPUMD FFS/path workflows remain available in the bundled upstream tools.
 
 Use `save_checkpoint(sim, bias, path, physical_id=...)` and `load_checkpoint` from
-`pygas.integrations.pydyn`. Identify the actual physical potential/parameters, preferably by
+`pydyn.bias`. Identify the actual physical potential/parameters, preferably by
 SHA256. Restore fresh objects with `initializer=[]` and the same settings. Checkpoints
 pair MD state, thermostat/barostat state, committed history and current force packet.
 Use a fresh log directory per restart. `GASCVlog.txt` keeps bias/CV/mean-force columns;
 `GASCVsteps.txt` supplies their step numbers. Hills alone are not a complete restart.
 
-`pydyn-sampling gui` and `python -m pydyn.sampling gui` launch the pyGAS graph
+`pydyn-sampling gui` (or `python -m pydyn.bias gui`) launches the bundled graph
 editor. The same CLI provides `reweight`, `opes-reweight`, and `opes-flooding`.
-Existing `pydyn.sampling` runtime, plugin, CV and tool imports resolve to their
-canonical pyGAS counterparts.
 The graph editor builds and exports models; execute PyDyn with the Python API above.
 Use explicit workspace/output paths, keeping runs under ignored `workspace/<task>/`.
-Use the PyDyn `agents/skills/pydyn-sampling` skill for native MD, the pyGAS
-`pygas-workflow` skill for model/export/analysis, and the GPU-Sampling toolchain
-skill for GPUMD deployment.
+Repository agent workflows live in `agents/skills`: start native MD with
+`pydyn-sampling`, model/export/analysis with `pygas-workflow`, and GPUMD deployment
+with `gpumd-gpu-sampling-wsl`. Their scripts and templates use the bundled namespace.
 
 ### Paired sampling-neighbor short benchmark
 
@@ -868,10 +886,6 @@ Times and damping constants are in ps, pressure in GPa, temperature in K, and sk
 Defaults are 20 warmup steps, 200 measured steps and five paired repetitions. The output directory must be new. Sampling file output is disabled unless `--write-logs` is supplied; then the configured log interval applies. Full-step acceptance uses uninstrumented block wall time. Separate diagnostic runs report inclusive/exclusive wall stages, actual candidate-CSR calls, per-step p95 and probe overhead. Diagnostic p95 includes synchronization overhead. Memory fields distinguish sampled device usage, CuPy pools and Torch allocations; they are not an exact per-process total peak. Raw results, identities and background GPU load stay under the ignored output directory. This tool compares PyDyn paths, not standalone GPUMD full-step performance.
 
 `Simulation.prepare(backend="device")` explicitly selects the experimental resident backend. `backend="auto"` keeps the existing prepared execution path. The optional `_native_device` extension links LibTorch from the active Python Torch environment; build `pydyn/dynamics/native` with `-DPYDYN_WITH_TORCH=ON`, the active `Python_EXECUTABLE`, and the target `CUDA_ARCHES`. Rebuild the NEP bridge for candidate ABI version 1. Missing optional extensions retain a reported fallback; installed incompatible binaries are errors. Reports distinguish `resident`, `hybrid`, and `fallback`, and list native segments, Python/readback boundaries, buffers and preparation time.
-
-To include both resident extensions in a wheel, build in the matching Torch/CUDA
-environment with `PYDYN_BUILD_NATIVE_DEVICE=1 CUDA_ARCHES=89 python -m pip wheel
---no-deps --no-build-isolation .`. Choose `CUDA_ARCHES` for the target GPU.
 
 The native loop supports standard normal MTTK NPT, contiguous FP64 state, full PBC, shared neighbors and original pyGAS `pairs_v1` TorchScript artifacts in static mode, with the configured CV dimension. Load the same original `.pt` used by GPUMD; no model re-export, masked conversion or pyGAS upstream edit is required. PyDyn supplies DLPack-owned position/cell views and a zero-copy slice of valid pairs. C++ reads the edge count to size the Tensor, then calls the original forward/backward without replacing CV, bias or virial formulas. This model segment is dynamic and is not CUDA-graph captured. The verified CuPy 13.6 BLAS/LU restriction remains. Stateful deposition modes, compiled non-TorchScript artifacts, legacy masked artifacts and unsupported configurations retain explicit Python execution.
 
@@ -919,11 +933,11 @@ The lowering itself uses operator metadata, but the original pyGAS adapter still
 
 Insert an explicit `PointwiseOp` into the built-in NPT `op_list`, then call `prepare(backend="device")`. Supported immutable state-only component expressions become individual native graph instructions, with their own time coefficients and ordered stores. For example, a store of `p * exp(-0.1 * timestep())` to `p` at coefficient 0.3 demonstrates damping; it is not an equilibrium thermostat. The preparation report lists each `pointwise` node's CUDA source, hash and read/write fields.
 
-These nodes cannot call arbitrary Python, providers or cross-atom reductions. Coordinate writes invalidate geometry at the original boundary; momentum-only writes do not add unrelated force requests. A final geometry change must still be followed by an original force request, otherwise the full native route explicitly falls back. No additional physical evaluation is invented for compilation. Programs, metadata and layouts are frozen; numeric edits and same-layout replacements follow the resident boundary contract. Rebuild the optional extension for instruction ABI 5. The original pyGAS model, NEP checks and default auto route remain unchanged.
+These nodes cannot call arbitrary Python, providers or cross-atom reductions. Coordinate writes invalidate geometry at the original boundary; momentum-only writes do not add unrelated force requests. A final geometry change must still be followed by an original force request, otherwise the full native route explicitly falls back. No additional physical evaluation is invented for compilation. Programs, metadata and layouts are frozen; numeric edits and same-layout replacements follow the resident boundary contract. Rebuild the optional extension for instruction ABI 4. The original pyGAS model, NEP checks and default auto route remain unchanged.
 
 ### Native ordinary atomic MD
 
-`prepare(backend="device")` also accepts the built-in `VelocityVerlet`, `NVTNoseHoover` and `NVTBerendsen` operator lists, including supported reordered/split entries. These lists use the same native instruction loop as NPT, with shared-neighbor NEP and optional original static `pairs_v1` pyGAS. NVE/NVT do not require a pressure-chain extension. Constant and linear temperature schedules remain runtime inputs. `auto` is unchanged; unsupported/custom implementations retain their original dispatch. Rebuild the optional device extension for instruction ABI 5.
+`prepare(backend="device")` also accepts the built-in `VelocityVerlet`, `NVTNoseHoover` and `NVTBerendsen` operator lists, including supported reordered/split entries. These lists use the same native instruction loop as NPT, with shared-neighbor NEP and optional original static `pairs_v1` pyGAS. NVE/NVT do not require a pressure-chain extension. Constant and linear temperature schedules remain runtime inputs. `auto` is unchanged; unsupported/custom implementations retain their original dispatch. Rebuild the optional device extension for instruction ABI 4.
 
 The preparation report distinguishes complete resident execution from paths with Python boundaries. Ordinary MD retains exact geometry checks, independent physical/bias forces, callback order and cross-mode sampling checkpoints. A same-layout array replacement at a public boundary is imported into owned storage; replacing a State extension requires preparing again.
 
@@ -964,7 +978,6 @@ register_pointwise(
 sim.ensemble.op_list.insert(1, (ScaleMomentum(), 1.0))
 print(format_execution_plan(sim.prepare(backend="device")))
 ```
-
 ## Uhlenbeck--Ford reference potential
 
 `UFMForceModel` supplies energy, atomic forces and virial for the pair potential
@@ -1029,3 +1042,170 @@ storage. Copy arrays before retaining historical values, and treat exposed
 results as read-only. Bind shared neighbors explicitly to component models.
 The model combines coordinate-independent external coefficients. Coordinate-
 dependent weights require extra gradient terms and are outside this interface.
+
+
+### Bias as an ordinary force component
+
+`pydyn.bias` is the canonical CV/bias package, alongside `pydyn.forces`.
+The former `pydyn.sampling` imports and CLI remain compatibility aliases and
+resolve to the same module and class objects. Install the `bias` extra for new
+workflows (`sampling` remains an alias).
+
+Compose any nonempty number of distinct providers with
+`LinearCombinationForceModel`. Weights are finite signed numbers and default
+to one; they need not sum to one. For example:
+
+```python
+from pydyn.forces import ForceEvaluator, LinearCombinationForceModel
+
+combined = LinearCombinationForceModel(
+    {"physical": physical_model, "correction": delta_model, "bias": bias},
+    {"physical": 1.0, "correction": 1.0, "bias": 1.0},
+)
+evaluator = ForceEvaluator.from_model(combined)
+sim = Simulation(state, context, dt_ps, [], VelocityVerlet(evaluator), hooks=[bias])
+```
+
+Register each bias instance exactly once in `hooks`. Multiple independent bias
+providers keep separate histories and commit once per completed MD step. All
+force-consuming operators must route through every registered bias; operators
+may retain their own evaluator. Querying or invalidating E/F/virial does not
+evaluate or deposit again. Coefficients scale the resulting packet; each bias
+algorithm retains its own unscaled parameters and history. Update coefficients
+between complete steps with `set_weights()` and prepare again if execution was
+prepared. `BiasedForceEvaluator(base, bias)` is a compatibility constructor for
+this same composition, including force-only physical models for NVE.
+
+Resident bias execution currently accepts exactly one original static
+TorchScript bias and one native NEP component, both with unit weights. More
+providers, other weights and deposition models use checked Python execution.
+Force composition does not imply a native route or a throughput improvement.
+
+### Optional component checkpoint state
+
+Components may implement `state_dict(state, conditions)` and
+`load_state_dict(payload, state, conditions)`. The common collector covers the
+ensemble, actual operators, registered state extensions, hooks and updaters;
+shared objects are collected once. NHC/MTTK extensions retain all chain arrays,
+dummy endpoints and reference-target metadata. Bias providers retain committed
+histories and the saved pre-deposition force packet.
+
+`CheckpointWriter("latest.xyz", components=True)` publishes an immutable,
+checksum-verified frame/component generation and a
+`latest.xyz.components.json` manifest. State uses NumPy arrays and typed JSON
+without pickle. The atomic frame alone is still not an exact MD restart.
+`read_component_checkpoint(manifest)` reads the companion, and
+`restore_component_state(sim, saved)` loads configured components after the
+matching core state and clock have been restored. It checks component classes,
+slot aliases and clock before any load; a partial component-load failure locks
+the trajectory. No classes or prepared plans are created from a checkpoint.
+
+For supported biased MD, continue using `pydyn.bias.save_checkpoint` and
+`load_checkpoint` with fresh configured objects, `initializer=[]`, and the
+physical-potential identity. Their complete MD generation now includes the
+common component payload and force routing/weights, supports independent bias
+histories, and keeps reading the former single-bias checkpoint format.
+
+## Absolute free energy by thermodynamic integration
+
+Thermodynamic integration (TI) connects the system of interest to one whose free
+energy is known and integrates the derivative of the Hamiltonian along the
+artificial path between them:
+
+```
+dF = integral_0^1 <dH/dlambda>_lambda dlambda
+```
+
+The average is taken **at fixed lambda**, so each lambda is an independent
+simulation with its own equilibrium trajectory. PyDyn provides two building
+blocks and deliberately nothing more:
+
+* `UFMForceModel`, the Uhlenbeck--Ford reference potential, whose divergence at
+  zero separation is logarithmic and whose reference path starts at an ideal gas;
+* `LinearCombinationForceModel`, which adds physical potentials with configurable
+  weights and exposes each component's **unscaled** energy.
+
+### The two paths
+
+| path | Hamiltonian | integrand | from → to |
+|---|---|---|---|
+| `reference` | `K + lambda U_ref` | `U_ref` | ideal gas → reference fluid |
+| `coupling` | `K + (1-lambda) U_ref + lambda U_target` | `U_target - U_ref` | reference fluid → target |
+
+Each path runs `lambda = 0` on a system whose free energy is known and
+`lambda = 1` on the next one, so the contributions add:
+
+```
+F_target = F_ideal + dF_reference + dF_coupling
+```
+
+Build one model and one trajectory per lambda value:
+
+```python
+from pydyn import UFMParameter, UFMForceModel, LinearCombinationForceModel
+from pydyn.neighbors import SharedNeighborList
+
+ufm = UFMForceModel(None, {(1, 1): UFMParameter.scaled(
+    p=100, temperature=2000, sigma=1.4, cutoff=5.6, shifted=True)})
+SharedNeighborList.bind({"target": target, "reference": ufm}, skin=1.0)
+mixed = LinearCombinationForceModel(
+    {"target": target, "reference": ufm},
+    {"target": lam, "reference": 1.0 - lam},     # coupling path
+    retain_component_energy=True,
+)
+```
+
+### What the API does and does not give you
+
+`mixed.results` holds the independently owned scaled totals that drive the
+dynamics. The integrand is **not** that; it is the difference of the unscaled
+components:
+
+```python
+u_target = mixed.component_result("target", "potential_energy")
+u_ref = mixed.component_result("reference", "potential_energy")
+dH_dlambda = u_target - u_ref
+```
+
+Dividing the weighted total back apart would lose all significance near the
+endpoints, where one weight approaches zero. Components are therefore evaluated
+even at zero weight. All requested component results are owned snapshots
+published and invalidated together with the mixed packet. Copy them before
+retaining them across later evaluations.
+
+Pair parameters use eV and Angstrom and are explicit for every unordered
+atomic-number pair; no implicit mixing rule is applied. The default UFM cutoff
+is unshifted, matching LAMMPS `pair_style ufm` without `pair_modify shift yes`.
+Set `shifted=True` to subtract the energy at the cutoff, matching LAMMPS with
+`pair_modify shift yes`; the TI example uses this continuous-energy option.
+
+Each window writes the direction it actually ran, so an integrator can derive
+each path's sign from the metadata (`known_end`) instead of hard-coding it. A
+sign that lives outside both integrals cannot be caught by any quadrature,
+endpoint or cross-implementation check; recording it per window is what makes it
+checkable rather than remembered. Record the mass and the prescribed temperature
+alongside the samples for the same reason -- the ideal-gas term depends on both,
+and neither can be recovered from the trajectory afterwards.
+
+The result is a **classical fixed-(N, V, T) Helmholtz free energy of the target
+model, per atom, in the Stirling convention, relative to that model's energy
+zero.** It is not exact at finite `N` (the exact canonical correction is
+`ln(N!)/N - ln(N) + 1`), not a Gibbs free energy, and not a quantum-nuclear one.
+A single-mass ideal-gas term also describes a one-component system only.
+
+Equilibrium TI holds **lambda fixed within each window**. Parallelize independent
+windows across processes and treat
+the choice of lambda grid, sampling length and reference parameters as scientific
+decisions that this API does not make for you. In particular, quadrature
+convergence is not implied by a small statistical error: comparing a trapezoid in
+`lambda` against one over an `s = sqrt(lambda)` grid is a diagnostic, not an
+error bound or convergence test. Compare a finer grid and test block lengths.
+
+The complete workflow — a window runner and an integrator, with the consistency
+checks and the two-quadrature diagnostic — is in
+`examples/dynamics/ti-hotpp-ufm-window`; both are example scripts rather than
+library APIs, because the statistics and quadrature conventions above are not
+universal. The example integrator requires at least two production samples
+and two nonempty blocks per window and rejects nonfinite statistics. These
+are minimum validity checks; assess independence and block-length sensitivity
+with longer trajectories.

@@ -28,7 +28,7 @@ def mask_equal(r, old_r, box, old_box, z=None, old_z=None):
 @contextmanager
 def reduction_path(path):
     from pydyn.forces import _geometry_cache
-    from pydyn.sampling.integrations import _geometry
+    from pydyn.bias.integrations import _geometry
     if path == 'mask':
         with patch.object(_geometry_cache, 'contiguous_geometry_equal', new=mask_equal), \
              patch.object(_geometry, 'contiguous_geometry_equal', new=mask_equal):

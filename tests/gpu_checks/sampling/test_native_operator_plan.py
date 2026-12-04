@@ -2,7 +2,7 @@
 import cupy as cp
 import pytest
 from .test_resident_execution import factory, compare
-from pydyn.sampling import save_checkpoint, load_checkpoint
+from pydyn.bias import save_checkpoint, load_checkpoint
 
 
 def edit(sim, variant):

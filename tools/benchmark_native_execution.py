@@ -32,6 +32,8 @@ def parse_args(argv=None):
     p.add_argument('--warmup', type=int, default=20)
     p.add_argument('--steps', type=int, default=200)
     p.add_argument('--write-logs', action='store_true', help='Sampling logs at config.log_interval; default no output')
+    p.add_argument('--composition', choices=('canonical', 'legacy'), default='canonical',
+                   help='Ordinary named force composition, or the compatible constructor')
     p.add_argument('--execution', choices=('generic','cupy','affine','native','device'), default='native')
     p.add_argument('--stepwise', action='store_true', help='Time repeated public step() entries')
     p.add_argument('--observer-interval', type=int, default=0, help='Built-in scalar history callback frequency; zero disables')
@@ -67,12 +69,12 @@ def worker(a):
     from pydyn import State, SimulationContext, TargetStress
     from pydyn.dynamics import Simulation, MTTKNPT
     from pydyn.dynamics.ensembles.barostat import BarostatConfig
-    from pydyn.forces import NEPForceModel, ForceEvaluator
+    from pydyn.forces import NEPForceModel, ForceEvaluator, LinearCombinationForceModel
     from pydyn.forces.cache import InputSnapshot
     from pydyn.neighbors import SharedNeighborList
     from pydyn.neighbors.shared import NeighborView
     from pydyn.neighbors.cuda_neighbor import CudaNeighborList
-    from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator
+    from pydyn.bias import SamplingConfig, PyGASForceModel, BiasedForceEvaluator
     atoms = read(a.structure)
     # Match GPUMD extended XYZ units and the supplied initial conditions.
     if 'vel' not in atoms.arrays or 'mass' not in atoms.arrays:
@@ -98,7 +100,9 @@ def worker(a):
     bias = PyGASForceModel(artifact, config, CudaNeighborList(len(atoms), config.max_neighbors, config.neighbor_rc),
                           log_dir=a.result.parent / (a.result.stem + '-logs') if a.write_logs else None)
     service = SharedNeighborList.bind({'nep': physical, 'sampling': bias}, skin=a.skin)
-    evaluator = BiasedForceEvaluator(ForceEvaluator.from_model(physical), bias)
+    evaluator = (ForceEvaluator.from_model(LinearCombinationForceModel(
+        {'physical': physical, 'bias': bias})) if a.composition == 'canonical' else
+        BiasedForceEvaluator(ForceEvaluator.from_model(physical), bias))
     from pydyn.dynamics.ensembles import VelocityVerlet, NVTNoseHoover, NVTBerendsen
     ensemble = (MTTKNPT(a.t_tau, BarostatConfig.iso(a.p_tau), evaluator) if a.ensemble=='npt' else
                 VelocityVerlet(evaluator) if a.ensemble=='nve' else
@@ -113,23 +117,33 @@ def worker(a):
     memory = {'device_peak_observed_bytes': 0, 'cupy_pool_peak_observed_used_bytes': 0}
     # A synchronization-only boundary for both languages; allocator polling is excluded.
     probe = WallProbe(synchronize)
-    from pydyn.sampling import runtime as sampling_runtime
+    from pydyn.bias import runtime as sampling_runtime
     try:
+        synchronize()
+        initialization_start = time.perf_counter()
         sim.initialize()
+        synchronize()
+        initialization_seconds = time.perf_counter() - initialization_start
+        preparation_seconds = 0.
         mode=a.execution
         preparation=None
         if mode != 'generic':
+            preparation_start = time.perf_counter()
             from tools._native_execution_reference import native_path
             from tools._native_chains_reference import chain_path
             with native_path(mode in ('affine','native','device')), chain_path(mode in ('native','device')):
                 preparation=sim.prepare(backend="device" if mode == "device" else "auto")
+            synchronize()
+            preparation_seconds = time.perf_counter() - preparation_start
             if mode == 'device' and preparation['backend'] != 'device':
                 raise RuntimeError('Requested device graphs unavailable: '+str(preparation))
             selected=any('Native CUDA' in item for item in preparation['optimized'])
             if a.ensemble=='npt' and selected != (mode in ('affine','native','device')):
                 raise RuntimeError('Requested execution route unavailable: '+str(preparation))
+        warmup_start = time.perf_counter()
         sim.run(a.warmup)
         synchronize()
+        warmup_seconds = time.perf_counter() - warmup_start
         native_executor=getattr(sim._execution_plan,'native_executor',None)
         chain_executors=getattr(sim._execution_plan,'chain_executors',())
         before_chains=sum(e.call_count for e in chain_executors)
@@ -214,6 +228,11 @@ def worker(a):
             synchronize()
             elapsed = time.perf_counter() - start
         result = {
+            'composition': a.composition,
+            'initialization_seconds': initialization_seconds,
+            'preparation_seconds': preparation_seconds,
+            'warmup_seconds': warmup_seconds,
+            'steady_seconds': elapsed,
             'native_chain_calls':sum(e.call_count for e in chain_executors)-before_chains,
             'native_launches':native_executor.launch_count-before_launches if native_executor is not None else 0,
             'python_profile':python_profile, 'ensemble':a.ensemble, 'execution':mode, 'preparation':preparation, 'path': 'candidate', 'diagnostic': a.diagnostic, 'ms_per_step': elapsed * 1000 / a.steps,
@@ -231,7 +250,7 @@ def worker(a):
             'torch_peak_allocated_bytes': torch.cuda.max_memory_allocated(),
             'diagnostic_memory': memory if a.diagnostic else None,
             'memory_note': 'Diagnostic peak polling disabled; zero fields are not measured peaks. CuPy retained pool includes warmup; Torch allocated peak includes live initial state. Excludes native NEP allocations; do not sum as total GPU peak.',
-            'sampling_config': raw, 'nep_cutoff': physical.neighbor_cutoff,
+            'sampling_config': raw, 'nep_cutoff': float(physical.neighbor_cutoff),
             'device': torch.cuda.get_device_name(),
             'device_uuid': str(torch.cuda.get_device_properties(0).uuid), 'torch': torch.__version__, 'cupy': cp.__version__,
             'sampling_fingerprint': bias.runtime.fingerprint,
@@ -263,10 +282,14 @@ def worker(a):
 
 def provenance(args):
     import subprocess
-    root=Path(__file__).resolve().parents[1]
+    import pydyn
+    root=Path(pydyn.__file__).resolve().parents[1]
     paths=[getattr(args,name) for name in ('structure','model','library','sampling_config','cv_model')]
     paths += [Path(__file__),root/'tools/benchmark_sampling_pairs.py']
     paths += list((root/'pydyn/dynamics').rglob('*.py'))
+    paths += list((root/'pydyn/forces').rglob('*.py'))
+    paths += list((root/'pydyn/bias').rglob('*.py'))
+    paths += [root/'pydyn/checkpoint.py']
     paths += [root/'tools/_native_chains_reference.py', root/'tools/_native_execution_reference.py']
     paths += list((root/'pydyn/dynamics/native').glob('*'))
     paths += list((root/'pydyn/dynamics').glob('*.so'))

@@ -15,13 +15,12 @@ from pydyn.state import State
 from pydyn.context import SimulationContext
 from pydyn.dynamics import Simulation, VelocityVerlet, MaxwellBoltzmannDistribution
 from pydyn.forces.nep_force import NEPForceModel
-from pydyn.forces.evaluator import ForceEvaluator
+from pydyn.forces import ForceEvaluator, LinearCombinationForceModel
 from pydyn.neighbors.cuda_neighbor import CudaNeighborList
 from pydyn.neighbors import SharedNeighborList
-from pygas.base.combine import MetaDProcedure
-from pygas.base.neighbor import PCVectorLB
-from pygas.integrations.pydyn import PyGASForceModel, BiasedForceEvaluator, save_checkpoint
-from pygas.runtime import SamplingConfig
+from pydyn.bias import SamplingConfig, PyGASForceModel, save_checkpoint
+from pydyn.bias.base.combine import MetaDProcedure
+from pydyn.bias.base.neighbor import PCVectorLB
 
 
 class MeanDistanceUmbrella(MetaDProcedure):
@@ -65,7 +64,8 @@ def main():
                           log_dir=args.output / "logs")
     neighbors = (SharedNeighborList.bind({"nep":physical, "sampling":bias})
                  if args.neighbor_mode == "shared" else None)
-    evaluator = BiasedForceEvaluator(ForceEvaluator.from_model(physical), bias)
+    evaluator = ForceEvaluator.from_model(LinearCombinationForceModel(
+            {"physical": physical, "bias": bias}))
     sim = Simulation(state, SimulationContext(target_temp=args.temperature), args.dt,
                      [MaxwellBoltzmannDistribution()], VelocityVerlet(evaluator), hooks=[bias])
     sim.run(args.steps)

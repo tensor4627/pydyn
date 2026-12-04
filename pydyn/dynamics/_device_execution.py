@@ -1,6 +1,7 @@
 """Opt-in graph segments with private, address-stable device storage."""
 from types import SimpleNamespace
 import cupy as cp
+from ._capture_guard import capture_guard
 import numpy as np
 from . import _native_chains
 from .ensembles import nhc
@@ -51,16 +52,8 @@ class ResidentThermostatGraph:
             _PARAMETERS((1,), (1,), (self.parameters, np.float64(3*state.N), np.float64(.026), np.float64(1.)))
             self.native.thermostat(dummy, dummy_chain, 3.*state.N, .026, 1., self.parameters)
             stream.synchronize()
-            self.graph.begin()
-            try:
+            with capture_guard(self.graph):
                 self.native.thermostat(state, chain, 3.*state.N, .026, 1., self.parameters)
-            except BaseException:
-                try:
-                    self.graph.end()
-                except Exception:
-                    pass
-                raise
-            self.graph.end()
         self.buffer_bytes = self.pool.total_bytes() + self.parameters.nbytes
 
     def __del__(self):

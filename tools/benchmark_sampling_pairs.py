@@ -131,7 +131,7 @@ def worker(a):
     from pydyn.neighbors import SharedNeighborList
     from pydyn.neighbors.shared import NeighborView
     from pydyn.neighbors.cuda_neighbor import CudaNeighborList
-    from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator
+    from pydyn.bias import SamplingConfig, PyGASForceModel, BiasedForceEvaluator
     from tools._sampling_pairs_reference import pair_path
     from tools._sampling_geometry_reference import geometry_path
     atoms = read(a.structure) if a.structure else bulk('GaN', 'zincblende', a=4.5, cubic=True).repeat(a.gan_repeat)

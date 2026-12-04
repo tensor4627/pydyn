@@ -12,7 +12,7 @@ from pydyn.dynamics.ensembles.barostat import BarostatConfig
 from pydyn.forces import ForceEvaluator, NEPForceModel
 from pydyn.neighbors import SharedNeighborList
 from pydyn.neighbors.cuda_neighbor import CudaNeighborList
-from pydyn.sampling import SamplingConfig, PyGASForceModel, BiasedForceEvaluator, save_checkpoint, load_checkpoint
+from pydyn.bias import SamplingConfig, PyGASForceModel, BiasedForceEvaluator, save_checkpoint, load_checkpoint
 from examples.nep_sampling import MeanDistanceUmbrella
 
 
@@ -249,7 +249,7 @@ def test_original_saved_artifact_and_arbitrary_cv_dimension(factory, tmp_path):
 
 
 def test_legacy_masked_artifact_retains_python_fallback(factory):
-    from pydyn.sampling.masked import MaskedMeanDistanceUmbrella
+    from pydyn.bias.masked import MaskedMeanDistanceUmbrella
     a,b=factory(artifact=MaskedMeanDistanceUmbrella(2.,.2)),factory(artifact=MaskedMeanDistanceUmbrella(2.,.2))
     b[0].prepare(backend='device')
     assert b[0]._execution_plan.resident_execution is None

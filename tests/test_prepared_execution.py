@@ -127,3 +127,25 @@ def test_unknown_force_provider_mutation_is_barrier():
     sim=make([(MomentumOp(ForceEvaluator.from_model(Mutating())),.5),(PositionOp(),1.)]);sim.prepare()
     with pytest.raises(RuntimeError,match='prepare'):sim.run(1)
     cp.testing.assert_array_equal(sim.state.r,0)
+
+
+@pytest.mark.parametrize('generated', [True, False])
+def test_builtin_class_override_blocks_following_operator(monkeypatch, generated):
+    from pydyn.dynamics import _execution
+    if not generated:
+        monkeypatch.setattr(_execution, 'compile_executor', lambda *args: None)
+    calls = []
+    class Following(Operator):
+        def apply(self, state, context, dt):
+            calls.append('following')
+    def changed(self, state, context, dt):
+        calls.append('override')
+        sim.ensemble.op_list.append((PositionOp(), 1.0))
+    monkeypatch.setattr(PositionOp, 'apply', changed)
+    sim = make([(PositionOp(), 1.0), (Following(), 1.0)])
+    sim.prepare()
+    with pytest.raises(RuntimeError, match='prepare'):
+        sim.run(1)
+    assert calls == ['override']
+    assert sim.step_count == 0
+    cp.testing.assert_array_equal(sim.state.r, 0)

@@ -83,6 +83,8 @@ def _backend_float32_geometry(box):
 class CudaNeighborList:
     """Find nearest-image neighbor pairs with the CUDA cell-list backend."""
 
+    list_type = "full"
+
     def __init__(self, N, MN, rc):
         if not isinstance(N, numbers.Integral) or isinstance(N, bool) or N <= 0:
             raise ValueError("N must be a positive integer")

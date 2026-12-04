@@ -5,8 +5,8 @@ import cupy as cp
 import pytest
 import torch
 
-from pydyn.sampling.integrations.pydyn import PyGASForceModel
-from pydyn.sampling.integrations.pydyn_checkpoint import save_checkpoint, load_checkpoint
+from pydyn.bias.integrations.pydyn import PyGASForceModel
+from pydyn.bias.integrations.pydyn_checkpoint import save_checkpoint, load_checkpoint
 from pydyn.forces.properties import FORCES, VIRIAL, POTENTIAL_ENERGY
 from .engine import make_sim, PHYSICAL_ID, ENSEMBLES
 from .models import MODES, make_bundle

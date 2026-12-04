@@ -128,3 +128,36 @@ def test_resident_graph_async_clear(native):
         gc.collect()
         stream.synchronize()
     assert bool(cp.isfinite(state.p).all())
+
+
+@pytest.mark.parametrize('opaque', [False, True])
+def test_device_prepare_plain_ensemble(native, opaque):
+    from tests.test_prepared_execution import make
+    from pydyn.dynamics.ensembles.base import Operator, PositionOp
+    class Kick(Operator):
+        def apply(self, state, context, dt):
+            state.p += 1.0
+    sim = make([(Kick(), 1.0), (PositionOp(), 1.0)] if opaque else None)
+    assert not hasattr(sim.ensemble, 'force_evaluator')
+    before = sim.state.r.copy()
+    report = sim.prepare(backend='device')
+    assert report['execution_type'] == 'hybrid'
+    assert report['backend'] == 'device'
+    cp.testing.assert_array_equal(sim.state.r, before)
+    sim.run(2)
+    cp.testing.assert_allclose(sim.state.r, 0.05 if opaque else 0.02)
+    cp.testing.assert_allclose(sim.state.p, 3.0 if opaque else 1.0)
+    assert sim.step_count == 2
+
+
+def test_device_prepare_plain_ensemble_without_native(monkeypatch):
+    from tests.test_prepared_execution import make
+    from pydyn.dynamics import _native_execution
+    monkeypatch.setattr(_native_execution, 'load_native', lambda: None)
+    sim = make()
+    report = sim.prepare(backend='device')
+    assert report['execution_type'] == 'fallback'
+    assert report['fallbacks']
+    sim.run(2)
+    cp.testing.assert_allclose(sim.state.r, 0.02)
+    assert sim.step_count == 2

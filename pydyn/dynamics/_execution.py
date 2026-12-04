@@ -37,10 +37,17 @@ def state_layout(state):
     return state.N, fields, extensions
 
 
+def ownership_key(obj):
+    from ..forces.ownership import component_evaluators
+    return (id(function(getattr(obj, 'force_evaluators', None))),
+            tuple(evaluator_key(item) for item in component_evaluators(obj)))
+
+
 def callback_key(obj):
     import inspect
     return (id(obj), tuple((name, id(inspect.getattr_static(obj, name, None))) for name in
-            ('apply', 'update', '__call__', 'before_step', 'after_step', 'geometry_changed')))
+            ('apply', 'update', '__call__', 'before_step', 'after_step', 'geometry_changed')),
+            ownership_key(obj))
 
 
 def observer_key(observer):
@@ -61,11 +68,14 @@ def evaluator_key(evaluator):
         tuple((k, id(v), id(function(v.compute))) for k, v in sorted(registry._providers.items())),
         id(function(getattr(registry.default_model, 'compute', None))))
     from ..forces.evaluator import _EXECUTION_ORIGINALS
+    from ._execution_adapters import provider_key
+    provider_keys = (() if registry is None else tuple(provider_key(p) for p in
+        (registry.default_model, *registry._providers.values()) if p is not None))
     return (id(evaluator), tuple(id(function(getattr(evaluator, name, None)))
                                 for name in _EXECUTION_ORIGINALS), id(function(evaluator.compute)),
             id(function(getattr(evaluator, 'planned_requests', None))), routes,
             id(getattr(evaluator, 'bias', None)),
-            evaluator_key(evaluator.base) if hasattr(evaluator, 'base') else None)
+            evaluator_key(evaluator.base) if hasattr(evaluator, 'base') else None, provider_keys)
 
 
 def trusted_evaluator(evaluator):
@@ -73,7 +83,7 @@ def trusted_evaluator(evaluator):
         return True
     import sys
     from ..forces.evaluator import ForceEvaluator, _EXECUTION_ORIGINALS
-    from ._execution_adapters import evaluator_adapter
+    from ._execution_adapters import evaluator_adapter, provider_adapter
     adapter = evaluator_adapter(evaluator)
     if adapter is not None:
         return adapter[0](evaluator)
@@ -85,7 +95,9 @@ def trusted_evaluator(evaluator):
     providers = [registry.default_model, *registry._providers.values()]
     classes = tuple(getattr(sys.modules.get('pydyn.forces.'+m), name, None) for m, name in
                     [('nep_force','NEPForceModel'),('emt_force','EMTForceModel')])
-    return all(p is None or (type(p) in classes and 'compute' not in vars(p)) for p in providers)
+    return all(p is None or (type(p) in classes and 'compute' not in vars(p))
+               or (provider_adapter(p) is not None and provider_adapter(p)[0](p))
+               for p in providers)
 
 
 def signature(sim):
@@ -97,7 +109,7 @@ def signature(sim):
             id(function(sim.context.resolve)), id(function(getattr(sim.context,"get_temperature",None))),
             id(function(getattr(sim.context,"particle_dof",None))),
             plan_signature(ops), tuple((configuration_key(op), id(function(op.apply)), id(function(getattr(op, '_apply_forces', None))),
-                evaluator_key(getattr(op, 'force_evaluator', None)),
+                evaluator_key(getattr(op, 'force_evaluator', None)), ownership_key(op),
                 tuple(id(function(getattr(op,name,None))) for name in _NATIVE_CHAIN_METHOD_NAMES),
                 tuple((k, configuration(getattr(op, k, None))) for k in
                       ('config', 't_tau', 'tchain', 'tloop', 'pchain', 'ploop', 'thermostat_descriptor')))
@@ -105,7 +117,8 @@ def signature(sim):
             tuple(callback_key(h) for h in sim.hooks),
             tuple(callback_key(u) for u in sim.updaters),
             tuple(observer_key(o) for o in sim.observers),
-            tuple(callback_key(c) for c in sim.context.constraints), state_layout(sim.state))
+            tuple(callback_key(c) for c in sim.context.constraints), state_layout(sim.state),
+            evaluator_key(getattr(sim.ensemble, 'force_evaluator', None)), ownership_key(sim.ensemble))
 
 
 def trusted_hook(hook):
@@ -116,12 +129,25 @@ def trusted_hook(hook):
 
 def trusted_operator(op):
     from .ensembles import npt, nhc, base
-    if type(op) in nhc._NATIVE_CHAIN_ORIGINALS:
-        if any(function(getattr(op,name,None)) is not original for name,original in nhc._NATIVE_CHAIN_ORIGINALS[type(op)].items()):
+    cls = type(op)
+    if 'apply' in vars(op):
+        return False
+    if cls in (nhc.MTTKNPTBarostatOp, nhc.NoseHooverChainThermostatOp):
+        return all(function(getattr(op, name, None)) is original
+                   for name, original in nhc._NATIVE_CHAIN_ORIGINALS[cls].items())
+    if cls in npt._COMPILER_ORIGINALS:
+        original = npt._COMPILER_ORIGINALS[cls][0]
+        if cls is npt.MomentumOp and function(op._apply_forces) is not npt._COMPILER_MOMENTUM_FORCES:
             return False
-    return type(op) in (npt.BoxMomentumOp, npt.MomentumOp, npt.PositionOp, npt.BoxOp,
-                       nhc.MTTKNPTBarostatOp, nhc.NoseHooverChainThermostatOp,
-                       base.PositionOp, base.MomentumOp) and 'apply' not in vars(op)
+    elif cls is base.PositionOp:
+        original = base._POINTWISE_ORIGINALS[0]
+    elif cls is base.MomentumOp:
+        original = base._POINTWISE_ORIGINALS[1]
+        if function(op._apply_forces) is not base._POINTWISE_ORIGINALS[2]:
+            return False
+    else:
+        return False
+    return function(op.apply) is original
 
 
 def compile_executor(nodes, validate):

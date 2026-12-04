@@ -5,7 +5,6 @@
 #include "flow.h"
 #include "chains.h"
 #include <c10/cuda/CUDAGuard.h>
-#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <dlfcn.h>
@@ -32,9 +31,6 @@ class ResidentProgram {
     std::vector<std::shared_ptr<DeviceGraph>> graphs;
     std::shared_ptr<NativeNeighbors> neighbors;
     std::unique_ptr<ScriptRunner> model;
-    std::string pairs_input,force_output,virial_output;
-    std::string pairs_stage,handoff_stage,model_stage,validate_stage,combine_stage;
-    std::vector<std::pair<std::string,std::vector<int64_t>>> output_shapes;
     FlowConfig flow;
     struct Instruction {int kind,slot;double dt;};
     std::vector<Instruction> instructions;
@@ -48,6 +44,7 @@ class ResidentProgram {
     Nep nep; Error error;void* engine;
     double kt,dof,units,pressure_dof;
     int chain_length;
+    int64_t cv_size;
     T order,snapshot_r,snapshot_h;
     bool valid=false,failed=false;
     int64_t steps=0,committed=0,calls=0;
@@ -62,19 +59,21 @@ class ResidentProgram {
         if(!torch::isfinite(value).all().item<bool>())throw std::runtime_error(std::string("Non-finite resident ")+name);
     }
     void validate_output() {
-        for(const auto& [name,shape]:output_shapes) {
-            const auto& v=current.at(name);
-            if(v.scalar_type()!=torch::kFloat64 || v.device()!=a.at("r").device())
-                throw std::runtime_error("Invalid native model dtype/device: "+name);
-            if(v.sizes()!=torch::IntArrayRef(shape))
-                throw std::runtime_error("Invalid native model shape: "+name);
-            finite(v,name.c_str());
+        for(auto name:{"cv_now","bias","forces","virial"}) {
+            auto v=current.at(name);
+            if(v.scalar_type()!=torch::kFloat64 || v.device()!=a.at("r").device())throw std::runtime_error("Invalid native bias dtype/device");
+            std::vector<int64_t> shape;
+            if(std::string(name)=="cv_now")shape={cv_size};
+            if(std::string(name)=="forces")shape={flow.n,3};
+            if(std::string(name)=="virial")shape={9};
+            if(v.sizes()!=torch::IntArrayRef(shape))throw std::runtime_error("Invalid native bias shape");
+            finite(v,name);
         }
     }
     void forces(cudaStream_t stream) {
         if(valid && torch::equal(snapshot_r,a.at("r")) && torch::equal(snapshot_h,a.at("h")))return;
         stage("neighbors",[&]{neighbors->prepare();});
-        if(model)stage(pairs_stage.c_str(),[&]{neighbors->select();});
+        if(model)stage("sampling_pairs",[&]{neighbors->select();});
         auto c=neighbors->candidates();
         stage("nep",[&]{if(nep(engine,ptr("r"),c[1].data_ptr<int>(),reinterpret_cast<const long long*>(c[3].data_ptr<int64_t>()),
                reinterpret_cast<const long long*>(c[2].data_ptr<int64_t>()),ptr("h"),neighbors->max_neighbors()))
@@ -82,21 +81,20 @@ class ResidentProgram {
         ++calls;
         stage("nep_reduce",[&]{graphs[reduction_graph]->launch(stream);}); // Original CuPy energy/virial reductions.
         if(model) {
-            auto pairs=neighbors->packet();
-            stage(handoff_stage.c_str(),[&]{
-                // The model consumes a dynamically sized tensor. Only its
-                // length crosses to the host; narrow retains the device storage.
-                auto count=pairs[2].item<int64_t>();
-                if(count<0 || count>pairs[0].size(0))throw std::runtime_error("Invalid model pair count");
-                input[pairs_input]=pairs[0].narrow(0,0,count);
-            });
-            stage(model_stage.c_str(),[&]{current=model->evaluate(input);});
-            stage(validate_stage.c_str(),[&]{validate_output();});
-            stage(combine_stage.c_str(),[&]{
-                a.at("force").copy_(a.at("physical_force")+current.at(force_output));
-                a.at("virial").copy_(a.at("physical_virial")+current.at(virial_output).index_select(0,order).view({3,3}));
-                finite(a.at("force"),"combined force");finite(a.at("virial"),"combined virial");
-            });
+        auto pairs=neighbors->packet();
+        stage("sampling_handoff",[&]{
+            // The original pyGAS ABI takes a dynamically sized Tensor. Only its
+            // length crosses to the host; narrow() retains the device storage.
+            auto count=pairs[2].item<int64_t>();
+            if(count<0 || count>pairs[0].size(0))throw std::runtime_error("Invalid sampling pair count");
+            input["side_array"]=pairs[0].narrow(0,0,count);
+        });
+        stage("sampling_model",[&]{current=model->evaluate(input);});
+        stage("sampling_validate",[&]{validate_output();});
+        stage("bias_addition",[&]{a.at("force").copy_(a.at("physical_force")+current.at("forces"));
+        a.at("virial").copy_(a.at("physical_virial")+current.at("virial").index_select(0,order).view({3,3}));
+        finite(a.at("force"),"physical/bias force");finite(a.at("virial"),"physical/bias virial");
+        });
         } else {
             a.at("force").copy_(a.at("physical_force"));
             a.at("virial").copy_(a.at("physical_virial"));
@@ -112,8 +110,9 @@ public:
     ResidentProgram(Packet arrays,Packet inputs,std::vector<std::shared_ptr<DeviceGraph>> segments,
         std::shared_ptr<NativeNeighbors> neighbor,py::bytes artifact,std::vector<uintptr_t> bridge,
         std::vector<int> axes,double dt,double scale,double temperature,double thermal_dof,double conversion,
-        double pdof,int plen,py::dict model_spec):a(std::move(arrays)),input(std::move(inputs)),graphs(std::move(segments)),neighbors(neighbor),
-        kt(temperature),dof(thermal_dof),units(conversion),pressure_dof(pdof),chain_length(plen) {
+        double pdof,int plen,int64_t dimensions):a(std::move(arrays)),input(std::move(inputs)),graphs(std::move(segments)),neighbors(neighbor),
+        kt(temperature),dof(thermal_dof),units(conversion),pressure_dof(pdof),chain_length(plen),cv_size(dimensions) {
+        if(cv_size<0)throw std::invalid_argument("Positive CV dimension required");
         if(bridge.size()!=3 || axes.size()!=3 || graphs.empty())throw std::invalid_argument("Invalid resident program packet");
         flow.n=a.at("r").size(0);flow.dt=dt;flow.half_dt=dt*.5;flow.force_scale=scale;flow.count=0;
         for(int k=0;k<3;++k){flow.axes[k]=axes[k];if(axes[k]>=0)++flow.count;}
@@ -124,39 +123,11 @@ public:
             if(nvtx_library){push=reinterpret_cast<int(*)(const char*)>(dlsym(nvtx_library,"nvtxRangePushA"));pop=reinterpret_cast<int(*)()>(dlsym(nvtx_library,"nvtxRangePop"));}
         }
 
-        if(model_spec.size()) {
-            auto field=[&](const char* key){return model_spec[key].cast<std::string>();};
-            const auto positions=field("positions"),cell=field("cell");
-            pairs_input=field("pairs");force_output=field("force");virial_output=field("virial");
-            if(positions.empty() || cell.empty() || pairs_input.empty() || positions==cell ||
-               positions==pairs_input || cell==pairs_input || input.count(positions) ||
-               input.count(cell) || input.count(pairs_input) || force_output==virial_output)
-                throw std::invalid_argument("Invalid native force model tensor names");
-            auto shapes=model_spec["output_shapes"].cast<py::dict>();
-            if(!shapes.contains(py::str(force_output)) || !shapes.contains(py::str(virial_output)) ||
-               shapes[py::str(force_output)].cast<std::vector<int64_t>>()!=std::vector<int64_t>{flow.n,3} ||
-               shapes[py::str(virial_output)].cast<std::vector<int64_t>>()!=std::vector<int64_t>{9})
-                throw std::invalid_argument("Invalid native force model output geometry");
-            std::vector<std::string> names;
-            for(const auto& [key,value]:shapes) {
-                names.push_back(key.cast<std::string>());
-                output_shapes.emplace_back(names.back(),value.cast<std::vector<int64_t>>());
-            }
-            auto permutation=model_spec["virial_order"].cast<std::vector<int64_t>>();
-            auto sorted=permutation;
-            std::sort(sorted.begin(),sorted.end());
-            if(sorted!=std::vector<int64_t>{0,1,2,3,4,5,6,7,8})
-                throw std::invalid_argument("Invalid native force model virial order");
-            order=torch::tensor(permutation,a.at("r").options().dtype(torch::kInt64));
-            auto labels=model_spec["stage_labels"].cast<py::dict>();
-            pairs_stage=labels["pairs"].cast<std::string>();
-            handoff_stage=labels["handoff"].cast<std::string>();
-            model_stage=labels["model"].cast<std::string>();
-            validate_stage=labels["validate"].cast<std::string>();
-            combine_stage=labels["combine"].cast<std::string>();
-            input.emplace(positions,a.at("r"));input.emplace(cell,a.at("h"));
-            model=std::make_unique<ScriptRunner>(artifact,a.at("r").device().index(),std::move(names));
-        }
+        order=torch::tensor({0,3,4,6,1,5,7,8,2},a.at("r").options().dtype(torch::kInt64));
+        input["positions"]=a.at("r");input["cell"]=a.at("h");
+        // No model recognition, formula replacement or model graph capture.
+        // The original artifact owns forward, backward and virial calculation.
+        if(cv_size)model=std::make_unique<ScriptRunner>(artifact,a.at("r").device().index());
     }
     ~ResidentProgram(){if(nvtx_library)dlclose(nvtx_library);}
     void configure_plan(const std::vector<std::vector<double>>& code,std::vector<T> times,
@@ -254,10 +225,10 @@ public:
     double time()const{return clock;}double last_time()const{return last_clock;}int64_t force_calls()const{return calls;}
 };
 void bind_resident_program(py::module_& m) {
-    m.attr("operator_plan_abi")=5;
+    m.attr("operator_plan_abi")=4;
     py::class_<ResidentProgram>(m,"ResidentProgram")
       .def(py::init<std::map<std::string,torch::Tensor>,std::map<std::string,torch::Tensor>,std::vector<std::shared_ptr<DeviceGraph>>,
-         std::shared_ptr<NativeNeighbors>,py::bytes,std::vector<uintptr_t>,std::vector<int>,double,double,double,double,double,double,int,py::dict>())
+         std::shared_ptr<NativeNeighbors>,py::bytes,std::vector<uintptr_t>,std::vector<int>,double,double,double,double,double,double,int,int64_t>())
       .def("configure_plan",&ResidentProgram::configure_plan)
       .def_property_readonly("instruction_dispatches",&ResidentProgram::dispatched)
       .def("run",&ResidentProgram::run,py::call_guard<py::gil_scoped_release>())

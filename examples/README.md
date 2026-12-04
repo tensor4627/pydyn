@@ -5,7 +5,9 @@ For Python assembly and periodic callbacks, open the [MD frontend notebook](note
 For native NEP + a Python-defined CV umbrella, use
 [`nep_sampling.py`](nep_sampling.py). All scientific settings are explicit;
 the script runs biased NVE and saves a paired MD/sampling checkpoint. See the
-[sampling user manual](../docs/user_manual.md#native-pygas-sampling-sampling-branch).
+[sampling user manual](../docs/user_manual.md#native-pygas-sampling).
+
+`dynamics/operator-compiler/run.py` demonstrates supported immutable pointwise CUDA programs and compares generated regions with independent kernels. It uses no private model. Run on a GPU with `python examples/dynamics/operator-compiler/run.py --steps 10`; the damping expression is a composition example, not an equilibrium thermostat.
 
 For a small accelerated HotPP NVE/NVT/NPT run, use
 [`hotpp_dynamics.py`](hotpp_dynamics.py). It accepts an eager trained model,
@@ -29,9 +31,6 @@ Auxiliary scripts keep purpose-specific names such as `convert.py`.
 
 ## Dynamics
 
-- [nep_parallel.py](nep_parallel.py) runs independent fixed-cell NEP replicas
-  on one GPU with a shared native force batch. The sampling branch accepts
-  original pyGAS artifacts for independent umbrella, MetaD and WTMetaD runs.
 - [dynamics/nvt-nhc-hotpp-carbon](dynamics/nvt-nhc-hotpp-carbon/README.md):
   NVT Nose-Hoover-chain dynamics with a HOTPP carbon model.
 - [dynamics/npt-emt-3d-hydro](dynamics/npt-emt-3d-hydro/README.md):
@@ -68,3 +67,7 @@ Shared input files live under `assets/` so examples do not duplicate model
 weights or material structures.
 
 `dynamics/operator-compiler/run.py` demonstrates freely composed pointwise operators, prints generated CUDA regions, and compares fused execution against independent kernels. Run on a GPU with `python examples/dynamics/operator-compiler/run.py --steps 10`; no private model is needed. The damping operator is a composition example, not an equilibrium thermostat.
+
+- [Two-path thermodynamic integration](dynamics/ti-hotpp-ufm-window/README.md):
+  fixed-lambda NVT windows with an external eager HotPP model, raw component
+  observables, provenance checks and free-energy analysis.

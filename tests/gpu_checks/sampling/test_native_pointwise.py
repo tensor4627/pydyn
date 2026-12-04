@@ -3,7 +3,7 @@ import cupy as cp
 import pytest
 from .test_resident_execution import factory, compare
 from pydyn.dynamics.compiler import PointwiseOp, PointwiseProgram, Store, field, timestep, exp
-from pydyn.sampling import save_checkpoint, load_checkpoint
+from pydyn.bias import save_checkpoint, load_checkpoint
 
 
 def operator(kind='momentum'):

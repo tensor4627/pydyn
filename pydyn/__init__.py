@@ -43,6 +43,8 @@ _LAZY_EXPORTS = {
     "ENERGY_PROPERTIES": ".forces.properties",
     "EMTForceModel": ".forces.emt_force",
     "MiaoForceModel": ".forces.hotpp_force",
+    "EagerSOCMiaoForceModel": ".forces.hotpp_soc_force",
+    "InterfacialDMIForceModel": ".forces.interfacial_dmi_force",
     "OptimizedMiaoForceModel": ".forces.hotpp_force",
     # Neighbor lists
     "VerletCudaNeighborList": ".neighbors.verlet_cuda_neighbor",
@@ -110,6 +112,8 @@ __all__ = [
     "ENERGY_PROPERTIES",
     "EMTForceModel",
     "MiaoForceModel",
+    "EagerSOCMiaoForceModel",
+    "InterfacialDMIForceModel",
     "OptimizedMiaoForceModel",
     "VerletCudaNeighborList",
     "LandauHeisenbergForceModel",

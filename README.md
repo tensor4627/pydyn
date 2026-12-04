@@ -4,26 +4,14 @@ PyDyn is a GPU-accelerated molecular dynamics simulation framework leveraging CU
 
 ## Prerequisites
 
-Native sampling uses the optional `pygas>=0.2.0,<0.3` package for Python
-CV/bias definitions, NEP biased MD, paired restart, and `.pt`/`.pt2` deployment.
-In a matching Python 3.10+ CUDA environment, install pyGAS from the paired
-GitHub commit first. Then install PyDyn from this checkout.
-
-```bash
-python -m pip install "pygas @ git+https://github.com/tensor4627/pygas.git@a92ac251b802626b27415484e42e54527a002e62"
-python -m pip install -e ".[sampling,cuda12]"
-```
-
-Use the validated pyGAS 0.2.0 wheel or the matching local source checkout in
-the first command if available. Select `cuda11` for CUDA 11. The similarly
-named distribution on the public Python Package Index belongs to a separate
-project.
-
+The `sampling` branch bundles pyGAS main for native Python CV/bias definitions,
+NEP biased MD, paired restart, and `.pt`/`.pt2` deployment. Install
+`pip install -e ".[sampling,cuda12]"` in a matching Python 3.10+ CUDA environment.
 Start with [the native sampling example](examples/nep_sampling.py),
 [the user manual](docs/user_manual.md#native-pygas-sampling), or
 the [native sampling agent skill](agents/skills/pydyn-sampling/SKILL.md).
-Use `pydyn-sampling gui` for the pyGAS CV graph editor. The existing
-`pydyn.sampling` imports resolve to the installed pyGAS implementations.
+Use `pydyn-sampling gui` for the bundled CV graph editor. Source updates are pinned
+and verified by `tools/sync_pygas.py`; ordinary `main` is maintained separately.
 
 - Python 3.10 or higher
 - CUDA Toolkit 11.0 or later
@@ -48,7 +36,7 @@ exactly one CuPy package for your environment before running PyDyn.
 Clone the repository with its submodules:
 
 ```bash
-git clone --recursive https://github.com/tensor4627/pydyn.git
+git clone --recursive git@gitlab.com:bigd4/pydyn.git
 cd pydyn
 ```
 
@@ -64,13 +52,6 @@ Alternatively, use the matching optional extra:
 
 ```bash
 pip install -e ".[cuda12]"
-```
-
-To build a wheel with resident device execution, run the following in the
-matching CUDA Torch environment. Set `CUDA_ARCHES` for your device.
-
-```bash
-PYDYN_BUILD_NATIVE_DEVICE=1 CUDA_ARCHES=89 python -m pip wheel --no-deps --no-build-isolation .
 ```
 
 Check that the environment contains a single CuPy package:

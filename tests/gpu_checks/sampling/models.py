@@ -4,12 +4,12 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from pydyn.sampling.base.artifact import export_model_bundle, representative_inputs_from_atoms
-from pydyn.sampling.base.bias import MetaDGaussianBias, WTMetaDGaussianBias
-from pydyn.sampling.base.combine import CVOnlyProcedure, MetaDProcedure, WTMetaDProcedure
-from pydyn.sampling.base.neighbor import PCVectorLB
-from pydyn.sampling.base.opes import OPESProcedure
-from pydyn.sampling.runtime import SamplingConfig
+from pydyn.bias.base.artifact import export_model_bundle, representative_inputs_from_atoms
+from pydyn.bias.base.bias import MetaDGaussianBias, WTMetaDGaussianBias
+from pydyn.bias.base.combine import CVOnlyProcedure, MetaDProcedure, WTMetaDProcedure
+from pydyn.bias.base.neighbor import PCVectorLB
+from pydyn.bias.base.opes import OPESProcedure
+from pydyn.bias.runtime import SamplingConfig
 
 
 class PairDistance(nn.Module):

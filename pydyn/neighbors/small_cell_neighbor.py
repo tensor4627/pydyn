@@ -30,6 +30,8 @@ class SmallCellNeighborList:
         cutoff: Neighbor search cutoff in Angstroms. / 近邻搜索截断半径（埃）。
     """
 
+    list_type = "full"
+
     def __init__(self, cutoff: float):
         self.cutoff = cutoff
 

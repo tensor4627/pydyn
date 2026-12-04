@@ -43,7 +43,7 @@ def test_atomic_native_trajectory(factory, kind, sampling, ramp):
 
 @pytest.mark.parametrize('kind',['nve','nhc','berendsen'])
 def test_atomic_checkpoint_and_rebinding(factory,tmp_path,kind):
-    from pydyn.sampling import save_checkpoint, load_checkpoint
+    from pydyn.bias import save_checkpoint, load_checkpoint
     a,b = [ordinary(factory(),kind) for _ in range(2)]
     b[0].prepare(backend='device')
     a[0].run(2);b[0].run(2)
