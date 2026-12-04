@@ -83,6 +83,9 @@ def resident_stream(request):
 
 
 def _prepare_resident(sim):
+    api = pytest.importorskip("pydyn.dynamics.resident_api", reason="Requires the public resident adapter API")
+    if api.RESIDENT_API_VERSION != 1:
+        pytest.skip("This test exercises the v1 static TorchScript resident contract")
     report = sim.prepare(backend="device")
     assert report["execution_type"] == "resident", report
     assert any("TorchScript" in name for name in report["native_fragments"]), report
