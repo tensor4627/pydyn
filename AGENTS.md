@@ -31,8 +31,14 @@
   `ForceEvaluator` routing. Each registered bias is a trajectory-owned lifecycle
   hook, with independent history and one commit per completed step. Invalidation
   rehydrates the saved pre-deposition force packet without evaluating again.
-  The standalone provider runs through checked Python force and lifecycle
-  callbacks, including when the available device plan lowers native nodes.
+  The standalone package owns the optional static TorchScript resident
+  adapter. Require exact providers, the unit-weight composition and matching
+  checked shared neighbors. Retain checked Python force and lifecycle
+  boundaries for unsupported sampling configurations. Publish the native
+  full-step packet before due logs and observers, with independent physical
+  and bias storage. A same-step geometry refresh preserves the committed
+  revision and log row. Restore physical state and the committed sampling
+  packet before preparing the next plan.
 - Components declare evaluator ownership through the pure `force_evaluators()`
   interface. Collect actual operator routes and declared owners by identity;
   drivers must not inspect updater internals. Validate properties per operator
@@ -253,7 +259,7 @@
 
 - Continuous and hybrid native programs share the instruction cursor. A Python boundary must be explicitly acknowledged after its checked callback succeeds; a failed or pending boundary cannot restart or replay a step. Step counters, sampling commits and observers remain outside mid-step resumes.
 
-- Atomic NVE/NHC/Berendsen device plans use the common operator loop without pressure state. Preserve the atomic kick FMA and Berendsen power/sum/units, zero-temperature identity and clip-before-sqrt order. Standalone sampling enters through checked provider boundaries. Replacing a State extension invalidates resident bindings.
+- Atomic NVE/NHC/Berendsen device plans use the common operator loop without pressure state. Preserve the atomic kick FMA and Berendsen power/sum/units, zero-temperature identity and clip-before-sqrt order. A registered eligible static pyGAS binding can use the same loop. Replacing a State extension invalidates resident bindings.
 
 - Canonical-spin native nodes freeze the active mask and active DOF, but read current spins, momenta and validated inertias. Preserve ascending active-site compaction, inactive zeros, and a fresh original-order kinetic reduction for every thermostat substep. Magnetic providers keep checked Python requests and explicit hybrid reports; never substitute a whole Python step behind a native report.
 

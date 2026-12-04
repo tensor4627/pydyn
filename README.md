@@ -52,21 +52,19 @@ pip freeze | grep -i cupy
 python -c "import cupy as cp; print(cp.__version__); print(cp.cuda.runtime.runtimeGetVersion())"
 ```
 
-### Optional pyGAS sampling
+### Optional sampling with standalone pyGAS
 
-For biased MD, install the standalone pyGAS 0.3.0 candidate in the same
-environment. Install its wheel with
-`python -m pip install /path/to/pygas-0.3.0-py3-none-any.whl` or install from a
-compatible [pyGAS source checkout](https://github.com/tensor4627/pygas) with
-`python -m pip install /path/to/pygas`. Ordinary PyDyn runs can use the installation
-above.
+For biased MD, install a standalone pyGAS wheel or source checkout in the
+same CUDA Python environment as PyDyn. Compose `pygas.pydyn.PyGASForceModel`
+with your physical force model and pass that same bias instance in `hooks`.
+Use `pygas gui` for the CV graph editor. [Sampling user manual](docs/user_manual.md#native-pygas-sampling) · [NEP example](examples/nep_sampling.py) · [PyDyn sampling skill](agents/skills/pydyn-sampling/SKILL.md)
 
-Compose `pygas.pydyn.PyGASForceModel` with your physical force model and register
-it as a simulation hook. For example inputs, supported backends and restart,
-see the [sampling user manual](docs/user_manual.md#native-pygas-sampling),
-[NEP sampling example](examples/nep_sampling.py) and
-[PyDyn sampling skill](agents/skills/pydyn-sampling/SKILL.md). Use `pygas gui`
-for the CV graph editor.
+The experimental resident path uses static TorchScript with shared-neighbor
+NEP. Build a PyDyn wheel in the active Linux CUDA environment with
+`PYDYN_WITH_TORCH=ON`, the target `CUDA_ARCHES` and `--no-build-isolation`.
+Install a pyGAS build with the resident adapter, then request
+`sim.prepare(backend="device")` and inspect the native fragments and reported
+`resident`, `hybrid` or `fallback` path. [Resident eligibility and reports](docs/user_manual.md#experimental-static-torchscript-resident-execution)
 
 ## Dynamics API
 

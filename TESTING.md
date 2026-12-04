@@ -66,6 +66,21 @@ observer order and checkpoint continuation across eager, in-memory TorchScript
 and a saved `.pt`. It uses a two-atom CUDA fixture. The sampling directory also
 contains NEP and notebook tests that use external model or library inputs.
 
+The static resident MTTK NPT regression needs a Ga/N NEP potential, an NEP
+library with candidate ABI v1, the optional PyDyn native extensions and a
+pyGAS build with the resident adapter. Use the supported CuPy 13.6.0 FP64/LU
+configuration for NPT. Set the two paths to run it directly.
+
+```bash
+PYDYN_PAIRS_MODEL=/path/to/nep.txt PYDYN_PAIRS_LIBRARY=/path/to/libpydyn_nep.so \
+  python -m pytest tests/gpu_checks/sampling/test_resident_pygas.py \
+    --confcutdir=tests/gpu_checks/sampling -q
+```
+
+The test compares ordinary and resident trajectories through full-step force
+and virial, log cadence, observer refresh and checkpoint continuation. The
+hybrid cases exercise checked fallback for ineligible sampling configurations.
+
 ## Test Modules
 
 ### test_constants.py (21 tests)

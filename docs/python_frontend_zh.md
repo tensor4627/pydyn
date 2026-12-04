@@ -14,7 +14,7 @@ python -m jupyterlab examples/notebooks/md_frontend.ipynb
 
 选择 `Python (PyDyn)` kernel。在集群上，kernel 必须位于已分配的 GPU 计算节点；在登录节点打开网页不代表 kernel 已获得 GPU。项目不在 notebook 中硬编码队列、个人路径或安装命令。
 
-默认 notebook 使用生成的 32 原子 Cu 晶体和 EMT 势。EMT 在 CPU 上求力，PyDyn 状态和积分依赖 CUDA 与 CuPy。可选 NEP＋sampling 路径还需要独立 pyGAS 0.3.0 候选版本、匹配环境的 CUDA PyTorch 和 NEP 动态库。安装方式见[采样手册](user_manual_zh.md#原生-pygas-采样)。
+默认 notebook 使用生成的 32 原子 Cu 晶体和 EMT 势。EMT 在 CPU 上求力，PyDyn 状态和积分依赖 CUDA 与 CuPy。可选 NEP＋sampling 路径需要提供 `pygas.pydyn` 接口的独立 pyGAS、匹配环境的 CUDA PyTorch 和 NEP 动态库。[采样安装手册](user_manual_zh.md#原生-pygas-采样)
 
 ## 一次模拟由哪些对象组成
 
@@ -148,8 +148,9 @@ finally:
 `NEPForceModel` 加载物理模型，`pygas.pydyn.PyGASForceModel` 加载采样模型。
 `SharedNeighborList.bind` 合并近邻搜索请求，PyDyn 的 `LinearCombinationForceModel`
 和 `ForceEvaluator` 组合物理与偏置力，同一个 bias 通过 `hooks=[bias]` 管理生命周期。
-独立 pyGAS 的力和历史提交通过有检查的 Python 接口执行。若选择 `backend="device"`，
-查看准备报告确认实际可用的原生节点和 Python 边界。
+如环境已安装匹配的原生扩展和独立 pyGAS 适配器，可选 `backend="device"`。
+符合条件的单位权重 NEP 与静态 TorchScript 组合可驻留执行，其他组合保留受检 Python
+边界。以准备报告为准。见[构建与资格条件](user_manual_zh.md#静态-torchscript-的实验性驻留执行)。
 
 ## 保存与续算
 

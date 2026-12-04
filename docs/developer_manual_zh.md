@@ -40,9 +40,9 @@ device 准备按 `op_list` 收集并按身份去重 evaluator。可选的系综�
 
 `pydyn.dynamics._execution` 将算子结构和路由冻结在实例专属计划中。公共 run、直接 step 入口及不透明回调之后重新验证结构；数值数组与热力学目标保持实时读取。生成调用序列仅绑定内部数值名称，保留力请求作用域、算子顺序、几何通知和异常退出。原生 pointwise 降低只接受不可变的受支持程序，不编译任意用户源码。未知算子形成显式 Python 边界，在确认游标继续前完整失效并验证 provider；部分步骤失败后锁定轨迹。
 
-可选 resident 后端拥有设备状态缓冲区，在独立数据上预热，并捕获受支持的内置 graph 节点。普通力提供者的资格检查使用核心接口。共享 NEP 候选近邻适配器要求三维全周期和版本化 ABI。外部提供者通过受检 Python 接口请求。报告区分实际执行的原生区域、hybrid 边界和 fallback。恢复物理状态后重新准备计划。分别验证普通与原生完整步、续算和提供者缓存。
+可选 resident 后端拥有设备状态缓冲区，在独立数据上预热，并捕获受支持的内置 graph 节点。普通力提供者的资格检查使用核心接口。共享 NEP 候选近邻适配器要求三维全周期和版本化 ABI。已注册的集成可为受支持的情况提供驻留绑定，其他提供者走受检 Python 路径。报告区分实际执行的原生区域、hybrid 边界和 fallback。恢复物理状态后重新准备计划。分别验证普通与原生完整步、续算和提供者缓存。
 
-`_native_npt` 需设置 `PYDYN_BUILD_NATIVE_NPT=1` 和对应 GPU 的 `CUDA_ARCHES` 构建。`_native_device` 还需使用当前 Python/Torch 工具链，通过 `PYDYN_WITH_TORCH=ON` 单独 CMake 构建；源码变化后使用全新构建目录。二进制与测速结果不纳入版本库。默认安装不依赖 sampling 包。
+`_native_npt` 需设置 `PYDYN_BUILD_NATIVE_NPT=1` 和对应 GPU 的 `CUDA_ARCHES` 构建。设置 `PYDYN_WITH_TORCH=ON`，可在 wheel 或源码安装中同时构建 `_native_npt` 和 `_native_device`。用 `--no-build-isolation` 复用当前 CUDA PyTorch 工具链。源码变更或切换构建选项后使用新的构建目录。二进制与测速结果不纳入版本库。默认安装独立于采样包。
 
 ## 原生 NEP 后端约定
 
@@ -701,7 +701,27 @@ python -m pytest -q
 
 可选偏置提供者位于 `pygas.pydyn`。独立 pyGAS 维护模型定义、编译、导出、
 采样历史以及 PyDyn 偏置续算格式。PyDyn 提供力的组合与求值、近邻服务、轨迹
-生命周期通知和组件状态收集。安装和脚本迁移见[用户手册](user_manual_zh.md#原生-pygas-采样)。
+生命周期通知和组件状态收集。
+
+### 构建与选择执行路径
+
+在同一个 CUDA 环境安装两包。用 `--no-build-isolation` 构建 PyDyn wheel 时，设置
+`PYDYN_WITH_TORCH=ON` 将两个原生扩展加入 wheel。`pydyn.dynamics.resident_api`
+提供 `RESIDENT_API_VERSION == 1` 时，独立适配器在该接口上注册。普通 PyDyn 提供者
+查找独立于 pyGAS。先实例化独立提供者，再调用 `prepare(backend="device")`，根据报告
+检查原生片段及交接边界。[安装与组装模拟](user_manual_zh.md#原生-pygas-采样)
+
+| 准备结果 | 集成边界 |
+| --- | --- |
+| `resident`，含静态 TorchScript 片段 | 原生循环通过 LibTorch 执行偏置模型和 NEP 候选求力。Python 发布完整步状态，并处理到期日志及观察器。 |
+| `hybrid`，含静态 TorchScript 片段 | 求力仍在原生循环中，为间隔未知的观察器逐步返回 Python。 |
+| `hybrid`，受检力请求 | 受支持的原生积分节点在明确边界调用普通提供者和 hook，例如 eager、MetaD 或非单位权重。 |
+| `fallback` 或普通执行 | 运行 PyDyn 普通力提供者和 pyGAS hook，采用可用的局部准备执行。 |
+
+eager、AOTI 和依赖历史的采样使用受检提供者路径。具体配置能否运行、采用何种路径，
+视产物与模型兼容性、以及可用混合算子而定。
+
+### 受检力提供者和生命周期
 
 `PyGASForceModel` 实现 PyDyn 的 `ForcePlugin` 和 `SimulationHook` 接口。用
 `LinearCombinationForceModel` 组合物理与偏置提供者，通过 `ForceEvaluator`
@@ -711,18 +731,36 @@ python -m pytest -q
 几何通知后的坐标与晶胞。带 hook 的轨迹失败后锁定。
 
 组合力独立持有输出并使用标准提供者失效接口。偏置缓存按力包代次更新，查询和续算
-可以复用沉积前的力包。`pygas.pydyn.save_checkpoint` 将完整步状态（包括偏置组件、
-恒温恒压扩展）保存到一个原子替换的 Torch 文件。恢复时核对配置、力路由和权重、
-物理势标识以及采样模型指纹。PyDyn 的通用组件收集器保持独立。原生 NEP 沿用
-CUDA 默认流约定。
+可以复用沉积前的力包。原生 NEP 沿用 CUDA 默认流约定。
 
 采样需求声明最小像语义及容量。仅类型精确为内置 `NeighborView` 且需求匹配时，
 才复用服务检查后的有序边，替代适配器重复排序/求逆与 runtime 重复扫描输入有限性、
-索引和容量。私有 runtime 路径仍检查形状、设备、总边容量、步号/历史和全部输出；
+索引和容量。私有 runtime 路径仍检查形状、设备、总边容量、步号、历史和全部输出。
 公开 `BiasRuntime.evaluate` 始终完整检查。未知提供者或 `debug_neighbor_checks=True`
 保留严格路径。元素顺序与配置的 GPU 副本比较，避免逐次下载并建立 Python 元组；
 精确几何保护和 CUDA 流同步仍保留。`test_checked_neighbors.py` 覆盖严格路径对照及
 包含温压控状态的完整续算。
+
+### 静态采样的驻留契约
+
+适配器要求精确类型为内置 `LinearCombinationForceModel`，组合原始 NEP 与 pyGAS
+偏置各一个，两者权重均为 `1.0`，偏置为唯一 hook，并使用同一受检近邻服务的匹配视图。
+适配器为 `static` 和 `pairs_v1` 提供原始 TorchScript，接受内存编译或从磁盘加载的模型。
+准备阶段与执行边界检查提供者、路由、模型和配置。PyDyn 持有原生执行资源，pyGAS
+持有模型和运行时状态。
+
+原生循环使用动态设备边执行模型及其 autograd 导数。检查偏置、CV、力和完整维里，
+按原有顺序转换维里，并分别持有物理量和总量缓冲区。驱动在运行段结束时清除过期力
+缓存，适配器向 pyGAS 发布已提交的力包和时钟。同一步先写采样日志，再按注册顺序
+调用观察器。公开边界的几何修改按已提交的步号和 revision 刷新力包，日志行记录观察器
+修改前的力包。
+
+### 发布与恢复 checkpoint
+
+`pygas.pydyn.save_checkpoint` 通过组件收集器将物理状态、完整恒温恒压状态和已提交
+采样力包保存到一个原子替换的 Torch 文件。恢复前核对配置、力路由、权重、物理势标识
+和模型指纹。用新建的提供者和模拟对象恢复。初始化时重新发布力包，设备计划重新准备
+执行资源。计划资源与原生计数只属于当前执行。
 
 ### GPU-Sampling ABI 参考
 
@@ -755,6 +793,11 @@ python -m pytest tests/gpu_checks/sampling --confcutdir=tests/gpu_checks/samplin
 TorchScript 和 AOTI 产物。使用 `--reuse-artifacts DIR` 检查已有产物。
 在 pyGAS 源码目录运行模型、运行时和导出回归。
 
+驻留回归需要用 `PYDYN_PAIRS_MODEL` 与 `PYDYN_PAIRS_LIBRARY` 提供 Ga/N 势及支持
+候选 ABI v1 的库，并安装可选原生扩展。在同一隔离采样目录运行 `test_resident_pygas.py`。
+MTTK NPT 测例对照普通与驻留 TorchScript，核对完整维里、完整步日志和回调刷新、
+checkpoint 续算以及 eager、非单位权重和 MetaD 的受检混合执行。
+
 ### 候选采样邻居验证
 
 `tools/_sampling_pairs_reference.py` 冻结 `ae2ad15` 的旧过滤实现，仅供测试和短测子进程使用，不是生产回退或运行选项。回归将新旧路径与严格适配器、独立 ASE 邻居对照，覆盖 cutoff/容量边界、错误后修复及沉积历史续算。设置 `PYDYN_PAIRS_MODEL`、`PYDYN_PAIRS_LIBRARY` 和 `PYDYN_PAIRS_STRUCTURE` 后，可用 `tests/gpu_checks/sampling/test_nep_pairs.py` 验证实际用户势；结构须支持其显式 3 Å 工程 CV。测试检查原生 E/F/完整 virial 一致性，以及候选/过滤/严格路径下 NVE/NVT/NPT 与 MetaD 全状态续算，沿用既有容差，不代表长期系综统计验证。
@@ -764,8 +807,8 @@ TorchScript 和 AOTI 产物。使用 `--reuse-artifacts DIR` 检查已有产物�
 `_resident_state` 先分配再发布实例拥有的状态及扩展缓冲区。
 `_resident_execution` 检查支持域并使用独立数据预热 graph 片段。
 `_native_device.ResidentProgram` 在受支持的连续 NEP 积分循环中释放 GIL。
-独立 pyGAS 等外部提供者通过受检 Python 接口请求力和提交历史。结构、布局
-或模型配置变化使计划失效，数组数值仍是运行时输入。
+这个循环可运行符合条件的静态 TorchScript 采样。结构、布局或模型配置变化使计划
+失效，数组数值仍是运行时输入。
 
 恒温链图保持 CuPy 动能归约和四阶子步。限定用途的 cuBLAS 桥接沿用已核验的 FP64 GEMM 选择和带主元批量 LU，计算动能 virial 及静态外功梯度，不替换行列式算法或用零压力捷径省略张量外功。仿射核仅写后端拥有的存储，保持有序 MTK 运算并禁用 FMA 收缩。原生控制复用现有 CUDA 分箱、搜索、排序及 pairs 内核，保留带符号周期像、严格 cutoff、容量检查和精确快照。沿用大胞角点运动 skin 判据和小胞仿射保守界；非默认重建调度保留 Python 路径。NEP 经候选 ABI v1 在传统默认流调用，借用物理力不被总力或偏置覆盖。几何、分配、重建和验证的必要回读保留为明确的 C++ 边界。
 
@@ -823,8 +866,9 @@ eager、TorchScript 和 AOTI 的模型求值、DLPack 交接、张量与几何�
 
 全部 14 种具体内置及显式算子都有原生数值节点。每个节点可以是生成的单核，
 也可以是已有核与归约的捕获序列。受支持的共享近邻 NEP 组合可以在普通 NVE、
-NHC NVT、Berendsen NVT 及法向 NPT 中连续常驻执行。独立采样、磁力提供者和
-CuPy RNG 使用受检 Python 边界。
+NHC NVT、Berendsen NVT 及法向 NPT 中连续常驻执行。静态 TorchScript 适配器将
+该循环用于符合条件的 pyGAS 采样。其他采样配置、磁力提供者和 CuPy RNG 使用受检
+Python 边界。
 
 | 具体算子 | 路径 | 保留边界或限制 |
 |---|---|---|
@@ -1002,7 +1046,7 @@ flowchart LR
 
 步内交接不更新时间／步数、不提交历史、不触发整步 observer；这些仍在整步完成后执行。部分执行失败后不能通过 `prepare(False)` 解除轨迹锁定。常驻数组是实时视图，保存历史用 `.copy()` 或 `State.copy()`；不允许其他线程或流并发修改。图、指针和游标位置不写入 checkpoint。
 
-局部回退有适用范围：自定义整个 `ensemble.step()`、被采样适配器拒绝的配置、全列表无原生节点和不支持的状态布局仍保留原路径。混合交接有检查与调度成本，小体系可能变慢；功能覆盖不代表性能收益。
+自定义整个 `ensemble.step()`、全列表无原生节点或状态布局不受支持时，沿用原路径。采样驻留条件不满足时，优先尝试支持的混合计划。混合交接有校验与调度成本，性能取决于完整步实测。
 
 ### 6. 扩展复杂原生算子的代码位置
 
@@ -1062,8 +1106,9 @@ UFM 使用不可变的无序元素对参数，能量平移标志纳入参数缓�
 外部完全失效和失败传播到全部子模型的结果缓存。按完整依赖声明决定精确缓存，
 额外分量能量保留在构造时确定。调用下一模型之前复制当前子模型的借用数组，
 再累加拥有独立存储的结果；校验分量及总量的 FP64 形状、设备和有限性。
-fresh、批边界和失败传播覆盖每个子模型，包括零权重分量。未知提供者保留检查，
-不据此推断 native/resident 资格；复用验证工具时保留 ForceEvaluator 方法身份。
+fresh、批边界和失败传播覆盖每个子模型，包括零权重分量。可选集成通过适配器核对
+确切组合的驻留资格，其他组合使用受检路径。ForceEvaluator 方法身份纳入 prepared
+签名。
 
 ### CUDA 图捕获与循环资源回收
 
@@ -1083,7 +1128,8 @@ Python 提交图捕获时暂缓自动循环垃圾回收，避免旧 CuPy 分配�
 `pygas.pydyn.PyGASForceModel` 同时是可加和的力模型和生命周期 hook。
 缓存键跟踪力包代次。完整步的力包在沉积前产生，供下一步首个 kick 复用。
 几何通知即使坐标不变也推进代次。完全失效会清除发布结果，随后由提供者
-重新发布同一个力包。混合计划中的独立 pyGAS 提供者仍通过受检 Python 求值。
+重新发布同一个力包。混合计划中的独立 pyGAS 提供者通过受检 Python 求值。静态驻留
+适配器按同一力与 checkpoint 契约发布原生完整步力包。
 
 StatefulComponent 是成对方法的可选协议。`pydyn.checkpoint` 保存稳定注册位置、
 共享关系及独立拥有的可移植值，不导入 Torch 或偏置模块。各组件负责配置和

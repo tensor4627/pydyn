@@ -3,19 +3,28 @@ name: pydyn-sampling
 description: Run PyDyn biased MD with standalone pyGAS Python models, TorchScript or AOTI. Use for CV-only, static, MetaD, WTMetaD or OPES simulations and full-step restarts.
 ---
 
-# Native PyDyn sampling
+# PyDyn sampling with standalone pyGAS
 
 Use this route for PyDyn execution. Use `pygas-workflow` from the standalone
 pyGAS project for model construction, analysis and GPUMD deployment.
 
-Read the sampling sections of `docs/user_manual.md` and `docs/developer_manual.md`.
-Use the same Python 3.10+ CUDA environment for both packages. From the PyDyn
-checkout install the CUDA extra matching the environment, for example
-`python -m pip install -e ".[cuda12]"`. Install the pyGAS 0.3.0 candidate wheel
-or an equivalent source checkout with `python -m pip install /path/to/pygas`.
-Import CVs and algorithms from `pygas.base`, `SamplingConfig` from `pygas.runtime`,
-and the force provider and checkpoint functions from `pygas.pydyn`. Record which
-candidate or source revision supplies those interfaces for a reproducible handoff.
+## Install
+
+Use the same Python 3.10+ CUDA environment for both packages. For ordinary
+sampling, install the matching PyDyn CUDA extra, for example
+`python -m pip install -e ".[cuda12]"`, then install a standalone pyGAS wheel
+or source checkout. For resident sampling, build the PyDyn wheel with
+`PYDYN_WITH_TORCH=ON`, the target `CUDA_ARCHES` and `--no-build-isolation`.
+Install both native extensions through that wheel, a NEP candidate ABI v1
+library and a pyGAS build with the resident adapter. Record the package
+revisions and native library for an auditable handoff.
+
+[User installation guide](../../../docs/user_manual.md#native-pygas-sampling) · [Developer contract](../../../docs/developer_manual.md#standalone-pygas-integration)
+
+## Assemble and select the execution path
+
+Import CV definitions and bias algorithms from `pygas.base`, `SamplingConfig`
+from `pygas.runtime` and the provider and checkpoint functions from `pygas.pydyn`.
 
 Record atom order, CV formula and reduction, units, cutoff, PBC, capacities,
 deposition pace, ensemble and timestep. Do not infer production parameters from
@@ -33,29 +42,43 @@ deposition pace, ensemble and timestep. Do not infer production parameters from
    built-in checked view. Unknown providers retain full checks; sharing does not
    change force composition or weaken image/capacity checks.
 3. Compose physical and bias providers in `LinearCombinationForceModel`, then
-   use `ForceEvaluator.from_model`. Register each bias once in `hooks`; every
-   force consumer must route through the registered biases. Arbitrary provider
-   counts and finite signed weights are supported. The standalone provider
-   uses the checked Python force and lifecycle interfaces. For `backend="device"`,
-   read the preparation report for the native nodes and Python boundaries.
+   use `ForceEvaluator.from_model`. Register the same bias objects once each in
+   `hooks`. Every force consumer must route through the registered biases.
 4. Use standard NVE, NHC/Berendsen NVT or MTTK NPT. Geometry must be CUDA FP64,
    fully periodic and right-handed, with cell heights strictly above twice the
    bias cutoff. The optimized Verlet, spin, embedded MC and arbitrary geometry
    constraints are not supported by this bridge.
-5. Call `save_checkpoint(sim, path, physical_id=...)` after a complete step.
-   Use `load_checkpoint(fresh_sim, path, physical_id=...)` with matching
-   potential identity and composition. Instantiate fresh objects with
-   `initializer=[]` and a fresh log directory before loading. Validate split
-   runs against uninterrupted execution, including sampling and chain state.
+5. For resident execution, use one built-in NEP and one static dynamic
+   `pairs_v1` TorchScript bias, each at weight `1.0`, with checked views of the
+   same shared service. The bias is the sole hook. Pass an in-memory model
+   for scripting or a saved TorchScript artifact. After `prepare(backend="device")`,
+   inspect `execution_type`, `native_fragments` and `python_boundaries`. A
+   resident report includes the configured native sampling fragment. Hybrid
+   can contain native numerical nodes with checked Python forces, and fallback
+   retains the Python/CuPy path. Check the actual report for your configuration.
+
+For AOTI, read the manifest and enforce exact toolchain, device and range
+checks. Treat a selected `.pt2` loading failure as an error. Check the selected
+artifact against its model reference and verify MD and restart behavior.
+
+## Logs and restart
+
+Due sampling logs precede callbacks at each committed step. In the resident
+path a geometry edit returned by a callback refreshes the force packet for the
+same step. The original log row and sampling revision are preserved.
+
+Call `save_checkpoint(sim, path, physical_id=...)` after a complete step. Use
+`load_checkpoint(fresh_sim, path, physical_id=...)` with matching potential
+identity and composition. Instantiate fresh objects with `initializer=[]` and
+a fresh log directory before loading. Prepare again to resume in device mode.
+Validate split runs against uninterrupted execution, including sampling and
+chain state.
 
 Keep calculations under ignored `workspace/<task>/`. `GASCVsteps.txt` maps log
 rows to full MD steps. Convert to time with the explicit `dt` in ps. Use the
 analysis skills from standalone pyGAS with this PyDyn log convention.
 
-For AOTI, read the manifest and enforce exact toolchain, device and range
-checks. Treat a selected `.pt2` loading failure as an error. Validate the
-selected artifact against the corresponding model reference and check its
-actual MD and restart behavior.
+## Validate
 
 Run the joint regressions on real CUDA outside the main suite's Torch mocks.
 
