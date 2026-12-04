@@ -175,12 +175,19 @@
   capture; old CUDA resource destructors must run outside capture. Restore
   the caller's GC setting on success, begin/end errors and body failures.
 
-- Optional execution integrations register immutable exact-class adapters from
-  their own package. Core provider/hook probes must not import optional packages.
-  Freeze registrations in prepared signatures; unknown overrides retain checked
-  Python execution. Resident reference fallbacks preserve owned storage and
-  consume acquired force packets once. Partial native/hybrid failures require
-  fresh restoration; native counters advance only after commit validation.
+- Optional execution integrations use `pydyn.dynamics.resident_api` to register
+  immutable exact-class adapters from their own package. Select only one public
+  instance match and preserve embedded adapter ownership. Core provider/hook
+  probes must not import optional packages. Freeze relevant registrations in
+  instance-local signatures. Unknown overrides and public adapters rejected by
+  resident preparation retain checked Python boundaries, including hybrid where
+  supported. Match resident hook objects by identity. Invalidate stale host
+  results before publishing through a public binding. Resident reference
+  fallbacks preserve owned storage and consume acquired force packets once.
+  Freeze the effective neighbor rebuild schedule so a checked query can create
+  a default master at a public boundary without invalidating the plan. Partial
+  native/hybrid failures require fresh restoration; native counters advance
+  only after commit validation.
 
 - Prepared execution is explicit and instance-local. Freeze operator structure and routing, but keep numeric arrays and thermodynamic targets live. Revalidate at public run/direct-step entry and after opaque callbacks; preserve request scopes, operation order, geometry notifications, failure locking and checkpoint restoration without plans. Trust built-in operators only against definition-time method identities; class and instance overrides must remain checked boundaries before subsequent work.
 - Plain provider eligibility must work without importing the optional sampling or Torch stack. Plain ensembles may omit force_evaluator; device eligibility and opaque-boundary invalidation must preserve this contract. Device routes are identity-deduplicated from op_list; the ensemble evaluator only supplements compatibility checks and invalidation. Hybrid nodes retain their own evaluators. Resident binding requires exactly one actual operator evaluator and reports missing/multiple routes before allocation; preserve these reasons in hybrid preparation reports. Freeze the optional compatibility route in prepared signatures. Native resident execution owns its buffers, warms up independent data, and reports resident, hybrid and fallback coverage separately. Unknown operators remain checked Python boundaries; graph submissions are not kernel counts or throughput evidence.

@@ -937,9 +937,15 @@ These nodes cannot call arbitrary Python, providers or cross-atom reductions. Co
 
 ### Native ordinary atomic MD
 
-`prepare(backend="device")` also accepts the built-in `VelocityVerlet`, `NVTNoseHoover` and `NVTBerendsen` operator lists, including supported reordered/split entries. These lists use the same native instruction loop as NPT, with shared-neighbor NEP and optional original static `pairs_v1` pyGAS. NVE/NVT do not require a pressure-chain extension. Constant and linear temperature schedules remain runtime inputs. `auto` is unchanged; unsupported/custom implementations retain their original dispatch. Rebuild the optional device extension for instruction ABI 4.
+`prepare(backend="device")` also accepts the built-in `VelocityVerlet`, `NVTNoseHoover` and `NVTBerendsen` operator lists, including supported reordered/split entries. These lists use the same native instruction loop as NPT, with shared-neighbor NEP and an optional static `pairs_v1` model supplied by an adapter. NVE/NVT do not require a pressure-chain extension. Constant and linear temperature schedules remain runtime inputs. The default `auto` path uses local prepared dispatch. Rebuild the optional device extension for instruction ABI 4.
 
 The preparation report distinguishes complete resident execution from paths with Python boundaries. Ordinary MD retains exact geometry checks, independent physical/bias forces, callback order and cross-mode sampling checkpoints. A same-layout array replacement at a public boundary is imported into owned storage; replacing a State extension requires preparing again.
+
+### Optional resident provider registration
+
+An optional force-provider package can register its own adapter through `pydyn.dynamics.resident_api.register_resident_provider`. Load the package's adapter before calling `prepare(backend="device")`, and construct the evaluator and hooks as directed by the package. PyDyn selects an adapter for the exact registered provider class and a matching instance configuration. `RESIDENT_API_VERSION = 1` supports one shared-neighbor NEP route with an optional static `pairs_v1` TorchScript model. See the [adapter contract](developer_manual.md#optional-execution-adapters) for implementation details.
+
+Check `execution_type` and `fallbacks` in the preparation report. A public adapter that cannot enter the resident loop uses checked Python force calls and lifecycle hooks, with `hybrid` numerical execution where supported. The embedded adapter sends rejected layouts to its legacy prepared path.
 
 ### Spin operator plans
 
@@ -953,7 +959,7 @@ Spin timing fixtures are explicit: `benchmark_layered_spin --fixture bulk32` use
 
 `pydyn.dynamics.compiler.register_pointwise(MyOperator, program)` registers an exact class with a static state-only `PointwiseProgram`. Declare `planning_mode="read_then_write"`, matching `modifies`, and empty property/extension requests. The registrant guarantees equivalence to `apply()` for every instance. Mutable instance parameter lowering is not supported; construct individual `PointwiseOp` programs instead. Subclasses do not inherit registration. Overridden implementations/effects fall back, and re-registration invalidates prepared plans. No user CUDA/Python source strings are compiled.
 
-An unknown operator in a device hybrid plan becomes a local Python node while supported neighbors remain native. The node blocks property lookahead, fully invalidates provider results before/after invocation, retains time coefficients and geometry notifications, and imports supported array replacements before resuming. Partial failures lock the trajectory even if the plan is subsequently cleared. Custom whole-step methods, sampling configurations rejected by their adapter, and lists with no native nodes retain their original route. Local fallback is neither arbitrary Python compilation nor a speedup guarantee.
+An unknown operator in a device hybrid plan becomes a local Python node while supported neighbors remain native. The node blocks property lookahead, fully invalidates provider results before/after invocation, retains time coefficients and geometry notifications, and imports supported array replacements before resuming. Partial failures lock the trajectory even if the plan is subsequently cleared. Custom whole-step methods, configurations rejected by the embedded sampling adapter, and lists with no native nodes retain their original route. Local fallback is neither arbitrary Python compilation nor a speedup guarantee.
 
 Use `format_execution_plan(sim.prepare(backend="device"))` to inspect native/Python nodes, reasons, provider routes, half-open instruction ranges and graph submission counts. Graph counts are not CUDA kernel counts or timings. Continuous NEP and hybrid execution share the pointwise registry; complex reduction/spin adapters remain built-in. Previously rejected cross-node fusion is not restored.
 

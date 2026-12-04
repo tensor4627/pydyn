@@ -1125,7 +1125,8 @@ Reductions, chains, spins and force adapters remain built-in implementations, ou
 | `pydyn/dynamics/compiler/codegen.py` | Ordered FP64 generation, layout preflight and launch |
 | `pydyn/dynamics/compiler/npt.py` | Actual-list atomic MD instruction lowering; historical filename |
 | `pydyn/dynamics/_hybrid_execution.py` | Numerical segments, Python boundaries and reports |
-| `pydyn/dynamics/_resident_execution.py` | Resident state and NEP/original static pyGAS connection |
+| `pydyn/dynamics/_resident_execution.py` | Resident state, NEP and optional static model connection |
+| `pydyn/dynamics/resident_api.py` | Public optional resident provider registration and binding |
 | `pydyn/dynamics/native/instruction_cursor.h` | Shared cursor, boundary acknowledgment and failure |
 
 Declare original implementation identities, state requirements, effects and request timing. Validate before mutation; compile/capture only independent scratch. Own captured inputs through the final graph event. Preserve CuPy/Torch/NEP stream and output ownership contracts. Version private binary interfaces when changed and reject incompatible extensions.
@@ -1145,11 +1146,126 @@ For throughput, alternate five fresh-process pairs on one GPU with 20 warmup and
 
 ### Optional execution adapters
 
-Core dynamics does not import optional integration packages to discover providers or hooks.
-Exact-class adapters register immutable trust checks and resident bindings; registrations
-are frozen in prepared signatures. Unknown subclasses and method overrides keep checked
-Python boundaries. Integrations own model serialization, history publication, geometry
-validation and log scheduling. Physical resident NEP has an empty model/history binding.
+Put the ordinary Python force provider and its optional resident adapter in the
+package that owns the force implementation. The ordinary `ForceEvaluator` path
+uses the provider's usual runtime dependencies. The adapter declares
+which of that provider's configurations the PyDyn device loop can execute with
+equivalent force and lifecycle semantics. Load the adapter before calling
+`prepare(backend="device")`. PyDyn discovers adapters through registration and
+leaves loading the optional package to the caller.
+
+Check the `pydyn.dynamics.resident_api.RESIDENT_API_VERSION` capability when
+loading an adapter. Version `1` means the current shared-neighbor NEP path with
+an optional static `pairs_v1` TorchScript artifact. If the module is absent or
+the capability is unsupported, use the ordinary provider. Device preparation
+still checks the optional numerical and LibTorch device extensions for the current
+CUDA/PyTorch environment, the NEP candidate ABI, the checked shared neighbor service, full 3D PBC and
+supported contiguous FP64 state and operators. Inspect `execution_type` and
+`fallbacks` in the preparation report.
+
+#### Registration example
+
+This package adapter handles a single unit-weight NEP component used through an
+ordinary evaluator. It has no bias model, hooks or component publication. Pass
+an existing exact `NEPForceModel` with the usual shared-neighbor configuration
+to `make_evaluator()` and use that evaluator for the simulation's force route.
+
+```python
+from pydyn import ForceEvaluator, LinearCombinationForceModel, NEPForceModel
+from pydyn.dynamics import SimulationHook
+from pydyn.dynamics.resident_api import (
+    RESIDENT_API_VERSION, ResidentBinding, register_resident_provider,
+)
+
+def matches(model):
+    return (
+        tuple(model.components) == ("physical",)
+        and type(model.components["physical"]) is NEPForceModel
+        and model.weights["physical"] == 1.0
+        and not model.retain_component_energy
+    )
+
+
+def configuration_key(model):
+    return id(model.components["physical"]), tuple(model.weights.items())
+
+
+def build_binding(evaluator, model):
+    return ResidentBinding(ForceEvaluator.from_model(model.components["physical"]))
+
+
+def trusted_hook(hook):
+    return False  # This physical-only binding accepts an empty hook list.
+
+
+def make_evaluator(physical):
+    if RESIDENT_API_VERSION == 1:
+        register_resident_provider(
+            LinearCombinationForceModel, matches=matches, binding=build_binding,
+            key=configuration_key, hook_type=SimulationHook, trusted_hook=trusted_hook,
+        )
+    return ForceEvaluator.from_model(LinearCombinationForceModel({"physical": physical}))
+```
+
+#### Selection and fallback
+
+`matches(provider)` accepts the supported instance configuration. For a composition,
+check the exact component types and identities, weights, force semantics and any other
+conditions needed for equivalence. PyDyn checks original methods and properties on its
+built-in composition and physical NEP methods. The adapter checks the semantics of
+classes owned by its package. Several packages can register against the same provider
+class. PyDyn selects a public adapter only when exactly one predicate matches, and preserves
+embedded ownership of its legacy layouts. A subclass must register its own adapter.
+Repeating a registration with the same callback objects is idempotent. Reusing the
+same predicate with a different factory, key or hook contract raises `ValueError`.
+`key(provider)` returns an immutable, equality-safe snapshot of the selected
+component identities, method identities and configuration. Keep evolving trajectory data out
+of this key. Prepared signatures freeze the registrations and keys used by their routes.
+A plan stays valid when an unrelated provider registers. Changes affecting its own
+configuration require another `prepare()`.
+
+`build_binding(evaluator, provider)` returns a `ResidentBinding` for the single
+provider of an ordinary `ForceEvaluator` and `ForceRegistry`. The result supplies
+`base`, an ordinary evaluator for the physical NEP model alone, and `hooks`, the
+same hook objects supplied to the simulation in the same order. `trusted_hook(hook)`
+checks the supported configuration and original methods of the exact registered
+hook class. Keep the factory and eligibility probes pure, since preparation and
+later checks can call them more than once. `unsupported(sim)` can return a fallback reason.
+`check_neighbor_service(service)` and `neighbor_parameters(service)` provide the checked
+shared-neighbor contract. A checked force query after restoration can lazily create the
+shared service's Python master under its default rebuild schedule, and the resident plan
+remains valid. A change to the effective rebuild schedule invalidates the plan. External
+configurations without a usable, unambiguous registration keep Python force and lifecycle
+calls, using hybrid numerical nodes when available. The embedded adapter continues to
+route its rejected layouts through the legacy prepared path.
+
+#### Static model and completed-step lifecycle
+
+An optional bias binding implements the existing static `pairs_v1` ABI. Set `artifact` to the
+original TorchScript bytes, `history` to the model's CUDA tensor-state mapping, and `cv_size`
+to its positive CV dimension. The native program fills `positions`, `cell` and dynamic `side_array`
+with center and neighbor columns. It
+validates `cv_now`, scalar `bias`, `(N, 3)` `forces` and 9-component `virial` as finite FP64
+outputs on the resident device. The virial order is `xx, yy, zz, xy, xz, yz, yx, zx, zy`.
+The static model must keep its trajectory state explicit in the supplied inputs. `key()` freezes
+bound configuration and `model_signature()` tracks the full serialized model.
+`validate(execution)` checks live integration invariants. An empty artifact and a zero CV
+dimension select physical-only NEP. Models that deposit history, use a different input or
+output ABI, or rely on per-step Python hooks require their checked route.
+
+The execution argument exposes `sim` for the live simulation and `service` for its checked
+shared-neighbor service. During `publish(execution)`, `committed_step` gives the completed
+step number, and `committed_values()` returns independent copies of the resident model's
+output tensors on the caller's Torch stream for the resident device. The host clears stale
+Python force caches before publication. Publish independently owned history and public
+results before observers and write logs when the positive `log_interval` is due.
+
+`publish_boundary(execution)` checks the adapter's exact geometry snapshot after a public
+boundary. If coordinates or cell changed, call `execution.refresh_at_current_step()`.
+PyDyn validates the plan, orders native and caller streams, accounts for work through
+`record_calls`, and calls `publish` for the current step without advancing simulation time
+or committing another history record. A failed native refresh locks the trajectory until
+fresh restoration.
 
 Reference affine fallbacks copy returned arrays into resident buffers before the next
 captured node, and consume an acquired force packet once. Chain helper overrides keep

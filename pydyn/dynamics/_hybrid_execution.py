@@ -32,9 +32,9 @@ def supported(sim):
         return 'Layered execution requires built-in contiguous FP64 State'
     if not 1 <= len(sim.ensemble.op_list) <= 128:
         return 'Layered execution supports 1..128 declared operators'
-    from ._execution_adapters import has_optional_integration
+    from ._execution_adapters import has_legacy_optional_integration
     evaluators = device_evaluators(sim.ensemble)
-    if any(has_optional_integration(e) for e in evaluators):
+    if any(has_legacy_optional_integration(e) for e in evaluators):
         return "Optional force integrations rejected by their resident adapter retain their original path"
     arrays = [sim.state.r, sim.state.p, sim.state.m, sim.state.box]
     for _, extension in sim.state.iter_extensions():

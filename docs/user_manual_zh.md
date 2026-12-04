@@ -901,9 +901,15 @@ sim.run(100)
 
 ### 普通原子 MD 的原生执行
 
-`prepare(backend="device")` 也支持内置 `VelocityVerlet`、`NVTNoseHoover` 和 `NVTBerendsen` 的算子列表及受支持的拆分、重排组合。它们与 NPT 共用原生指令循环，使用共享邻居 NEP，可选原始静态 `pairs_v1` pyGAS；NVE/NVT 无需压力链扩展。常量及线性温度调度仍是运行时输入。`auto` 不变，不支持或自定义实现保留原路径。可选设备扩展需重编译至指令 ABI 4。
+`prepare(backend="device")` 也支持内置 `VelocityVerlet`、`NVTNoseHoover` 和 `NVTBerendsen` 的算子列表及受支持的拆分、重排组合。它们与 NPT 共用原生指令循环，使用共享邻居 NEP，并可使用适配器提供的静态 `pairs_v1` 模型。NVE/NVT 无需压力链扩展，常量及线性温度调度仍是运行时输入。默认 `auto` 使用本地准备路径。可选设备扩展需重编译至指令 ABI 4。
 
 准备报告区分连续常驻执行与含 Python 交接的路径。普通 MD 保留精确几何检查、独立物理力／偏置力、回调顺序及 sampling 跨模式 checkpoint。公开边界上的同布局数组替换会导入后端存储；替换 State 扩展对象需要重新准备。
+
+### 注册可选常驻力提供者
+
+可选力提供者包可以通过 `pydyn.dynamics.resident_api.register_resident_provider` 注册自己的适配器。在调用 `prepare(backend="device")` 前加载该包的适配器，并按包的说明构造 evaluator 和 hook。PyDyn 要求提供者类型与注册类型完全一致，且实例配置通过匹配。`RESIDENT_API_VERSION = 1` 支持一条使用共享邻居的 NEP 路由，可附加一个静态 `pairs_v1` TorchScript 模型。实现细节见[适配器契约](developer_manual_zh.md#可选执行适配器)。
+
+准备报告中的 `execution_type` 与 `fallbacks` 给出实际执行路径和回退原因。公开适配器无法进入常驻循环时，力计算和生命周期 hook 走原有的 Python 检查路径，受支持的数值操作仍可走 `hybrid`。内置适配器拒绝的配置走其原有的准备路径。
 
 ### 自旋算子计划
 
@@ -917,7 +923,7 @@ sim.run(100)
 
 `pydyn.dynamics.compiler.register_pointwise(MyOperator, program)` 将一个精确算子类注册为静态、仅访问状态的 `PointwiseProgram`。类须声明 `planning_mode="read_then_write"`，`modifies` 与程序写集合一致，属性请求与扩展请求为空。注册者保证原 `apply()` 对所有实例与 IR 等价；当前不支持从可变实例参数生成代码，含参数算子可直接构造独立的 `PointwiseOp`。子类不继承注册，覆盖方法或元数据回退，重新注册使已有准备计划失效。注册不接受 CUDA/Python 源码字符串。
 
-设备混合计划中的未知算子现在保留为局部 Python 节点，其前后受支持节点继续原生执行。未知节点阻断属性预取，调用前后对提供者执行完整结果失效，保留原时间系数、几何通知和数组替换导入；校验成功后才继续下一条指令。中途异常锁定轨迹，不允许清除计划后重放。自定义整步方法、被采样适配器拒绝的配置以及全列表均不可编译时仍保留原路径。此功能不代表任意 Python 自动编译，也不保证混合执行更快。
+设备混合计划中的未知算子现在保留为局部 Python 节点，其前后受支持节点继续原生执行。未知节点阻断属性预取，调用前后对提供者执行完整结果失效，保留原时间系数、几何通知和数组替换导入；校验成功后才继续下一条指令。中途异常锁定轨迹，不允许清除计划后重放。自定义整步方法、被内置采样适配器拒绝的配置以及全列表均不可编译时仍保留原路径。此功能不代表任意 Python 自动编译，也不保证混合执行更快。
 
 用 `format_execution_plan(sim.prepare(backend="device"))` 查看原生／Python 节点、回退原因、提供者路由、指令区间与图提交数。指令区间右端不包含在内；图提交数不是 CUDA 核数量，也不是测速。连续 NEP 路径与混合路径使用同一个逐原子注册定义，原生复杂归约与自旋适配仍由内置实现维护。本轮不恢复此前没有收益的跨节点融合。
 

@@ -16,10 +16,9 @@ def test_exact_immutable_adapter_registration(monkeypatch):
     class DerivedHook(Hook):
         pass
     trusted = lambda value: True
-    before = adapters.signature()
+    assert adapters.evaluator_adapter(Evaluator()) is None
     adapters.register(Evaluator, trusted=trusted, binding=adapters.PhysicalBinding,
                       hook_type=Hook, trusted_hook=trusted)
-    assert adapters.signature() != before
     assert trusted_evaluator(Evaluator()) and trusted_hook(Hook())
     assert not trusted_evaluator(Derived()) and not trusted_hook(DerivedHook())
     with pytest.raises(ValueError, match='immutable'):
