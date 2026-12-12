@@ -9,7 +9,7 @@ import numpy as np
 
 from .base import ForceModel
 from .cache import GEOMETRY_FIELDS, InputSnapshot, exact_equal, neighbor_parameter_key
-from .nep_force import NEPForceModel, _Engine
+from .nep_force import NEPForceModel
 from .properties import FORCES, POTENTIAL_ENERGY, VIRIAL
 
 
@@ -66,6 +66,12 @@ class _ReplicaNEP(ForceModel):
         self.neighbor_list = neighbors
         self.cutoff = batch._model.cutoff
         self.neighbor_cutoff = batch._model.neighbor_cutoff
+
+    def checkpoint_identity(self):
+        from .checkpoint import neighbor_identity
+        return {"artifact_sha256": self.batch._model._checkpoint_model_sha256,
+                "neighbors": neighbor_identity(self.neighbor_list),
+                "fixed_cell": cp.asnumpy(self.bound_state.box)}
 
     def neighbor_request(self):
         return self.batch._model.neighbor_request()
@@ -266,7 +272,7 @@ class NEPBatch:
 
         model = self._model
         if model._engine is None:
-            model._engine = _Engine(model._lib, model.model_file, self.N, self.device)
+            model._engine = model._new_engine(self.N, self.device)
             model._key = (self.N, self.device)
             model._energy = model._engine.array(0, (self.N,))
             model._forces = model._engine.array(1, (3, self.N)).T

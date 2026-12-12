@@ -546,6 +546,10 @@ class DPA4CForceModel(ForcePlugin):
         return not (self.cache_matches(state, context)
                     and all(p in self.results for p in properties))
 
+    def checkpoint_identity(self):
+        return {"model_sha256": self.sha256, "adapter": self.physical_id,
+                "cutoff": self.cutoff, "neighbor_skin": self.neighbor_skin}
+
     def cache_parameter_key(self):
         return (id(self._backend), self.physical_id, self.cutoff, self.neighbor_skin)
 

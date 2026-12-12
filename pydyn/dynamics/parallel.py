@@ -132,6 +132,8 @@ class ParallelSimulation:
         try:
             if any(not sim._initialized for sim in self.simulations):
                 self.initialize()
+            for sim in self.simulations:
+                sim._checkpoint_busy = True
             conditions = [sim._begin_step() for sim in self.simulations]
             self._validate(geometry=False)
             for index in range(len(self.simulations[0].ensemble.op_list)):
@@ -151,6 +153,12 @@ class ParallelSimulation:
         except BaseException as error:
             self._lock(error)
             raise
+        finally:
+            for sim in self.simulations:
+                sim._checkpoint_busy = False
+        for sim in self.simulations:
+            sim._checkpoint_ready = True
+            sim._checkpoint_after_step()
 
     def run(self, nsteps):
         if isinstance(nsteps, bool):

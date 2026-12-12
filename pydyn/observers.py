@@ -1,6 +1,7 @@
 """Observer classes for simulation and minimization monitoring."""
 
 import sys
+import weakref
 from datetime import datetime
 from pathlib import Path
 from numbers import Integral
@@ -9,23 +10,35 @@ import cupy as cp
 from ase.io import write
 
 
-def initialize_observers(observers):
+def initialize_observers(observers, segments=None):
     """Initialize observers that provide an initialize() hook."""
     for obs in observers:
+        if segments is not None and segments.initialize_writer(obs) is obs:
+            continue
         initialize = getattr(obs, "initialize", None)
         if initialize is not None:
             initialize()
 
 
+def notify_observer(observer, driver):
+    """Prepare a late-registered output before its first resumed callback."""
+    segments = getattr(driver, "_output_segments", None)
+    if segments is not None:
+        segments.initialize_writer(observer)
+    observer(driver)
+
+
 def notify_observers(observers, driver):
     """Notify all observer callables with a simulation-like driver."""
     for obs in observers:
-        obs(driver)
+        notify_observer(obs, driver)
 
 
-def finalize_observers(observers):
+def finalize_observers(observers, segments=None):
     """Finalize observers that provide a finalize() hook."""
     for obs in observers:
+        if segments is not None and segments.finalize_writer(obs) is obs:
+            continue
         finalize = getattr(obs, "finalize", None)
         if finalize is not None:
             finalize()
@@ -85,6 +98,71 @@ def _ensure_parent(filename):
         path.parent.mkdir(parents=True, exist_ok=True)
 
 
+def reserve_segment(path, *, directory=False):
+    """Exclusively reserve a sibling output name, including after a rollback."""
+    base = Path(path)
+    if directory and not base.name:
+        base = base.resolve()
+    base.parent.mkdir(parents=True, exist_ok=True)
+    suffix = "" if directory else base.suffix
+    stem = base.name if directory else base.stem
+    index = 1
+    while True:
+        candidate = base.with_name(f"{stem}.part{index:03d}{suffix}")
+        try:
+            if directory:
+                candidate.mkdir()
+            else:
+                candidate.touch(exist_ok=False)
+            return candidate
+        except FileExistsError:
+            index += 1
+
+
+class _RestoredOutputSegments:
+    """Keep each output on one segment throughout a resumed trajectory."""
+
+    def __init__(self):
+        self._writers = {}
+        # FIRE closes observers after each run and can reopen the same segment.
+        self._active = set()
+
+    def start(self, observer):
+        writer = observer.callback if isinstance(observer, CallbackObserver) else observer
+        key = id(writer)
+        if key not in self._writers:
+            start = getattr(writer, "start_output_segment", None)
+            if start is None:
+                return None
+            start()
+            # Removing a writer from driver.observers should release its resources.
+            def forget(_):
+                del self._writers[key]
+                self._active.discard(key)
+
+            try:
+                self._writers[key] = weakref.ref(writer, forget)
+            except TypeError:
+                # Some user-defined callables with __slots__ cannot be weakly referenced.
+                self._writers[key] = writer
+        return writer
+
+    def initialize_writer(self, observer):
+        writer = self.start(observer)
+        if writer is not None and id(writer) not in self._active:
+            initialize_observers((writer,))
+            self._active.add(id(writer))
+        return writer
+
+    def finalize_writer(self, observer):
+        writer = observer.callback if isinstance(observer, CallbackObserver) else observer
+        key = id(writer)
+        if key in self._active:
+            finalize_observers((writer,))
+            self._active.remove(key)
+        return writer if key in self._writers else None
+
+
 def _as_scalar(value):
     if value is None:
         return float("nan")
@@ -117,13 +195,20 @@ class TableLogger(Observer):
         self.quantities = quantities
         self.include_time = include_time
         self.file = None
+        self._segment_started = False
+
+    def start_output_segment(self):
+        self.filename = reserve_segment(self.filename)
+        self._segment_started = True
 
     def initialize(self):
         """Open the log file and write the header."""
         super().initialize()
         try:
             _ensure_parent(self.filename)
-            self.file = open(self.filename, "w")
+            self.file = open(self.filename, "a" if self._segment_started else "w")
+            if self._segment_started and self.file.tell():
+                return
             columns = ["Step", *self.quantities.keys()]
             if self.include_time:
                 columns.insert(0, "Time")
@@ -240,8 +325,15 @@ class TrajectoryWriter(Observer):
         self.append = append
         self._has_written = False
 
+    def start_output_segment(self):
+        self.filename = reserve_segment(self.filename)
+        self.append = self._has_written = False
+
     def observe(self, sim):
         atoms = sim.state.to_atoms()
+        atoms.info["step"] = sim.step_count
+        if hasattr(sim, "time"):
+            atoms.info["time_ps"] = sim.time
         _ensure_parent(self.filename)
         append = self.append or self._has_written
         write(self.filename, atoms, format=self.file_format, append=append)

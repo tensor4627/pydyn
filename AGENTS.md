@@ -51,6 +51,30 @@
   execution plans. Component companions supplement atomic frames; complete biased
   MD restart also verifies physical identity and composition routing/weights.
 
+## Complete driver checkpoints
+
+- Save the configured trajectory as one versioned NPZ with typed arrays and JSON.
+  Compare force routes, model contents, scientific configuration and shared slots
+  before applying the saved state. Use the existing paired component methods.
+  Save stateful physical providers once across all their routes and reject
+  checkpoints missing their history. Include only stateful callbacks when
+  comparing scientific registration order. FIRE initializes observers before
+  restoring their history. Match physical real-valued controls by exact value.
+  Preserve State identity, fail closed after a partial component load, and skip
+  startup initializers on restore. The file must never choose executable code.
+- Keep atomic frame extraction independent of the driver, ensemble, force model
+  and GPU runtime. Read only the shared core arrays and step. Preserve physical
+  units and missing momenta or masses when exposing velocities or converting to ASE.
+- Publish periodic checkpoints after a completed MD step, optimization iteration
+  or MC sweep, including its state-changing callbacks and deferred force checks.
+  Replace the destination atomically. Restored built-in output uses new segments
+  and the original global sampling cadence. Reserve one segment per writer,
+  including outputs registered after restore, before opening or writing it.
+  Reopen the same segment across FIRE runs. Preserve specialized restart APIs.
+- Verify continuation using a real file and a fresh interpreter against a
+  continuous trajectory. Check the first continued step, final state, and the
+  next stochastic or deposition event where applicable.
+
 ## Repository hygiene and documentation
 
 - Support Python 3.10 and later. Keep packaging metadata and installation guidance consistent with this minimum; use syntax and runtime APIs available on Python 3.10.
@@ -234,6 +258,9 @@
 
 ## Public state and thermodynamic contracts
 
+- `State.from_atoms()` converts ASE atomic momenta to amu·Å/ps by default.
+  `momentum_units="pydyn"` preserves explicitly supplied PyDyn values. Missing
+  ASE momenta import as zeros. Checkpoint frame export uses the inverse conversion.
 - Extension names must not shadow State data/methods or use private names.
   Replacing a registered extension is supported; removing an unregistered name
   must leave core state untouched.
@@ -279,7 +306,7 @@
 
 - Canonical-spin native nodes freeze the active mask and active DOF, but read current spins, momenta and validated inertias. Preserve ascending active-site compaction, inactive zeros, and a fresh original-order kinetic reduction for every thermostat substep. Magnetic providers keep checked Python requests and explicit hybrid reports; never substitute a whole Python step behind a native report.
 
-- SIB native graphs retain the original component formula and own every captured prefactor/noise/predictor buffer through the last graph event. Preserve one CuPy random draw and two checked magnetic requests per SIB node, with an independent State.copy predictor and the same noise reused in both stages. Mid-step handoffs never commit history or observers; no arbitrary RNG checkpoint equivalence is implied.
+- SIB native graphs retain the original component formula and own every captured prefactor/noise/predictor buffer through the last graph event. Preserve one CuPy random draw and two checked magnetic requests per SIB node, with an independent State.copy predictor and the same noise reused in both stages. Mid-step handoffs never commit history or observers; complete checkpoints preserve the supported trajectory-owned CUDA noise generator on a matching backend.
 
 - Plain-provider eligibility checks must not import the sampling/Torch stack. The continuous native NEP neighbor adapter requires full three-dimensional PBC; other domains retain checked provider boundaries. Derive pressure resources from actual pressure operators rather than an ensemble label. Benchmark Heisenberg fixtures explicitly: CuPy axis-unique comparisons can dominate provider time, so a two-spin scheduling fixture is not a production-throughput proxy.
 

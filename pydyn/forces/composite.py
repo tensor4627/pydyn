@@ -11,6 +11,7 @@ from types import MappingProxyType
 import cupy as cp
 
 from .base import ForceModel
+from .checkpoint import model_identity
 from .cache import InputSnapshot
 from ._validation import (
     declared_properties,
@@ -93,6 +94,13 @@ class LinearCombinationForceModel(ForceModel):
         self.cache_context_fields = self._merge_dependencies("cache_context_fields")
         self.geometry_only = all(getattr(provider, "geometry_only", False)
                                  for provider in self._unique_components())
+
+    def checkpoint_identity(self):
+        return {
+            "components": [[name, self.weights[name], model_identity(provider)]
+                           for name, provider in self.components.items()],
+            "retain_component_energy": self.retain_component_energy,
+        }
 
     @property
     def components(self):

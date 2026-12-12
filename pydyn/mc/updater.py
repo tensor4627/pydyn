@@ -61,6 +61,16 @@ class MonteCarloUpdater:
     def finalize(self) -> None:
         """Finalize the updater lifecycle; the sampler owns no resources."""
 
+    def checkpoint_config(self):
+        """Describe restart settings, including route-independent sampler controls."""
+        from .checkpoint import sampler_configuration
+
+        return {
+            "interval": self.interval,
+            "attempts": self.attempts,
+            "sampler": sampler_configuration(self.sampler, include_evaluator=False),
+        }
+
     def state_dict(self, state: Any, conditions: Any) -> dict:
         """Snapshot cadence configuration and sampler state for restart.
 

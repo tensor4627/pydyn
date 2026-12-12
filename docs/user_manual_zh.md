@@ -34,6 +34,29 @@ PyDyn 支持 Python 3.10 及更高版本，并需要匹配的 CuPy/CUDA 环境�
 
 不可变的 `pydyn.dynamics.compiler` pointwise API 可组合受支持的 FP64 状态表达式。[不依赖私有模型的示例](../examples/dynamics/operator-compiler/run.py)展示生成区域并与独立 kernel 比较。力请求、几何发布、归约与未知回调仍是边界；生成区域覆盖率本身不是完整步加速证据。
 
+## 保存与续跑完整任务
+
+MD、蒙特卡洛和 FIRE 可在成功完成一步、一次扫描或一次迭代后将状态保存为单个 NPZ。
+定期存档按全局已完成步数触发，也可以单独保存。续跑时用相同的时间步长、原子顺序、
+势模型内容、力路由、权重和科学配置新建驱动器。
+
+```python
+sim.checkpoint_every(1000, "latest.npz")
+sim.run(2500)
+sim.save_checkpoint("latest.npz")
+# 新进程中先构建同配置的 fresh，在初始化或准备执行计划前恢复。
+fresh.restore_checkpoint("latest.npz")
+fresh.run(5000 - fresh.step_count)
+```
+
+恢复会跳过启动初始化器。定期存档需重新设置，GPU 执行计划需重新准备。
+内置输出文件会分段。独立 pyGAS 需指定新日志目录，并提供
+`PyGASForceModel.checkpoint_identity` 和 `checkpoint_config`，才能保存已提交的力和偏置历史。
+`pygas.pydyn` 专用格式继续用原接口读取。固定晶胞 NEP 多轨迹在同一步为每条轨迹分别存档，
+全部恢复后再推进。部分加载失败时请新建驱动器。只读原子帧可用
+`pydyn.checkpoint.read_checkpoint_frame(path)`，只依赖 NumPy。位置、动量和速度的单位
+分别为 Å、amu·Å/ps 和 Å/ps。
+
 ## 加速 HotPP 简明教程
 
 ### 1. 准备环境和模型
@@ -410,6 +433,12 @@ atoms = read("structure.xyz")
 state = State().from_atoms(atoms)
 ```
 
+`State.from_atoms()` 默认按 ASE 单位读取原子动量并转换为 amu·Å/ps
+（`momentum_units="ase"`）。ASE 结构没有动量时，导入后的原子动量为零。
+原先在导入后手动将 ASE 动量换算为 PyDyn 单位的脚本，请移除这一步。
+若旧脚本已将 PyDyn 单位的动量数值写入 ASE 对象，可用
+`State().from_atoms(atoms, momentum_units="pydyn")` 原样读入。
+
 `state.volume` 为 `abs(det(state.box))`，单位为 Angstrom³，返回零维 CuPy
 数组（未设置盒时为 `0.0`）。具体邻居表后端仍可能要求右手、非奇异晶胞。
 
@@ -435,9 +464,11 @@ D_ij=D0*(单位法向 × rhat_ij)。每条镜像键只出现一次；反向时�
 O(3) 变换中坐标/法向为极矢量，自旋/D/磁场为轴矢量。
 
 `EagerSOCMiaoForceModel(neighbors, loaded_model, cutoff=3.0)` 接收已加载
-state_dict 的 eager HOTPP SOC 模型，独立复制为 CUDA FP32 并冻结参数，保留输入
-磁矩梯度。eager 模块缺少 cutoff 元数据时显式传原始输入 cutoff，近邻须为覆盖它的
-完整有向列表。适配器仅保留严格位于模型截断内的边，并保留范围内的不同周期镜像。
+state_dict 的 eager HOTPP SOC 模型并独立复制。对于使用 `torch.save(model, path)`
+保存的可信 eager 模型，可用
+`EagerSOCMiaoForceModel(neighbors, model_file=path, cutoff=3.0)`。
+两个入口均冻结自有的 CUDA FP32 模型，保留输入磁矩梯度。模块缺少 cutoff
+元数据时显式传原始输入 cutoff，近邻须为覆盖它的完整有向列表。适配器仅保留严格位于模型截断内的边，并保留范围内的不同周期镜像。
 每次请求使用新的输入字典和计算图，保持原模型的特征定义。
 它请求 `magnetic_forces`，即完整 F_m=-∂E/∂m；不使用 HOTPP 的方向导数输出。
 
@@ -541,9 +572,10 @@ sim.finalize()
 `NVTBerendsen` 要求有限且为正的 `t_tau` 和目标温度。每步动量缩放限制在
 `[0.9, 1.1]` 内；在开平方前限制缩放因子的平方，使强降温步也不会因负根号产生 NaN。
 
-原子动量初始化和 LLG 热噪声使用 CuPy 全局随机流。在模拟设备上于初始化前调用
-`cp.random.seed(seed)`，可在相同软件、设备及随机抽样顺序下重放轨迹。穿插其他
-随机抽样会改变轨迹；目前不提供逐模拟独立随机流。
+若要重放一条新轨迹，请在模拟设备上于初始化前调用 `cp.random.seed(seed)`，
+并使用相同软件及启动抽样顺序。原子动量初始化使用 CuPy 全局随机流。每个 SIB
+算子从全局流抽取第一份噪声和一个种子，随后用自己的生成器抽取 LLG 热噪声。
+完整检查点会恢复该生成器。在所有噪声均取自全局流的旧版本中，同一种子可能产生不同轨迹。
 
 ### 最小化
 
@@ -672,8 +704,8 @@ sampler.load_state_dict(saved_sampler, restored_state, resolved_conditions)
 ```
 
 加载时会核对版本、move 名称、归一化权重、move 配置、计数器，以及恢复状态的
-当前能量，然后才允许继续运行。这是内存序列化 API；PyDyn 尚未定义统一的
-磁盘 MC checkpoint 格式。
+当前能量，然后才允许继续运行。这两个方法在内存中导出和载入采样器状态。
+要将受支持的 MC 任务完整保存到磁盘，请使用驱动器的[完整检查点](#保存与续跑完整任务)。
 
 当 sampler 嵌入 `Simulation` 时，两次 MC 更新之间的 MD 步会让 sampler 的
 能量缓存过期，直接 `sampler.state_dict()` 得到的快照可能无法通过恢复时的
@@ -1016,9 +1048,9 @@ sim.run(100)
 
 `TSPINNVE`、`TSPINNVT`、`SpinLLG`、`SpinNVTNoseHoover` 及法向 `SpinMTTKNPT` 可使用 `prepare(backend="device")`，通过原生数值节点执行，并在提供者／RNG 处明确交回 Python。报告标记为 `hybrid`，逐算子列出节点和交接原因；整步完成后的回调仍由原驱动按原顺序执行。本模式不扩展 pyGAS 的自旋采样支持域。
 
-计划有效期间活动自旋掩码／自由度须固定。自旋数值、动量和有效惯量可在公开边界修改；布局、算子／配置或扩展对象变化须重新准备。SIB 保留两次磁力请求、一次共享噪声及独立预测态。执行计划不是 checkpoint，本轮未引入通用随机自旋续算格式。该模式仍显式、实验性启用；原生节点覆盖不等于完整步加速。
+计划有效期间活动自旋掩码／自由度须固定。自旋数值、动量和有效惯量可在公开边界修改；布局、算子／配置或扩展对象变化须重新准备。SIB 保留两次磁力请求、一次共享噪声及独立预测态。从[完整检查点](#保存与续跑完整任务)恢复后重新准备执行计划。该模式仍显式、实验性启用；原生节点覆盖不等于完整步加速。
 
-自旋测速明确区分夹具：`benchmark_layered_spin --fixture bulk32` 使用 32 位点验证体系，`--fixture pair` 使用双位点体系，限制 Heisenberg 参考提供者昂贵的逐轴去重比较开销。每组两条路径的夹具和参数完全相同，小夹具结果不能外推大体系吞吐。Canonical spin 的跨模式状态恢复使用独立持有的 `State.copy()` 快照验证，不新增磁盘 checkpoint 格式。
+自旋测速明确区分夹具：`benchmark_layered_spin --fixture bulk32` 使用 32 位点验证体系，`--fixture pair` 使用双位点体系，限制 Heisenberg 参考提供者昂贵的逐轴去重比较开销。每组两条路径的夹具和参数完全相同，小夹具结果不能外推大体系吞吐。Canonical spin 的跨模式执行计划对照使用独立持有的 `State.copy()` 快照。
 
 ### 注册自定义算子与局部 Python 交接
 

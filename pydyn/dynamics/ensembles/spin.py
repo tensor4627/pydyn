@@ -66,6 +66,36 @@ class SIBSpinOp(Operator):
             cp.sqrt(2 * self.alpha_t * e_to_omega) / llg_damping_norm
         )  # no mu_i, kT, and dt
 
+        self._noise_rng = None
+
+    def checkpoint_config(self):
+        return {"alpha_t": float(self.alpha_t)}
+
+    def state_dict(self, state, conditions):
+        from .._random_checkpoint import cuda_generator_state
+
+        return {"rng": None if self._noise_rng is None
+                else cuda_generator_state(self._noise_rng)}
+
+    def load_state_dict(self, payload, state, conditions):
+        from .._random_checkpoint import load_cuda_generator_state
+
+        if set(payload) != {"rng"}:
+            raise ValueError("Invalid SIB noise checkpoint")
+        rng = None
+        if payload["rng"] is not None:
+            with state.spin.vector.device:
+                rng = cp.random.default_rng(0)
+                load_cuda_generator_state(rng, payload["rng"])
+        self._noise_rng = rng
+
+    def draw_noise(self, n_atoms):
+        if self._noise_rng is None:
+            noise = cp.random.randn(n_atoms, 3)
+            self._noise_rng = cp.random.default_rng(int(cp.random.randint(2**31)))
+            return noise
+        return self._noise_rng.standard_normal((n_atoms, 3))
+
     def apply(self, state, context, dt):
         """Update spins using semi-implicit integrator with thermal noise.
         使用带热噪声的半隐式积分器更新自旋。
@@ -80,7 +110,7 @@ class SIBSpinOp(Operator):
             spin.inv_magnitude * kT * dt
         )
 
-        noise = cp.random.randn(state.N, 3)
+        noise = self.draw_noise(state.N)
         omega = self.calc_omega(state, context, noise)
         spins_predict = sib_transform(spin.vector, omega)
         state_p = state.copy()

@@ -1,4 +1,4 @@
-"""Optional component state collection, without importing optional integrations.
+"""Read atomic frames from driver checkpoints and manage component companions.
 
 The companion format supplements an atomic frame. Restore the matching core
 state and clock, configure the same components, then restore their state. It
@@ -6,15 +6,91 @@ does not instantiate classes or restore execution plans.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import shutil
+from typing import TYPE_CHECKING
 import uuid
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from ase import Atoms
+
+
+_DRIVER_SCHEMA = "pydyn-driver-checkpoint-v1"
+_MODEL_STATE_SCHEMA = "pydyn-driver-checkpoint-v2"
+_CORE_FIELDS = ("r", "p", "m", "atomic_number", "box", "pbc")
+_DRIVER_UNITS = {"r": "angstrom", "box": "angstrom", "p": "amu*angstrom/ps",
+                 "m": "amu", "time": "ps", "energy": "eV"}
+
+
+@dataclass(frozen=True, eq=False)
+class CheckpointFrame:
+    """One completed driver step with independently owned NumPy arrays.
+
+    Positions and cell are in Å, masses in amu, and momenta in amu·Å/ps.
+    Fields absent from the saved atomic State remain None.
+    """
+
+    step: int
+    positions: np.ndarray | None
+    atomic_numbers: np.ndarray | None
+    masses: np.ndarray | None
+    cell: np.ndarray | None
+    pbc: np.ndarray | None
+    momenta: np.ndarray | None
+
+    @property
+    def velocities(self) -> np.ndarray | None:
+        """Atomic velocities in Å/ps when both momenta and masses were saved."""
+        if self.momenta is None or self.masses is None:
+            return None
+        return self.momenta / self.masses[:, None]
+
+    def to_atoms(self) -> Atoms:
+        """Build an independent ASE structure and convert recorded momenta to ASE units."""
+        from ase import Atoms, units
+
+        if self.positions is None or self.atomic_numbers is None:
+            raise ValueError("ASE conversion requires saved positions and atomic numbers")
+        atoms = Atoms(numbers=self.atomic_numbers, positions=self.positions, masses=self.masses,
+                      cell=self.cell, pbc=self.pbc)
+        if self.momenta is not None and self.masses is not None:
+            atoms.set_momenta(self.momenta / (1000.0 * units.fs))
+        return atoms
+
+
+def _read_driver_metadata(arrays):
+    meta = json.loads(arrays["metadata"].tobytes().decode("utf8"))
+    if (not isinstance(meta, dict) or meta.get("schema") not in (_DRIVER_SCHEMA, _MODEL_STATE_SCHEMA)
+            or meta.get("units") != _DRIVER_UNITS):
+        raise ValueError("Unsupported checkpoint schema or units")
+    if type(meta.get("step")) is not int or meta["step"] < 0:
+        raise ValueError("Invalid checkpoint step")
+    return meta
+
+
+def _encoded_dict(node):
+    tag, items = node
+    if tag != "dict":
+        raise ValueError("Expected a checkpoint dictionary")
+    return dict(items)
+
+
+def read_checkpoint_frame(path: str | os.PathLike[str]) -> CheckpointFrame:
+    """Read the shared atomic State and step without loading a driver or force model."""
+    with np.load(path, allow_pickle=False) as arrays:
+        meta = _read_driver_metadata(arrays)
+        state = _encoded_dict(_encoded_dict(meta["data"])["state"])
+        fields = {name: _decode(state[name], arrays) for name in _CORE_FIELDS}
+    return CheckpointFrame(step=meta["step"], positions=fields["r"],
+                           atomic_numbers=fields["atomic_number"], masses=fields["m"],
+                           cell=fields["box"], pbc=fields["pbc"], momenta=fields["p"])
 
 
 def copy_payload(value):
@@ -59,7 +135,7 @@ def _components(sim):
         load = getattr(component, 'load_state_dict', None)
         if (save is None) != (load is None) or (save is not None and
                 (not callable(save) or not callable(load))):
-            raise TypeError('Stateful components must expose both callable state methods')
+            raise TypeError(f'{type(component).__qualname__} in {kind}[{slot}] must expose both callable state methods')
         descriptor = {'slots': [[kind, slot]],
                       'type': type(component).__module__ + '.' + type(component).__qualname__,
                       'stateful': save is not None}
@@ -94,7 +170,7 @@ def collect_component_state(sim):
             'layout': [descriptor for descriptor, _ in records], 'payloads': payloads}
 
 
-def restore_component_state(sim, saved):
+def restore_component_state(sim, saved, *, model_states=()):
     """Restore configured objects at the same core-state clock, with no class loading.
 
     Layout/clock errors leave components untouched. A component-load failure
@@ -117,9 +193,14 @@ def restore_component_state(sim, saved):
                 not descriptor['stateful'] and payload is not None):
             raise ValueError('Component checkpoint payload type mismatch')
     try:
+        before_models, after_models = [], []
         for (descriptor, component), payload in zip(records, owned):
             if descriptor['stateful']:
-                component.load_state_dict(payload, sim.state, sim.conditions)
+                # Hooks and embedded MC may evaluate forces while restoring.
+                group = after_models if descriptor['slots'][0][0] in ("hook", "updater") else before_models
+                group.append((component, payload))
+        for component, payload in (*before_models, *model_states, *after_models):
+            component.load_state_dict(payload, sim.state, sim.conditions)
         sim.invalidate_caches()
     except BaseException as error:
         sim._hook_error(error)

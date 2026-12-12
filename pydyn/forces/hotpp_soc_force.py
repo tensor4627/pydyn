@@ -1,21 +1,28 @@
 """Frozen eager HOTPP SOC magnetic fields for the ordinary SIB integrator."""
 
 import copy
+import hashlib
+from io import BytesIO
 import math
+from pathlib import Path
 
 import cupy as cp
 import torch
 
 from .ml import TorchMLForceModel
+from .checkpoint import eager_model_fingerprint, neighbor_identity
 from ._fixed_spin import fixed_spin_inputs, validate_spin_geometry, validate_spin_packet
 from ._validation import validate_neighbor_packet
 from .properties import MAGNETIC_ENERGY, MAGNETIC_FORCES, POTENTIAL_ENERGY, SPIN_TORQUES
 
 
 class EagerSOCMiaoForceModel(TorchMLForceModel):
-    """Own a frozen FP32 CUDA copy of an already loaded eager HOTPP model.
+    """Own a frozen FP32 CUDA eager HOTPP model.
 
-    Parameters are frozen; input magnetic moments remain differentiable.
+    Provide an already loaded eager module or a trusted ``model_file``
+    created with ``torch.save(model, path)``. A loaded module supplied by the
+    caller is copied. An external model file is fingerprinted from the exact
+    bytes used for loading. Input magnetic moments remain differentiable.
     HOTPP's original ``magnetic_forces_p = -dE/dm`` is retained in full, and
     ``spin_torques = nominal_moment * magnetic_forces`` supplies existing SIB.
     No direction projection or cross product is applied here. The original
@@ -36,14 +43,23 @@ class EagerSOCMiaoForceModel(TorchMLForceModel):
     cache_state_fields = None
     cache_context_fields = frozenset()
 
-    def __init__(self, neighbor_list, model, *, cutoff=None, magnetic_mask=None):
+    def __init__(self, neighbor_list, model=None, *, model_file=None, cutoff=None, magnetic_mask=None):
         super().__init__()
-        if not isinstance(model, torch.nn.Module) or isinstance(model, torch.jit.ScriptModule):
-            raise TypeError("Provide an already loaded eager torch.nn.Module, not TorchScript")
+        if (model is None) == (model_file is None):
+            raise ValueError("Provide exactly one of model or model_file")
         if getattr(neighbor_list, "list_type", None) != "full":
             raise ValueError("Eager HOTPP SOC requires a full directed neighbor list")
+        self._checkpoint_model_sha256 = None
+        if model_file is not None:
+            artifact = Path(model_file).read_bytes()
+            self._checkpoint_model_sha256 = hashlib.sha256(artifact).hexdigest()
+            model = torch.load(BytesIO(artifact), map_location="cpu", weights_only=False)
+        if not isinstance(model, torch.nn.Module) or isinstance(model, torch.jit.ScriptModule):
+            raise TypeError("Provide an eager torch.nn.Module or trusted eager model_file")
+        if model_file is None:
+            model = copy.deepcopy(model)
         self.device = torch.cuda.current_device()
-        self.model = copy.deepcopy(model).to(device=f"cuda:{self.device}", dtype=torch.float32)
+        self.model = model.to(device=f"cuda:{self.device}", dtype=torch.float32)
         self.model.eval().requires_grad_(False)
         # Training-time eager MultiAtomicModule need not serialize a cutoff;
         # callers must supply its original input configuration in that case.
@@ -56,6 +72,13 @@ class EagerSOCMiaoForceModel(TorchMLForceModel):
         self.neighbor_list = neighbor_list
         self.magnetic_mask = None if magnetic_mask is None else cp.array(magnetic_mask, copy=True)
         self.evaluation_count = 0
+
+    def checkpoint_identity(self):
+        weights = (eager_model_fingerprint(self.model) if self._checkpoint_model_sha256 is None
+                   else {"artifact_sha256": self._checkpoint_model_sha256})
+        return {"weights": weights, "cutoff": self.cutoff,
+                "neighbors": neighbor_identity(self.neighbor_list),
+                "magnetic_mask": None if self.magnetic_mask is None else cp.asnumpy(self.magnetic_mask)}
 
     def neighbor_request(self):
         from pydyn.neighbors import NeighborRequest

@@ -6,6 +6,7 @@ import cupy as cp
 import numpy as np
 
 from .base import ForceModel
+from .checkpoint import neighbor_identity
 from .cache import GEOMETRY_FIELDS, neighbor_parameter_key
 from .heisenberg_force import HeisenbergForceModel
 from .properties import MAGNETIC_ENERGY, MAGNETIC_FORCES
@@ -47,6 +48,10 @@ class LandauHeisenbergForceModel(ForceModel):
         self.neighbor_list = neighbor_list
         self._topology_cache = None
         self._adjacency_cache = None
+
+    def checkpoint_identity(self):
+        return {"a": self.a, "b": self.b, "J": self.J, "cutoff": self.cutoff,
+                "neighbors": neighbor_identity(self.neighbor_list)}
 
     def compute(self, state, context, properties: Optional[List[str]] = None):
         """Compute requested magnetic energy and forces from full spins."""

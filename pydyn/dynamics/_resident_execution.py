@@ -162,7 +162,6 @@ class ResidentExecution:
         from ._native_neighbor_kernels import kernel_packet
         from .ensembles import nhc, _drive_kernels
         from .ensembles.barostat_work import external_work_gradient_tensor
-        from ..forces.nep_force import _Engine
         from ase.data import atomic_numbers
         self.sim, self.plan = sim, plan
         instructions = getattr(plan, "native_operator_program", None)
@@ -191,7 +190,7 @@ class ResidentExecution:
         else:
             shared_parameters = thermal[0].parameters if thermal else cp.asarray([3.*state.N,.026,1.])
             arrays.update(thermal0=shared_parameters,thermal1=shared_parameters)
-        self.engine = _Engine(self.physical._lib, self.physical.model_file, state.N, state.r.device.id)
+        self.engine = self.physical._new_engine(state.N, state.r.device.id)
         elements = np.asarray([atomic_numbers[s] for s in self.physical.symbols])
         numbers = cp.asnumpy(state.atomic_number)
         if not np.isin(numbers,elements).all():
@@ -409,7 +408,7 @@ class ResidentExecution:
 
     def run(self,nsteps):
         from operator import index
-        from ..observers import due_observers
+        from ..observers import due_observers, notify_observer
         nsteps = index(nsteps)
         if nsteps <= 0:
             return
@@ -426,7 +425,7 @@ class ResidentExecution:
             if interval is not None and self.sim.step_count % interval == 0:
                 self.binding.write_logs()
             for observer in due_observers(self.sim.observers, self.sim.step_count):
-                observer(self.sim)
+                notify_observer(observer, self.sim)
                 self.plan.validate()
                 self.publish_boundary()
 
@@ -455,6 +454,7 @@ class ResidentExecution:
         if nsteps:
             self._publish()
             self.sim.conditions=self.sim.context.resolve(step=self.sim.step_count-1,time=self.program.last_time)
+            self.sim._conditions_clock = (self.sim.step_count - 1, self.program.last_time)
 
     def _record_force_calls(self):
         calls = self.program.force_calls

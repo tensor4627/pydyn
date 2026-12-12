@@ -313,7 +313,7 @@ class HybridExecution:
         self.sib_storage.extend((noise,drift,factor,predicted))
         self.scalar_snapshots.append((op,op.noise_base.copy()))
         self.capture(lambda s:nodes.sib_factors(s.spin,op,dt,self.parameters,drift,factor),state,dummy)
-        self.boundary(index,'CuPy random draw',lambda:cp.copyto(noise,cp.random.randn(state.N,3)))
+        self.boundary(index,'CuPy random draw',lambda:cp.copyto(noise,op.draw_noise(state.N)))
         self.request(index,op,SPIN_TORQUES,self.force)
         self.capture(lambda s:nodes.sib_update(s.spin.vector,s.spin.vector,self.force,noise,drift,factor,
             op.alpha_t,predicted,True),state,dummy)

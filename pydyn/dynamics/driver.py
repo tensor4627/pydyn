@@ -9,6 +9,7 @@ from typing import List, Optional, Any
 import inspect
 import time
 
+from .._driver_checkpoint import CheckpointDriver
 from ..forces.cache import normalize_fields
 from ..forces.ownership import component_evaluators, distinct_evaluators
 
@@ -17,6 +18,7 @@ from ..observers import (
     due_observers,
     finalize_observers,
     initialize_observers,
+    notify_observer,
     notify_observers,
 )
 from ..protocols import (
@@ -27,7 +29,7 @@ from ..protocols import (
 )
 
 
-class Simulation:
+class Simulation(CheckpointDriver):
     """Main simulation driver for molecular dynamics.
     分子动力学模拟的主驱动程序。
 
@@ -101,6 +103,11 @@ class Simulation:
         self._execution_plan = None
         self._prepared_run_depth = 0
 
+    @staticmethod
+    def _checkpoint_adapter():
+        from . import checkpoint
+        return checkpoint
+
     def attach(self, callback: ObserverCallable, interval: int = 1) -> CallbackObserver:
         """Register ``callback(sim)`` after every N completed steps.
 
@@ -114,7 +121,7 @@ class Simulation:
         """
         observer = CallbackObserver(callback, interval=interval)
         if self._initialized:
-            observer.initialize()
+            initialize_observers((observer,), self._output_segments)
         self.observers.append(observer)
         return observer
 
@@ -153,10 +160,12 @@ class Simulation:
             step=self.step_count,
             time=self.time,
         )
+        self._conditions_clock = (self.step_count, self.time)
         return self.conditions
 
     def initialize(self) -> None:
         """Initialize state, extensions, hooks and observers once."""
+        self._checkpoint_started = True
         if self._failed:
             raise RuntimeError("Failed trajectory requires a fresh checkpoint restore")
         try:
@@ -231,7 +240,7 @@ class Simulation:
             self.invalidate_caches()
 
         self._call_hooks("on_initialize", self)
-        initialize_observers(self.observers)
+        initialize_observers(self.observers, self._output_segments)
 
         self._initialized = True
 
@@ -263,6 +272,7 @@ class Simulation:
         ``optimize=False`` clears the plan while retaining the current state.
         Structural edits require another prepare(); numerical arrays stay live.
         """
+        self._checkpoint_started = True
         if backend not in ("auto", "device"):
             raise ValueError("backend must be auto or device")
         start = time.perf_counter()
@@ -330,6 +340,7 @@ class Simulation:
             raise RuntimeError("Failed trajectory requires a fresh checkpoint restore")
         if self._execution_plan is not None and not self._prepared_run_depth:
             self._execution_plan.validate()
+        self._checkpoint_started = self._checkpoint_busy = True
         try:
             native = getattr(self._execution_plan, "resident_execution", None)
             if native is not None:
@@ -337,8 +348,14 @@ class Simulation:
             else:
                 self._step()
         except BaseException as error:
+            self._checkpoint_ready = False
             self._hook_error(error)
             raise
+        finally:
+            self._checkpoint_busy = False
+        self._checkpoint_ready = True
+        if not self._prepared_run_depth:
+            self._checkpoint_after_step()
 
     def _step(self) -> None:
         """Advance the simulation by one timestep.
@@ -393,7 +410,7 @@ class Simulation:
             notify_observers(self.observers, self)
         else:
             for observer in due_observers(self.observers, self.step_count):
-                observer(self)
+                notify_observer(observer, self)
                 self._execution_plan.validate()
 
     def force_evaluators(self):
@@ -423,6 +440,20 @@ class Simulation:
         Args:
             nsteps: Number of timesteps to simulate. / 要模拟的时间步数。
         """
+        if self._failed:
+            raise RuntimeError("Failed trajectory requires a fresh checkpoint restore")
+        self._checkpoint_started = True
+        if self._checkpoint_interval is None or nsteps <= 0:
+            return self._run(nsteps)
+        from operator import index
+        remaining = index(nsteps)
+        while remaining:
+            count = min(remaining, self._checkpoint_interval - self.step_count % self._checkpoint_interval)
+            self._run(count)
+            self._checkpoint_after_step()
+            remaining -= count
+
+    def _run(self, nsteps):
         if self._execution_plan is not None:
             self._execution_plan.validate()
         begin_run = getattr(self.ensemble, "begin_run", None)
@@ -439,10 +470,15 @@ class Simulation:
                     if self._failed:
                         raise RuntimeError("Failed trajectory requires a fresh checkpoint restore")
                     try:
+                        self._checkpoint_busy = True
                         native.run(nsteps)
+                        if nsteps > 0:
+                            self._checkpoint_ready = True
                     except BaseException as error:
                         self._hook_error(error)
                         raise
+                    finally:
+                        self._checkpoint_busy = False
                 else:
                     for _ in range(nsteps):
                         self.step()
@@ -456,6 +492,9 @@ class Simulation:
             else:
                 if end_run is not None:
                     end_run()
+        except BaseException:
+            self._checkpoint_ready = False
+            raise
         finally:
             self._prepared_run_depth -= 1
 
@@ -471,7 +510,7 @@ class Simulation:
                 finalize = getattr(updater, "finalize", None)
                 if finalize is not None:
                     finalize()
-            finalize_observers(self.observers)
+            finalize_observers(self.observers, self._output_segments)
         finally:
             self._call_hooks("on_finalize", self)
 

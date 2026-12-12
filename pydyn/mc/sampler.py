@@ -336,6 +336,18 @@ class MetropolisSampler:
             raise ValueError(f"{name} must be a nonnegative integer")
         return result
 
+    def _verify_current_energy(self, state, conditions, saved_energy, *, mismatch):
+        self.energy.invalidate()
+        actual_energy = self._real_scalar(
+            self.energy.total_energy(state, conditions), "current_energy"
+        )
+        if not math.isfinite(actual_energy):
+            raise ValueError("current_energy must be finite")
+        if not math.isclose(
+            actual_energy, saved_energy, rel_tol=1e-12, abs_tol=1e-12
+        ):
+            raise ValueError(mismatch)
+
     def load_state_dict(
         self, saved: Mapping[str, Any], state: Any, conditions: Any
     ) -> None:
@@ -397,18 +409,10 @@ class MetropolisSampler:
             move.validate(state, conditions)
         self.energy.validate(state, conditions)
         self.target.validate(conditions)
-        self.energy.invalidate()
-        actual_energy = self._real_scalar(
-            self.energy.total_energy(state, conditions), "current_energy"
+        self._verify_current_energy(
+            state, conditions, saved_energy,
+            mismatch="current_energy does not match the restored state energy",
         )
-        if not math.isfinite(actual_energy):
-            raise ValueError("current_energy must be finite")
-        if not math.isclose(
-            actual_energy, saved_energy, rel_tol=1e-12, abs_tol=1e-12
-        ):
-            raise ValueError(
-                "current_energy does not match the restored state energy"
-            )
 
         previous_stream = self.random_stream.state_dict()
         try:
@@ -418,6 +422,7 @@ class MetropolisSampler:
             raise
         self.attempt_count = attempt_count
         self.statistics = statistics
-        self.current_energy = actual_energy
+        # Keep the accumulated scalar after independently verifying its value.
+        self.current_energy = saved_energy
         self._state = state
         self._initialized = True

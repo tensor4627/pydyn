@@ -4,6 +4,7 @@ from typing import Any, Iterable, List, Optional
 
 import numpy as np
 
+from .._driver_checkpoint import CheckpointDriver
 from .._validation import _validate_positive_real
 from ..observers import finalize_observers, initialize_observers, notify_observers
 
@@ -30,7 +31,7 @@ def _nonnegative_integer(value: Any, name: str) -> int:
     return result
 
 
-class MonteCarlo:
+class MonteCarlo(CheckpointDriver):
     """Drive a sampler in sweeps that carry no physical-time meaning."""
 
     def __init__(
@@ -54,6 +55,16 @@ class MonteCarlo:
         self.step_count = 0
         self._initialized = False
 
+    @staticmethod
+    def _checkpoint_adapter():
+        from . import checkpoint
+        return checkpoint
+
+    def _check_entry(self):
+        if getattr(self, "_failed", False):
+            raise RuntimeError("Failed trajectory requires a fresh checkpoint restore")
+        self._checkpoint_started = True
+
     @property
     def attempt_count(self) -> int:
         """Return the sampler's completed attempt count."""
@@ -75,6 +86,7 @@ class MonteCarlo:
 
     def initialize(self) -> None:
         """Initialize sampler and observers once."""
+        self._check_entry()
         if self._initialized:
             return
         conditions = self._resolve_conditions()
@@ -90,6 +102,19 @@ class MonteCarlo:
 
     def step(self) -> None:
         """Run one sweep, increment the sweep counter, and notify observers."""
+        self._check_entry()
+        self._checkpoint_busy = True
+        try:
+            self._sweep()
+        except BaseException:
+            self._checkpoint_ready = False
+            raise
+        finally:
+            self._checkpoint_busy = False
+        self._checkpoint_ready = True
+        self._checkpoint_after_step()
+
+    def _sweep(self):
         if not self._initialized:
             self.initialize()
         conditions = self._resolve_conditions()
@@ -102,10 +127,11 @@ class MonteCarlo:
 
     def run(self, nsweeps: int) -> None:
         """Run a nonnegative number of Monte Carlo sweeps."""
+        self._check_entry()
         count = _nonnegative_integer(nsweeps, "nsweeps")
         for _ in range(count):
             self.step()
 
     def finalize(self) -> None:
         """Finalize observer resources."""
-        finalize_observers(self.observers)
+        finalize_observers(self.observers, self._output_segments)

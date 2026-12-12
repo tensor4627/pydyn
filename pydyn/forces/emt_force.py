@@ -15,6 +15,13 @@ class EMTForceModel(ForceModel):
         super().__init__()
         self.calculator = EMT()
 
+    def checkpoint_identity(self):
+        from ase import __version__
+
+        if type(self.calculator) is not EMT:
+            raise TypeError("EMT calculator replacement requires a custom force provider")
+        return {"ase_version": __version__, "parameters": dict(self.calculator.parameters)}
+
     def cache_parameter_key(self):
         return (id(self.calculator), dict(self.calculator.parameters))
 

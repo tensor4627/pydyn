@@ -19,6 +19,7 @@ from .._validation import _validate_positive_real
 from ..neighbors import NeighborRequest
 from ._validation import validate_external_half_images, validate_neighbor_packet
 from .base import ForceModel
+from .checkpoint import neighbor_identity
 from .cache import GEOMETRY_FIELDS, InputSnapshot, neighbor_parameter_key
 from .properties import FORCES, POTENTIAL_ENERGY, VIRIAL
 
@@ -89,6 +90,14 @@ class UFMForceModel(ForceModel):
         self.neighbor_list = neighbor_list
         self.pair_parameters = MappingProxyType(parameters)
         self._species_snapshot = None
+
+    def checkpoint_identity(self):
+        return {
+            "pairs": [[list(pair), params.epsilon, params.sigma, params.cutoff, params.shifted]
+                      for pair, params in sorted(self.pair_parameters.items())],
+            "cutoff": self.cutoff,
+            "neighbors": neighbor_identity(self.neighbor_list),
+        }
 
     def _validate_neighbor_contract(self, neighbor_list):
         if getattr(neighbor_list, "list_type", None) != "half":

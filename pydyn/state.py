@@ -6,10 +6,12 @@ atomic positions, momenta, masses, and auxiliary properties like spins
 and thermostat/barostat variables.
 """
 
+from contextlib import nullcontext
+import numpy as np
 from typing import Optional, Dict, Any, Union
 import cupy as cp
 from .constants import Constants
-from ase import Atoms
+from ase import Atoms, units
 
 
 class State:
@@ -206,19 +208,24 @@ class State:
             return 0.0
         return cp.abs(cp.linalg.det(self.box))
 
-    def from_atoms(self, atoms: Atoms) -> "State":
+    def from_atoms(self, atoms: Atoms, *, momentum_units="ase") -> "State":
         """Load state from an ASE Atoms object.
         从 ASE Atoms 对象加载状态。
 
         Args:
+            momentum_units: Convert ASE momenta to amu Angstrom/ps by default.
+                Use "pydyn" for arrays already stored in these units.
             atoms: ASE Atoms object. / ASE Atoms 对象。
 
         Returns:
             Self for method chaining. / 自身以便方法链接。
         """
+        if momentum_units not in ("ase", "pydyn"):
+            raise ValueError("momentum_units must be ase or pydyn")
         self.N = len(atoms)
         self.r = cp.array(atoms.get_positions())
-        self.p = cp.array(atoms.get_momenta())
+        momenta = atoms.get_momenta()
+        self.p = cp.array(momenta * (1000.0 * units.fs) if momentum_units == "ase" else momenta)
         self.m = cp.array(atoms.get_masses())
         self.box = cp.array(atoms.get_cell())
         self.atomic_number = cp.array(atoms.get_atomic_numbers())
@@ -475,6 +482,12 @@ class SpinExtension(Extension):
         """
         return cp.allclose(self.spins, other.spins, atol=1e-7)
 
+    def state_dict(self, state, conditions):
+        return _extension_state_dict(self)
+
+    def load_state_dict(self, payload, state, conditions):
+        _load_extension_state(self, payload, ())
+
     def copy(self) -> "SpinExtension":
         """Create a copy of this extension.
         创建此扩展的副本。
@@ -720,6 +733,12 @@ class CanonicalSpinExtension(Extension):
         atoms.info["spin_momenta"] = cp.asnumpy(self.momenta)
         atoms.info["spin_inertias"] = cp.asnumpy(self.inertias)
         atoms.info["spin_active_mask"] = cp.asnumpy(self.active_mask)
+
+    def state_dict(self, state, conditions):
+        return _extension_state_dict(self)
+
+    def load_state_dict(self, payload, state, conditions):
+        _load_extension_state(self, payload, ('inertias', 'active_mask', '_spin_dof'))
 
     def copy(self) -> "CanonicalSpinExtension":
         """Return an independent canonical spin phase-space copy."""
@@ -1065,6 +1084,12 @@ class TSPINNHThermostatExtension(Extension):
         )
         self.spin_dof = None if spin_dof is None else int(spin_dof)
 
+    def state_dict(self, state, conditions):
+        return _extension_state_dict(self)
+
+    def load_state_dict(self, payload, state, conditions):
+        _load_extension_state(self, payload, ('t_tau', 'tchain', 'reference_target_temp', 'spin_dof'))
+
     def copy(self) -> "TSPINNHThermostatExtension":
         """Return an independent copy of chain state and configuration."""
         return self.__class__(
@@ -1110,21 +1135,29 @@ def _extension_state_dict(extension):
 
 def _load_extension_state(extension, payload, configuration):
     from .checkpoint import copy_payload
+    from ._driver_checkpoint import require_match
     if not isinstance(payload, dict) or set(payload) != set(vars(extension)):
         raise ValueError("Extension checkpoint fields differ")
     owned = copy_payload(payload)
+    for name in configuration:
+        try:
+            require_match(owned[name], copy_payload(getattr(extension, name)), f"extension.{name}")
+        except ValueError as error:
+            raise ValueError(f"Extension checkpoint configuration differs: {name}") from error
     for name, current in vars(extension).items():
         incoming = owned[name]
-        if name in configuration and incoming != current:
-            raise ValueError(f"Extension checkpoint configuration differs: {name}")
-        if isinstance(current, cp.ndarray):
-            candidate = cp.asarray(incoming)
-            if candidate.shape != current.shape or candidate.dtype != current.dtype:
+        if isinstance(current, (cp.ndarray, np.ndarray)):
+            if not isinstance(incoming, np.ndarray) or (
+                    incoming.shape != current.shape or incoming.dtype != current.dtype):
                 raise ValueError(f"Extension checkpoint array layout differs: {name}")
-            if not bool(cp.isfinite(candidate).all()) or (name in ("Q", "W")
-                    and not bool((candidate > 0).all())):
-                raise ValueError(f"Invalid extension checkpoint values: {name}")
-            owned[name] = candidate.copy()
+            xp = np if isinstance(current, np.ndarray) else cp
+            device = nullcontext() if xp is np else current.device
+            with device:
+                candidate = xp.asarray(incoming)
+                if not bool(xp.isfinite(candidate).all()) or (name in ("Q", "W")
+                        and not bool((candidate > 0).all())):
+                    raise ValueError(f"Invalid extension checkpoint values: {name}")
+                owned[name] = candidate
         elif (current is None) != (incoming is None):
             raise ValueError(f"Extension checkpoint optional field differs: {name}")
     vars(extension).update(owned)

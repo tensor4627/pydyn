@@ -64,6 +64,7 @@ class FIRE:
                 / 初始速度混合参数。
             f_alpha: Factor to decrease alpha. / 减小 alpha 的因子。
         """
+        self.dt_start = dt_start
         self.dt = dt_start
         self.dt_max = dt_max
         self.N_min = N_min

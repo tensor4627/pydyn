@@ -1,5 +1,6 @@
 """Real CUDA/autograd checks; run independently of tests/conftest.py."""
 import copy
+from hashlib import sha256
 from types import SimpleNamespace
 
 import cupy as cp
@@ -11,7 +12,9 @@ from pydyn import State, SimulationContext
 from pydyn.constants import Constants
 from pydyn.state import SpinExtension
 from pydyn.forces import EagerSOCMiaoForceModel, ForceEvaluator
+from pydyn.forces.checkpoint import model_identity
 from pydyn.forces.properties import MAGNETIC_ENERGY, MAGNETIC_FORCES, SPIN_TORQUES
+from pydyn.dynamics import Simulation, SpinLLG
 from pydyn.dynamics.ensembles.spin import SIBSpinOp
 from pydyn.neighbors import SmallCellNeighborList
 
@@ -57,6 +60,45 @@ def evaluate(provider, state):
 
 def adapter(model=None):
     return EagerSOCMiaoForceModel(SmallCellNeighborList(3.), AnalyticSOC() if model is None else model)
+
+
+def test_file_backed_soc_checkpoint_uses_loaded_artifact(tmp_path):
+    model_path = tmp_path / "soc.pt"
+    matching_path = tmp_path / "same-model.pt"
+    checkpoint = tmp_path / "latest.npz"
+    torch.save(AnalyticSOC(), model_path)
+    matching_path.write_bytes(model_path.read_bytes())
+
+    def configured(path):
+        force = EagerSOCMiaoForceModel(SmallCellNeighborList(3.0), model_file=path)
+        sim = Simulation(
+            state_for(), SimulationContext(target_temp=300.0), 0.001, [],
+            SpinLLG(ForceEvaluator.from_model(force)),
+        )
+        return sim, force
+
+    cp.random.seed(2026)
+    control, _ = configured(matching_path)
+    control.run(4)
+
+    cp.random.seed(2026)
+    partial, force = configured(model_path)
+    partial.run(2)
+    expected = sha256(matching_path.read_bytes()).hexdigest()
+    torch.save(AnalyticSOC(radial=.04), model_path)
+    assert model_identity(force)["configuration"]["weights"]["artifact_sha256"] == expected
+    partial.save_checkpoint(checkpoint)
+
+    wrong, _ = configured(model_path)
+    with pytest.raises(ValueError, match="artifact_sha256"):
+        wrong.restore_checkpoint(checkpoint)
+
+    resumed, _ = configured(matching_path)
+    resumed.restore_checkpoint(checkpoint)
+    resumed.run(2)
+    assert resumed.step_count == control.step_count == 4
+    assert resumed.time == control.time
+    cp.testing.assert_array_equal(resumed.state.spin.vector, control.state.spin.vector)
 
 
 def test_full_raw_gradient_freezing_fresh_graph_and_independent_storage():

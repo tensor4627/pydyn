@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import hashlib
+from io import BytesIO
 from pathlib import Path
 
 import cupy as cp
 import torch
 
 from .ml import TorchMLForceModel
+from .checkpoint import eager_model_fingerprint, neighbor_identity
 from .cache import GEOMETRY_FIELDS, InputSnapshot, neighbor_parameter_key
 from .properties import (
     FORCES,
@@ -42,7 +45,12 @@ class MiaoForceModel(TorchMLForceModel):
         super().__init__()
         if getattr(neighbor_list, "list_type", "full") != "full":
             raise ValueError("HotPP requires a full directed neighbor list")
-        self.model = self.load_torchscript_model(model_file)
+        if type(self).load_torchscript_model is TorchMLForceModel.load_torchscript_model:
+            artifact = Path(model_file).read_bytes()
+            self._checkpoint_model_sha256 = hashlib.sha256(artifact).hexdigest()
+            self.model = self.load_torchscript_model(BytesIO(artifact))
+        else:
+            self.model = self.load_torchscript_model(model_file)
         self.cutoff = float(self.model.cutoff.detach().cpu().numpy())
         self.spin = spin
         self.neighbor_list = neighbor_list
@@ -51,6 +59,10 @@ class MiaoForceModel(TorchMLForceModel):
             self.implemented_properties.extend(
                 [SPIN_TORQUES, MAGNETIC_FORCES, MAGNETIC_ENERGY]
             )
+
+    def checkpoint_identity(self):
+        return {"artifact_sha256": self._checkpoint_model_sha256, "spin": self.spin,
+                "cutoff": self.cutoff, "neighbors": neighbor_identity(self.neighbor_list)}
 
     def map_properties(self, properties):
         model_properties = super().map_properties(properties)
@@ -163,10 +175,11 @@ class OptimizedMiaoForceModel(TorchMLForceModel):
             raise ValueError("Provide exactly one of model or model_file")
         if getattr(neighbor_list, "list_type", "full") != "full":
             raise ValueError("HotPP requires a full directed neighbor list")
+        self._checkpoint_model_sha256 = None
         if model_file is not None:
-            model = torch.load(
-                str(Path(model_file)), map_location="cuda", weights_only=False
-            )
+            artifact = Path(model_file).read_bytes()
+            self._checkpoint_model_sha256 = hashlib.sha256(artifact).hexdigest()
+            model = torch.load(BytesIO(artifact), map_location="cuda", weights_only=False)
         if isinstance(model, torch.jit.ScriptModule):
             raise TypeError(
                 "OptimizedMiaoForceModel needs an eager HotPP model; use "
@@ -217,12 +230,25 @@ class OptimizedMiaoForceModel(TorchMLForceModel):
         self._static_inputs = None
         self._static_numbers = None
         self.evaluation_count = 0
+        self._checkpoint_inference_options = {
+            "compile_model": bool(compile_model), "flatten": bool(flatten),
+            "capacity_multiple": capacity_multiple, "capacity_factor": capacity_factor,
+            "fuse_radial": bool(fuse_radial),
+        }
         self.physical_id = (
             "hotpp:optimized-v1:"
             f"properties={','.join(model_properties)}:"
             f"compile={bool(compile_model)}:flatten={bool(flatten)}:"
             f"radial={bool(fuse_radial)}"
         )
+
+    def checkpoint_identity(self):
+        weights = (eager_model_fingerprint(self.model) if self._checkpoint_model_sha256 is None
+                   else {"artifact_sha256": self._checkpoint_model_sha256})
+        return {"weights": weights, "cutoff": self.cutoff,
+                "runtime_properties": self.runtime_properties,
+                "neighbors": neighbor_identity(self.neighbor_list),
+                **self._checkpoint_inference_options}
 
     def _validate_state(self, state):
         if state.N < 1 or state.r.shape != (state.N, 3) or state.box.shape != (3, 3):

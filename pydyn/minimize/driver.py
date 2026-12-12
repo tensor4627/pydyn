@@ -5,6 +5,7 @@
 from typing import List, Optional, Any
 import cupy as cp
 
+from .._driver_checkpoint import CheckpointDriver
 from ..observers import finalize_observers, initialize_observers, notify_observers
 from ..protocols import DOFAdapterLike, ForceEvaluatorLike, ObserverCallable, OptimizerLike
 
@@ -32,7 +33,7 @@ class DOFForceEvaluator:
         return self.adapter.project_forces(results)
 
 
-class Minimization:
+class Minimization(CheckpointDriver):
     """Driver for structural optimization.
     结构优化驱动程序。
 
@@ -90,6 +91,17 @@ class Minimization:
         self.current_forces = None
         self.converged: bool = False
 
+    @staticmethod
+    def _checkpoint_adapter():
+        from . import checkpoint
+        return checkpoint
+
+    def _resume_output(self):
+        super()._resume_output()
+        # The restore initialized these observers before loading their history.
+        # Direct steps can use them immediately; the next run takes over their lifecycle.
+        self._resumed_observers = tuple(self.observers)
+
     @property
     def state(self):
         """Current simulation state, forwarded from the adapter.
@@ -106,6 +118,20 @@ class Minimization:
         """Advance the optimization by one step and notify observers.
         将优化推进一步并通知观察者。
         """
+        if getattr(self, "_failed", False):
+            raise RuntimeError("Failed trajectory requires a fresh checkpoint restore")
+        self._checkpoint_started = True
+        self._checkpoint_ready = False
+        self._checkpoint_busy = True
+        try:
+            self._step(forces)
+        finally:
+            self._checkpoint_busy = False
+        self._checkpoint_ready = True
+        if not getattr(self, "_inside_run", False):
+            self._checkpoint_after_step()
+
+    def _step(self, forces):
         if forces is None:
             forces = self.evaluator.evaluate()
 
@@ -142,21 +168,31 @@ class Minimization:
             Total number of steps taken (including steps before this call).
             / 执行的步骤总数（包括此调用之前的步骤）。
         """
-        initialize_observers(self.observers)
+        if getattr(self, "_failed", False):
+            raise RuntimeError("Failed trajectory requires a fresh checkpoint restore")
+        self._checkpoint_started = True
+        resumed = {id(obs) for obs in getattr(self, "_resumed_observers", ())}
+        initialize_observers((obs for obs in self.observers if id(obs) not in resumed),
+                             self._output_segments)
+        self._resumed_observers = ()
         try:
             self.converged = False
             self.current_forces = self.evaluator.evaluate()
             if self._forces_converged(fmax):
                 self.converged = True
+                self._checkpoint_ready = True
                 return self.step_count
 
+            self._inside_run = True
             for _ in range(max_steps):
                 self.step(self.current_forces)
-                if self._forces_converged(fmax):
-                    self.converged = True
+                self.converged = self._forces_converged(fmax)
+                self._checkpoint_after_step()
+                if self.converged:
                     break
         finally:
-            finalize_observers(self.observers)
+            self._inside_run = False
+            finalize_observers(self.observers, self._output_segments)
         return self.step_count
 
     def _forces_converged(self, fmax: float) -> bool:

@@ -47,6 +47,33 @@ Use `sim.attach(callback, interval=100)` for a callback after completed steps 10
 
 The immutable `pydyn.dynamics.compiler` pointwise API can compose supported FP64 state expressions. The [model-free example](../examples/dynamics/operator-compiler/run.py) shows generated regions and compares them with independent kernels. Force requests, geometry publication, reductions and unknown callbacks remain boundaries. Generated coverage alone does not establish complete-step speedup.
 
+## Save and resume a complete run
+
+For a supported MD, Monte Carlo or FIRE driver, save a single NPZ after a
+successful step, sweep or iteration. Set a periodic interval in completed global
+steps or save explicitly. Use a fresh driver with the same timestep, atom order,
+physical model contents, force routes, weights and scientific configuration.
+
+```python
+sim.checkpoint_every(1000, "latest.npz")
+sim.run(2500)
+sim.save_checkpoint("latest.npz")
+# In another process, reconstruct the same driver before calling any run/prepare.
+fresh.restore_checkpoint("latest.npz")
+fresh.run(5000 - fresh.step_count)
+```
+
+Restore skips startup initializers. Re-register periodic saves and prepare
+device execution again after restoring. Built-in file writers reserve a new
+segment. Give external pyGAS a fresh log directory and use a version providing
+`PyGASForceModel.checkpoint_identity` and `checkpoint_config`. This preserves
+the committed force packet and history. The separate `pygas.pydyn` checkpoint
+format still uses its own loader. For a fixed-cell NEP batch, save each driver
+to its own file at the same boundary and restore every member before advancing.
+Use a new driver after a partial restore failure. To read only an atomic frame,
+use `pydyn.checkpoint.read_checkpoint_frame(path)` with NumPy. Its positions are
+in Å, momenta in amu·Å/ps, and velocities in Å/ps when available.
+
 ## Accelerated HotPP quick start
 
 Use a CUDA PyTorch/CuPy environment with ASE, PyDyn and HotPP's
@@ -410,6 +437,13 @@ atoms = read("structure.xyz")
 state = State().from_atoms(atoms)
 ```
 
+`State.from_atoms()` converts atomic momenta from ASE units to amu·Å/ps by
+default (`momentum_units="ase"`). If the ASE structure has no momenta, the
+imported momenta are zero. Remove any manual ASE-to-PyDyn scaling applied
+after import. If an older script already stores PyDyn momentum values in the
+ASE object, use `State().from_atoms(atoms, momentum_units="pydyn")` to copy
+those values directly.
+
 `state.volume` is `abs(det(state.box))` in Angstrom³, returned as a
 zero-dimensional CuPy array (or `0.0` when no box is set). Individual neighbor
 backends may still require a right-handed, nonsingular cell.
@@ -442,9 +476,12 @@ when the structure's normal changes. In-place normal/parameter changes invalidat
 reference results. For O(3), geometry/normals are polar and spins/D/fields axial.
 
 `EagerSOCMiaoForceModel(neighbors, loaded_model, cutoff=3.0)` accepts an already
-loaded eager HOTPP SOC model. It owns a frozen CUDA FP32 copy and keeps the
-input moment differentiable. Supply the original cutoff if the eager module
-has no cutoff metadata, and a full directed neighbor provider covering it.
+loaded eager HOTPP SOC model and makes an independent copy. For a trusted
+eager model saved with `torch.save(model, path)`, use
+`EagerSOCMiaoForceModel(neighbors, model_file=path, cutoff=3.0)`. Both paths
+freeze the owned CUDA FP32 model and keep the input moment differentiable.
+Supply the original cutoff if the module has no cutoff metadata, and a full
+directed neighbor provider covering it.
 The adapter keeps edges strictly inside the model cutoff, including distinct
 periodic images within that range.
 Every request builds fresh owned inputs and a fresh graph; HOTPP's original
@@ -568,11 +605,13 @@ Using the reduced DOF before that projection would lower the mean temperature.
 per-step momentum scale is bounded to `[0.9, 1.1]`, including strong cooling
 steps; this bound is applied before taking the square root.
 
-Atomic initialization and LLG thermal noise use CuPy's global random stream.
-Set `cp.random.seed(seed)` on the simulation device before initialization to
-replay a run under the same software/device and random-draw order. Interleaving
-other random draws changes that trajectory; independent per-simulation streams
-are not currently provided.
+To replay a fresh stochastic run, set `cp.random.seed(seed)` on the simulation
+device before initialization and keep the same software and draw order at startup.
+Atomic momentum initialization uses CuPy's global stream. Each SIB operator
+draws its first noise sample and a seed from that stream, then draws subsequent
+LLG noise from its own generator. A complete checkpoint restores this generator.
+The same seed can give different trajectories in versions that used the global
+stream for every noise sample.
 
 ### Minimization
 
@@ -705,8 +744,9 @@ sampler.load_state_dict(saved_sampler, restored_state, resolved_conditions)
 
 Loading verifies the version, move names, normalized weights, move
 configuration, counters, and restored state's current energy before the chain
-continues. This is an in-memory serialization API; PyDyn does not yet define a
-unified on-disk MC checkpoint format.
+continues. These methods export and load sampler state in memory. To save a
+complete supported MC run to disk, use the driver's
+[complete checkpoint](#save-and-resume-a-complete-run).
 
 When the sampler is embedded in a `Simulation`, MD steps between MC updates
 leave the sampler's cached energy stale, so a plain `sampler.state_dict()`
@@ -1067,9 +1107,9 @@ Check `execution_type` and `fallbacks` in the preparation report. A public adapt
 
 `TSPINNVE`, `TSPINNVT`, `SpinLLG`, `SpinNVTNoseHoover` and normal-only `SpinMTTKNPT` can use `prepare(backend="device")` with native numerical nodes and explicit Python provider/RNG boundaries. The report says `hybrid`, identifies each operator and lists boundary reasons; the normal driver still performs completed-step callbacks in their original order. This mode does not extend pyGAS to spin sampling.
 
-Freeze the active spin mask/DOF while a plan is installed. Numeric spins, momenta and valid inertias may change at public boundaries; layout, operator/configuration or extension-object changes require preparation again. SIB preserves its two magnetic requests, one shared noise draw and independent predictor. Plans are not checkpoints, and no general stochastic-spin restart format is introduced. Treat this as explicit experimental execution: native node coverage alone does not establish faster full steps.
+Freeze the active spin mask/DOF while a plan is installed. Numeric spins, momenta and valid inertias may change at public boundaries; layout, operator/configuration or extension-object changes require preparation again. SIB preserves its two magnetic requests, one shared noise draw and independent predictor. Prepare the plan again after restoring a [complete checkpoint](#save-and-resume-a-complete-run). Treat this as explicit experimental execution: native node coverage alone does not establish faster full steps.
 
-Spin timing fixtures are explicit: `benchmark_layered_spin --fixture bulk32` uses the 32-site validation system; `--fixture pair` uses a two-site system to bound the reference Heisenberg provider’s expensive axis-unique comparisons. Each paired run uses the same fixture and parameters. Neither tiny-fixture result establishes large-system throughput. Canonical-spin cross-mode state restoration is tested with independently owned `State.copy()` snapshots; it does not add a new disk checkpoint format.
+Spin timing fixtures are explicit: `benchmark_layered_spin --fixture bulk32` uses the 32-site validation system; `--fixture pair` uses a two-site system to bound the reference Heisenberg provider’s expensive axis-unique comparisons. Each paired run uses the same fixture and parameters. Neither tiny-fixture result establishes large-system throughput. The canonical-spin cross-mode plan comparison uses independently owned `State.copy()` snapshots.
 
 ### Custom operator registration and local Python boundaries
 

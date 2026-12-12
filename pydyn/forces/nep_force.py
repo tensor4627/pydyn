@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import ctypes as ct
+import hashlib
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import weakref
 
 import cupy as cp
@@ -11,6 +13,7 @@ import numpy as np
 from ase.data import atomic_numbers
 
 from .base import ForceModel
+from .checkpoint import neighbor_identity
 from .cache import GEOMETRY_FIELDS, InputSnapshot, exact_equal, neighbor_parameter_key
 from .properties import FORCES, POTENTIAL_ENERGY, VIRIAL
 
@@ -60,7 +63,9 @@ class NEPForceModel(ForceModel):
                  neighbor_backend="auto"):
         super().__init__()
         self.model_file = str(Path(model_file).resolve(strict=True))
-        lines = Path(self.model_file).read_text().splitlines()
+        self._model_bytes = Path(self.model_file).read_bytes()
+        self._checkpoint_model_sha256 = hashlib.sha256(self._model_bytes).hexdigest()
+        lines = self._model_bytes.decode().splitlines()
         header = lines[0].split()
         if not header or header[0] not in {f"nep{v}{s}" for v in (3, 4, 5) for s in ("", "_zbl")}:
             raise ValueError("Only ordinary NEP3/4/5 and ZBL models are supported")
@@ -120,6 +125,7 @@ class NEPForceModel(ForceModel):
             self._lib.pydyn_nep_configure_types.argtypes = [ct.c_void_p]*2
             self._lib.pydyn_nep_configure_types.restype = ct.c_int
         self.neighbor_list = neighbor_list
+        self._auto_neighbor_list = None
         self.fixed_cell = bool(fixed_cell)
         self.publish_fresh_cache = bool(publish_fresh_cache)
         self._engine = None
@@ -128,6 +134,23 @@ class NEPForceModel(ForceModel):
         self.evaluation_count = 0
         self.type_mapping_count = 0
         self.configuration_count = 0
+
+    def checkpoint_identity(self):
+        neighbors = (None if self.neighbor_list is self._auto_neighbor_list
+                     else neighbor_identity(self.neighbor_list))
+        return {"artifact_sha256": self._checkpoint_model_sha256,
+                "neighbor_backend": self.neighbor_backend, "device_box": self.uses_device_box,
+                "native_candidates": self._candidates is not None, "fixed_cell": self.fixed_cell,
+                "cutoff": self.cutoff, "neighbor_cutoff": self.neighbor_cutoff,
+                "symbols": self.symbols, "neighbors": neighbors}
+
+    def _new_engine(self, n, device):
+        # The native parser only accepts paths. Give every lazy engine the
+        # exact bytes consumed by the Python parser, even after a file update.
+        with TemporaryDirectory(prefix="pydyn-nep-") as directory:
+            path = Path(directory) / "nep.txt"
+            path.write_bytes(self._model_bytes)
+            return _Engine(self._lib, path, n, device)
 
     @property
     def uses_device_box(self):
@@ -148,6 +171,7 @@ class NEPForceModel(ForceModel):
         if self.neighbor_list is None:
             from pydyn.neighbors import VerletCudaNeighborList
             self.neighbor_list = VerletCudaNeighborList(state.N, 128, self.neighbor_cutoff, skin=0.3)
+            self._auto_neighbor_list = self.neighbor_list
         if (getattr(self.neighbor_list, "list_type", "full") != "full"
                 or float(getattr(self.neighbor_list, "cutoff", 0)) < self.neighbor_cutoff):
             raise ValueError("NEP requires a full image-aware list covering neighbor_cutoff")
@@ -301,7 +325,7 @@ class NEPForceModel(ForceModel):
         self.state, self.results = None, {}
         key = (state.N, device)
         if self._engine is None or self._key != key:
-            self._engine = _Engine(self._lib, self.model_file, state.N, device)
+            self._engine = self._new_engine(state.N, device)
             self._key = key
             self._energy = self._engine.array(0, (state.N,))
             self._forces = self._engine.array(1, (3, state.N)).T

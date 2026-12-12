@@ -185,8 +185,8 @@ class TorchMLForceModel(ForceModel):
         return torch_to_cupy(tensor, dtype=cls.result_dtype)
 
     @staticmethod
-    def load_torchscript_model(model_file: str) -> torch.jit.ScriptModule:
-        """Load a TorchScript model on CUDA in eval mode."""
+    def load_torchscript_model(model_file) -> torch.jit.ScriptModule:
+        """Load a TorchScript path or byte stream on CUDA in eval mode."""
         model = torch.jit.load(model_file).cuda()
         model.eval()
         return model

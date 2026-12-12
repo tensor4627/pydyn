@@ -16,6 +16,7 @@ Reference:
 import cupy as cp
 from typing import Optional, List, Tuple
 from .base import ForceModel
+from .checkpoint import neighbor_identity
 from .cache import GEOMETRY_FIELDS, neighbor_parameter_key
 from .properties import MAGNETIC_ENERGY, SPIN_TORQUES
 
@@ -55,6 +56,10 @@ class HeisenbergForceModel(ForceModel):
     implemented_properties = [SPIN_TORQUES, MAGNETIC_ENERGY]
     cache_state_fields = GEOMETRY_FIELDS | {"spin.vector"}
     cache_context_fields = frozenset()
+
+    def checkpoint_identity(self):
+        return {"J": self.J, "cutoff": self.cutoff,
+                "neighbors": neighbor_identity(self.neighbor_list)}
 
     def cache_parameter_key(self):
         return (self.J, self.cutoff, neighbor_parameter_key(self.neighbor_list))

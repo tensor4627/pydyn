@@ -207,3 +207,28 @@ def test_neighbor_services_cannot_be_shared_between_replicas(artifacts):
     with pytest.raises(ValueError, match='trajectory-local neighbor service'):
         batch.compute()
     assert all(not model.results for model in batch.models)
+
+def test_parallel_complete_checkpoints(artifacts, tmp_path):
+    path, library = artifacts
+
+    def create():
+        states = make_states()
+        batch = NEPBatch(path, states, library=library)
+        sims = make_sims(states, batch.models, "nhc")
+        return sims, ParallelSimulation(sims, batch)
+
+    sims, group = create()
+    files = [tmp_path / f"replica-{i}.npz" for i in range(len(sims))]
+    for sim, filename in zip(sims, files):
+        sim.checkpoint_every(3, filename)
+    group.run(5)
+    fresh, other = create()
+    for sim, filename in zip(fresh, files):
+        sim.restore_checkpoint(filename)
+        assert sim.step_count == 3
+    other.run(2)
+    for actual, expected in zip(fresh, sims):
+        assert actual.step_count == expected.step_count == 5
+        for field in ("r", "p", "box"):
+            cp.testing.assert_allclose(getattr(actual.state, field), getattr(expected.state, field),
+                                       rtol=0, atol=1e-10)

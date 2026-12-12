@@ -44,6 +44,12 @@ class InterfacialDMIForceModel(ForceModel):
         self.magnetic_mask = None if magnetic_mask is None else cp.array(magnetic_mask, copy=True)
         self.J, self.D0 = float(J), float(D0)
 
+    def checkpoint_identity(self):
+        fields = ("bonds", "images", "d_vectors", "normals", "magnetic_mask")
+        arrays = {name: None if (array := getattr(self, name)) is None else cp.asnumpy(array)
+                  for name in fields}
+        return {"J": self.J, "D0": self.D0, **arrays}
+
     @staticmethod
     def _integers(value, name, width):
         value = cp.asarray(value)
