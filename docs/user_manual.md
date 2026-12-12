@@ -88,6 +88,28 @@ python examples/hotpp_dynamics.py --model model.eager.pt --structure model.xyz \
   --ensemble nve --steps 20 --dt-fs 0.25 --outdir outputs/hotpp-nve
 ```
 
+To require native execution, add `--resident --backend fused` (or `fast`).
+The example uses standard Velocity Verlet for resident NVE. Add
+`--inline-radial` only after checking the interpolated radial functions against
+your model. Use `--checkpoint-every 1000` and resume with
+`--resume previous/latest.npz --outdir new-run` and matching model options.
+The resumed step count is additional. A fresh output directory avoids overwrites.
+
+Use a short-range, frozen FP32 eager model with staged distributed padding,
+a fully periodic FP64 state, and matching native extensions built with
+`PYDYN_WITH_TORCH=ON`. Select `model_file=` for file-based identity. In-memory
+models need an explicit `checkpoint_identity()` for complete restart. Use
+`SharedNeighborList.bind({"physical": provider}, skin=0.5)` before constructing
+the evaluator and inspect `sim.prepare(backend="device")`. Only
+`execution_type == "resident"` with a HotPP fragment confirms the native loop.
+The graph has a fixed directed-edge capacity. Default sizing uses HotPP's
+factor and alignment at preparation. Set `resident_edge_capacity=` or
+`--edge-capacity` to reserve more space. On overflow restore the last complete
+checkpoint with a larger capacity. For a single static pairs_v1 TorchScript
+pyGAS bias bind both providers at unit weight, request energy, forces and
+virial, and register the same bias as the sole hook. Use a standalone pyGAS
+version supporting HotPP replay ABI 1.
+
 The example starts at 300 K with seed 1234 and newly sampled momenta, runs five
 steps per chunk, and pauses one second between chunks. It writes `thermo.csv`
 and `final.xyz`. First-call compilation/graph capture can take several minutes.

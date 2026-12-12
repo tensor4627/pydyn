@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import operator
+from inspect import getattr_static as _static_method
 from io import BytesIO
 from pathlib import Path
 
@@ -151,6 +153,7 @@ class OptimizedMiaoForceModel(TorchMLForceModel):
         return NeighborRequest(self.cutoff, "full")
 
     property_map = MiaoForceModel.property_map
+    resident_hotpp_abi = 1
     geometry_only = True
     cache_state_fields = GEOMETRY_FIELDS
     cache_context_fields = frozenset()
@@ -168,6 +171,9 @@ class OptimizedMiaoForceModel(TorchMLForceModel):
         capacity_multiple=256,
         capacity_factor=1.2,
         fuse_radial=False,
+        backend="fast",
+        radial_table=False,
+        resident_edge_capacity=None,
         publish_fresh_cache=False,
     ) -> None:
         super().__init__()
@@ -175,6 +181,11 @@ class OptimizedMiaoForceModel(TorchMLForceModel):
             raise ValueError("Provide exactly one of model or model_file")
         if getattr(neighbor_list, "list_type", "full") != "full":
             raise ValueError("HotPP requires a full directed neighbor list")
+        if resident_edge_capacity is not None:
+            if isinstance(resident_edge_capacity, bool) or not 0 < operator.index(resident_edge_capacity) <= 2**31 - 1:
+                raise ValueError("resident_edge_capacity must be a positive int32 edge count")
+            resident_edge_capacity = operator.index(resident_edge_capacity)
+        self.resident_edge_capacity = resident_edge_capacity
         self._checkpoint_model_sha256 = None
         if model_file is not None:
             artifact = Path(model_file).read_bytes()
@@ -223,6 +234,8 @@ class OptimizedMiaoForceModel(TorchMLForceModel):
             capacity_factor=capacity_factor,
             static_input_keys=("atomic_number", "n_atoms", "batch", "scaling"),
             staged_inputs=True,
+            **({"backend": backend, "radial_table": radial_table}
+               if backend != "fast" or radial_table else {}),
             **({"fuse_radial": True} if fuse_radial else {}),
         )
         self.model = model
@@ -233,13 +246,13 @@ class OptimizedMiaoForceModel(TorchMLForceModel):
         self._checkpoint_inference_options = {
             "compile_model": bool(compile_model), "flatten": bool(flatten),
             "capacity_multiple": capacity_multiple, "capacity_factor": capacity_factor,
-            "fuse_radial": bool(fuse_radial),
+            "fuse_radial": bool(fuse_radial), "backend": backend, "radial_table": radial_table,
         }
         self.physical_id = (
             "hotpp:optimized-v1:"
             f"properties={','.join(model_properties)}:"
             f"compile={bool(compile_model)}:flatten={bool(flatten)}:"
-            f"radial={bool(fuse_radial)}"
+            f"radial={bool(fuse_radial)}:backend={backend}:table={radial_table}"
         )
 
     def checkpoint_identity(self):
@@ -356,3 +369,12 @@ class OptimizedMiaoForceModel(TorchMLForceModel):
                                        self.cache_context_fields, self.cache_parameter_key())
         self.results = results
         self.evaluation_count += 1
+
+# Definition-time identities for the native physical-force route. Never
+# bypass a customized force, conversion, validation or cache implementation.
+_RESIDENT_ORIGINALS = {name: _static_method(OptimizedMiaoForceModel, name, None) for name in (
+    "compute", "compute_fresh", "_evaluate", "_build_input", "_build_static_inputs",
+    "_validate_properties", "_validate_state", "neighbor_request", "cache_parameter_key",
+    "need_compute", "cache_matches", "resolve_properties", "invalidate_results",
+    "begin_batch", "end_batch", "cupy_to_torch", "torch_to_result_array",
+)}

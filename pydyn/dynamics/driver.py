@@ -299,13 +299,17 @@ class Simulation(CheckpointDriver):
         self._execution_plan = plan
         has_native_loop = getattr(plan, "resident_execution", None) is not None
         if has_native_loop:
-            native_fragments = [
-                "op_list native integration", "shared neighbors", "NEP candidate CSR",
-                plan.resident_execution.sampling_implementation, "commit",
-            ]
+            native = plan.resident_execution
+            hotpp = native.hotpp
+            native_fragments = ["op_list native integration", "shared neighbors",
+                                hotpp.label if hotpp else "NEP candidate CSR"]
+            if hotpp is None or native.binding.cv_size:
+                native_fragments.append(native.sampling_implementation)
+            native_fragments.append("commit")
             python_boundaries = ["public run/step", "observers and output events"]
             readback_boundaries = [
-                "neighbor validity/rebuild/allocation", "NEP allocation status",
+                "neighbor validity/rebuild/allocation",
+                "HotPP active edge count and finite outputs" if hotpp else "NEP allocation status",
             ]
             if plan.resident_execution.binding.cv_size:
                 readback_boundaries.extend(["dynamic sampling pair count", "sampling output and commit validation"])
@@ -319,6 +323,7 @@ class Simulation(CheckpointDriver):
             "optimized": list(plan.optimized),
             "fallbacks": list(plan.fallbacks),
             "backend": plan.backend,
+            "resident_edge_capacity": native.hotpp.capacity if has_native_loop and native.hotpp else None,
             "execution_type": getattr(plan, "execution_type", "fallback"),
             "native_fragments": native_fragments,
             "python_boundaries": python_boundaries,

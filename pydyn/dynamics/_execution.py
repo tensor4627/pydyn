@@ -103,6 +103,11 @@ def trusted_evaluator(evaluator, *, resident=False):
         return True
     registry = evaluator.registry
     providers = [registry.default_model, *registry._providers.values()]
+    if resident:
+        from ._hotpp_resident import is_hotpp
+        from ._execution_adapters import public_registry_supported
+        if is_hotpp(registry.default_model):
+            return public_registry_supported(evaluator) and all(p is registry.default_model for p in providers)
     classes = tuple(getattr(sys.modules.get('pydyn.forces.'+m), name, None) for m, name in
                     [('nep_force','NEPForceModel'),('emt_force','EMTForceModel')])
     return all(p is None or (type(p) in classes and 'compute' not in vars(p))

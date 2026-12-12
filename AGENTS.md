@@ -335,3 +335,14 @@
   so earlier direction or geometry calls cannot drop later radial derivatives.
   Real Torch spin-field tests run separately under tests/gpu_checks/spin_fields
   to avoid Torch mocks.
+
+
+- The native HotPP replay ABI is independent of the operator plan and NEP ABI.
+  Keep the exact built-in staged provider, checked shared full view and model
+  identity guards. Capture a private replay on independent geometry, own it
+  through the last launch and allow checked observer inference to recapture
+  independently. Compact all current FP64 physical image edges stably, pad
+  every unused slot beyond cutoff and reject overflow before input writes.
+  Copy results into owned FP64 buffers. Never serialize CUDA graph handles.
+  Rebuild after restore and verify energy, force and virial against same-weight
+  FP64 inference with independently generated ASE neighbors.

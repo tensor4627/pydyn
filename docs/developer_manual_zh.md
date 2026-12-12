@@ -1374,3 +1374,20 @@ MC 采样尝试流和计数，以及 FIRE 的速度、混合系数和正功计�
 `_checkpoint_adapter()` 提供 `configuration`、`collect` 和 `restore`，分别
 描述配置、收集进度和恢复进度。在回调和延迟力检查均成功完成的步边界发布检查点。
 用新进程恢复，再将第一个续跑步与连续运行对照。
+
+### HotPP 常驻执行
+
+可选 LibTorch 扩展声明 `hotpp_replay_abi = 1`。仅原始 OptimizedMiaoForceModel、
+匹配的共享全向视图、固定缓冲区的短程 FP32 输入、分散补边和提供
+`raw_cuda_graph_exec()` 的 Torch 图可以进入原生路径。准备时使用独立几何和单独的
+推理实例捕获图。它复用 HotPP 的模型，持有独立的输入、输出和可执行图。
+C++ 保留图的所有者，释放前等待最后一次重放事件完成。观察器可另用常规推理图。
+
+原生近邻服务按当前坐标、晶胞和整数镜像以 FP64 计算距离，按候选顺序筛选严格小于截断的边，
+回读边数。所有空位都用截断外的合法自环填充。超限时在写入前报错，部分推进后须从新实例恢复。
+添加偏置前把能量、力和所需维里复制到轨迹独立持有的 FP64 缓冲区。数值和邻居检查保留主机回读。
+`hotpp_replays` 单独记录实际模型重放次数。模型身份和推理选项参与续跑检查，重新准备时可增加边容量。
+
+在已安装匹配的 HotPP 源码、独立 pyGAS 和 PyDyn 原生模块的 CUDA 环境中运行
+`python -m pytest tests/gpu_checks/hotpp_resident.py --confcutdir=tests/gpu_checks -q`。
+工程测试生成模型权重，用独立 ASE 邻居和 FP64 模型计算作参照。

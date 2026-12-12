@@ -4,7 +4,7 @@
 #include <torch/csrc/utils/pybind.h>
 namespace py=pybind11;
 
-void NativeNeighbors::prepare() {
+void NativeNeighbors::prepare(bool check_sampling_cell) {
     if(!torch::isfinite(r).all().item<bool>() || !torch::isfinite(h).all().item<bool>())
         throw std::invalid_argument("Geometry must be finite");
     auto box=h.cpu();auto det=torch::linalg_det(box).item<double>();
@@ -12,7 +12,7 @@ void NativeNeighbors::prepare() {
         throw std::invalid_argument("Cell must be finite, right-handed and well-conditioned");
     auto inverse=torch::linalg_inv(box);auto height=heights(inverse);
     auto contiguous_box=box.contiguous();auto hp=contiguous_box.data_ptr<double>();
-    for(int a=0;a<3;++a){int b=(a+1)%3,c=(a+2)%3;
+    if(check_sampling_cell)for(int a=0;a<3;++a){int b=(a+1)%3,c=(a+2)%3;
         double x=hp[3*b+1]*hp[3*c+2]-hp[3*b+2]*hp[3*c+1];
         double y=hp[3*b+2]*hp[3*c]-hp[3*b]*hp[3*c+2];
         double z=hp[3*b]*hp[3*c+1]-hp[3*b+1]*hp[3*c];
@@ -101,6 +101,27 @@ void NativeNeighbors::rebuild(const Tensor& box,const Tensor& inverse) {
     ref_r=r.clone();ref_h=h.clone();ref_box=box.clone();ref_wind=winding;++builds;
 }
 
+// Keep integer image multiplicity and candidate order, including multiple
+// images of a single atom. Check capacity before writing the captured inputs.
+void NativeNeighbors::stage_hotpp(Tensor i, Tensor j, Tensor offsets, double cutoff2) {
+    const auto edges=dst.numel(), limit=i.numel();
+    const auto blocks=[](int64_t count){return unsigned((count+255)/256);};
+    TORCH_CHECK(edges<=INT_MAX && limit<=INT_MAX, "HotPP edge range exceeds int32");
+    auto prefix=longs({edges+1});
+    prefix.zero_();
+    if(edges)
+        launch("hotpp_count",blocks(edges),256,0,edges,src.data_ptr(),dst.data_ptr(),
+               images.data_ptr(),r.data_ptr(),h.data_ptr(),cutoff2,prefix.data_ptr());
+    prefix=prefix.cumsum(0);
+    auto active=prefix[edges].item<int64_t>();
+    TORCH_CHECK(active<=limit, "HotPP resident edge capacity exceeded (",active," > ",limit,
+                "). Restore a complete checkpoint and prepare with a larger resident_edge_capacity.");
+    launch("hotpp_pack",blocks(std::max(edges,limit)),256,0,edges,limit,active,n,
+           src.data_ptr(),dst.data_ptr(),images.data_ptr(),h.data_ptr(),prefix.data_ptr(),
+           i.data_ptr<int64_t>(),j.data_ptr<int64_t>(),offsets.data_ptr<float>(),
+           float(std::sqrt(cutoff2)+1.0));
+}
+
 void NativeNeighbors::select() {
     if(!rows.defined())throw std::runtime_error("Prepare neighbors before selecting pairs");
     int64_t edges=dst.numel();auto selected=ints({(edges+31)/32+n});auto buffer=torch::zeros({n+2},r.options().dtype(torch::kInt64));
@@ -117,7 +138,7 @@ void bind_native_neighbors(py::module_& m) {
     py::class_<NativeNeighbors,std::shared_ptr<NativeNeighbors>>(m,"NativeNeighbors")
         .def(py::init<torch::Tensor,torch::Tensor,double,double,double,int64_t,std::map<std::string,uintptr_t>>())
         .def("set_policy",&NativeNeighbors::set_policy)
-        .def("prepare",&NativeNeighbors::prepare,py::call_guard<py::gil_scoped_release>())
+        .def("prepare",[](NativeNeighbors& list){ list.prepare(); },py::call_guard<py::gil_scoped_release>())
         .def("select",&NativeNeighbors::select,py::call_guard<py::gil_scoped_release>())
         .def("candidates",&NativeNeighbors::candidates).def("packet",&NativeNeighbors::packet)
         .def_property_readonly("rebuild_count",&NativeNeighbors::rebuild_count)

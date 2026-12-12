@@ -59,7 +59,8 @@ public:
         count_=torch::zeros({},r.options().dtype(torch::kInt64));
     }
     void set_policy(int value){if(value<0 || value>2)throw std::invalid_argument("Invalid cell policy");cell_policy=value;}
-    void prepare();
+    void prepare(bool check_sampling_cell=true);
+    void stage_hotpp(Tensor i, Tensor j, Tensor offsets, double cutoff2);
     void select();
     std::vector<Tensor> candidates() const {return {src,dst,images,rows};}
     std::vector<Tensor> packet() const {return {pairs_,mask_,count_};}

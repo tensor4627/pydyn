@@ -20,7 +20,18 @@ def main():
     parser.add_argument('--chunk', type=int, default=5)
     parser.add_argument('--pause', type=float, default=1., help='seconds between chunks; 0 for uninterrupted MD')
     parser.add_argument('--outdir', type=Path, default=Path('outputs/hotpp-dynamics'))
+    parser.add_argument('--resident', action='store_true', help='require a full native operator loop')
+    parser.add_argument('--backend', choices=('fast', 'fused'), default='fast')
+    parser.add_argument('--inline-radial', action='store_true', help='opt in to fused radial interpolation')
+    parser.add_argument('--no-compile', action='store_true', help='disable torch.compile, keep CUDA Graph')
+    parser.add_argument('--edge-capacity', type=int, help='maximum directed edges for resident capture')
+    parser.add_argument('--resume', type=Path, help='restore before preparing, then run --steps more steps')
+    parser.add_argument('--checkpoint-every', type=int, help='replace outdir/latest.npz every N global steps')
     args = parser.parse_args()
+    if args.inline_radial and args.backend != 'fused':
+        parser.error('--inline-radial requires --backend fused')
+    if args.edge_capacity is not None and not args.resident:
+        parser.error('--edge-capacity requires --resident')
     if min(args.steps,args.chunk,args.dt_fs,args.temperature,args.t_tau_ps,args.p_tau_ps)<=0 or min(args.pause,args.skin)<0:
         parser.error('steps/chunk/dt/temperature/tau must be positive; pause/skin nonnegative')
 
@@ -28,23 +39,30 @@ def main():
     import torch
     from ase.io import read, write
     from pydyn import State, SimulationContext, TargetStress, ForceEvaluator, OptimizedMiaoForceModel, VerletCudaNeighborList
-    from pydyn.dynamics import Simulation, OptimizedVelocityVerlet, NVTNoseHoover, MTTKNPT, MaxwellBoltzmannDistribution
+    from pydyn.neighbors import SharedNeighborList
+    from pydyn.dynamics import Simulation, VelocityVerlet, OptimizedVelocityVerlet, NVTNoseHoover, MTTKNPT, MaxwellBoltzmannDistribution
     from pydyn.dynamics.ensembles.barostat import BarostatConfig
     from pydyn.forces.properties import POTENTIAL_ENERGY, FORCES, VIRIAL
 
     torch.set_num_threads(1)
     torch.set_float32_matmul_precision('highest')
     cp.random.seed(args.seed)
-    model = torch.load(args.model, map_location='cuda', weights_only=False)
     state = State().from_atoms(read(args.structure))
-    neighbor = VerletCudaNeighborList(state.N,64,float(model.cutoff),skin=args.skin)
     properties = (POTENTIAL_ENERGY,FORCES,VIRIAL) if args.ensemble=='npt' else (POTENTIAL_ENERGY,FORCES)
-    provider = OptimizedMiaoForceModel(neighbor,model,runtime_properties=properties)
+    provider = OptimizedMiaoForceModel(
+        None, model_file=args.model, runtime_properties=properties,
+        backend=args.backend, radial_table="inline" if args.inline_radial else False,
+        compile_model=not args.no_compile, resident_edge_capacity=args.edge_capacity,
+    )
+    if args.resident:
+        SharedNeighborList.bind({"physical": provider}, skin=args.skin)
+    else:
+        provider.neighbor_list = VerletCudaNeighborList(state.N, 64, provider.cutoff, skin=args.skin)
     evaluator = ForceEvaluator.from_model(provider)
     context = SimulationContext(target_temp=args.temperature,constraints=[],
         target_stress=TargetStress.constant({'x':args.pressure_gpa,'y':args.pressure_gpa,'z':args.pressure_gpa},unit='GPa'))
     if args.ensemble=='nve':
-        ensemble = OptimizedVelocityVerlet(evaluator)
+        ensemble = VelocityVerlet(evaluator) if args.resident else OptimizedVelocityVerlet(evaluator)
     elif args.ensemble=='nvt':
         ensemble = NVTNoseHoover(t_tau=args.t_tau_ps,force_evaluator=evaluator)
     else:
@@ -53,7 +71,17 @@ def main():
     simulation = Simulation(state,context,args.dt_fs*0.001,
         [MaxwellBoltzmannDistribution(target_temp=args.temperature)],ensemble)
     args.outdir.mkdir(parents=True,exist_ok=True)
-    with (args.outdir/'thermo.csv').open('w') as output:
+    if args.resume:
+        simulation.restore_checkpoint(args.resume)
+    if args.checkpoint_every is not None:
+        simulation.checkpoint_every(args.checkpoint_every, args.outdir / 'latest.npz')
+    if args.resident:
+        report = simulation.prepare(backend="device")
+        if report["execution_type"] != "resident":
+            raise RuntimeError(f"HotPP resident unavailable: {report['fallbacks']}")
+        print("resident", report["native_fragments"], "edge capacity", report["resident_edge_capacity"])
+    mode = 'x' if args.resume else 'w'
+    with (args.outdir/'thermo.csv').open(mode) as output:
         output.write('step,time_ps,temperature_K,potential_eV,kinetic_eV,volume_A3\n')
         for start in range(0,args.steps,args.chunk):
             simulation.run(min(args.chunk,args.steps-start))

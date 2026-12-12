@@ -1615,3 +1615,29 @@ NPZ format. Its `_checkpoint_adapter()` supplies `configuration`, `collect`
 and `restore` for the driver's settings and progress. Publish checkpoints at
 successful, complete steps after callbacks and pending force checks. Compare
 the first continued step with a continuous run in a fresh-process restart test.
+
+### HotPP resident execution
+
+The optional LibTorch device module advertises `hotpp_replay_abi = 1`.
+Only the original OptimizedMiaoForceModel with a matching full shared view,
+staged short-range FP32 inputs, distributed padding and a Torch graph exposing
+`raw_cuda_graph_exec()` can use the direct replay path. The private runtime
+shell captures using independent geometry. It retains the original HotPP
+model, its input tensors, outputs and executable separately from the checked
+provider's graph. C++ holds the replay owner and waits for the last replay
+event before releasing it. An observer may use the checked graph independently.
+
+The native neighbor service computes current FP64 integer-image distances,
+compacts strict-cutoff edges in candidate order, and reads back their count.
+Every unused edge is a legal self-loop beyond the cutoff. Reject overflow before
+writing graph inputs. A failed chunk requires fresh restoration. The loop copies
+the energy, force and required virial into trajectory-owned FP64 storage before
+adding the optional bias. Numeric validation and neighbor status still require
+host reads. Report actual `hotpp_replays` separately from integrator graph counts.
+Only model content and inference choices participate in restart identity.
+A replacement plan may reserve more directed edges.
+
+Run `python -m pytest tests/gpu_checks/hotpp_resident.py --confcutdir=tests/gpu_checks -q`
+in a CUDA environment with the matching HotPP source, standalone pyGAS and
+native PyDyn modules. This uses generated engineering weights and independent
+ASE neighbors with FP64 model evaluation.

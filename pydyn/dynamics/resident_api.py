@@ -8,7 +8,8 @@ RESIDENT_API_VERSION = 1  # Static pairs_v1 TorchScript binding contract.
 class ResidentBinding:
     """One trajectory's physical evaluator and optional static pairs_v1 model.
 
-    ``base`` is an ordinary ForceEvaluator for the physical NEP model alone.
+    ``base`` is an ordinary ForceEvaluator for the physical model alone (NEP or
+    an eligible OptimizedMiaoForceModel with the HotPP replay extension).
     ``hooks`` lists the exact simulation hook objects the binding replaces, in
     simulation order. All configuration probes leave the trajectory untouched.
     Empty model data selects physical-only execution. A bias binding supplies

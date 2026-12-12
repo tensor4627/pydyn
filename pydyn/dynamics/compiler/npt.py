@@ -215,7 +215,8 @@ def prepare(plan, sim):
             report.update(kernel_hash=region.digest, cuda_source=region.source,
                           reads=sorted(region.programs[0].reads), writes=sorted(region.programs[0].writes))
         plan.operator_compilation.append(report)
-    plan.captured = [g.label for g in plan.device_executors] + (['Pressure-drive reductions'] if plan.resident_execution.drive_segments else []) + ['NEP result reductions'] + [
+    plan.captured = [g.label for g in plan.device_executors] + (['Pressure-drive reductions'] if plan.resident_execution.drive_segments else []) + [
+        plan.resident_execution.hotpp.label if plan.resident_execution.hotpp else 'NEP result reductions'] + [
         f'Pointwise operator {i}: native graph node' for i in plan.resident_execution.pointwise_segments]
     plan.optimized = ['Compiled native operator program from op_list',
                       'Native CUDA operator-plan executor',

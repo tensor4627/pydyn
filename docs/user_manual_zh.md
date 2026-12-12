@@ -59,6 +59,21 @@ fresh.run(5000 - fresh.step_count)
 
 ## 加速 HotPP 简明教程
 
+在下方示例命令中增加 `--resident --backend fused` 或 `--resident --backend fast` 可要求原生常驻执行。
+示例在常驻 NVE 下使用标准 Velocity Verlet。确认径向插值误差可接受后再加 `--inline-radial`。
+用 `--checkpoint-every 1000` 定期存档，续跑加 `--resume previous/latest.npz --outdir new-run`，
+保持模型选项相同，步数表示新增步数。请使用新的输出目录。
+
+常驻路径需要冻结的短程 FP32 eager 模型、支持分散补边和固定输入缓冲区的 HotPP、
+全周期 FP64 状态及通过 `PYDYN_WITH_TORCH=ON` 构建的匹配扩展。
+用 `model_file=` 可按文件内容识别模型。内存模型要支持完整重启，需提供 `checkpoint_identity()`。
+在构建力计算器前调用 `SharedNeighborList.bind({"physical": provider}, skin=0.5)`。
+执行 `sim.prepare(backend="device")` 后检查 `execution_type == "resident"` 和 HotPP 片段。
+有向边容量默认按准备时的邻居数、HotPP 扩容系数和对齐要求确定，运行时固定。
+可通过 `resident_edge_capacity=` 或 `--edge-capacity` 增大容量。超限后从完整存档用更大容量恢复。
+联用静态 pyGAS 时选支持 HotPP replay ABI 1 的独立包，两个分量权重均为 1，共享近邻，
+请求能量、力和维里，唯一 hook 为同一个静态 pairs_v1 TorchScript 偏置。
+
 ### 1. 准备环境和模型
 
 需要同一个 Python 环境能导入 CUDA 版 PyTorch、CuPy、ASE、PyDyn 和带

@@ -48,7 +48,9 @@ deposition pace, ensemble and timestep. Do not infer production parameters from
    fully periodic and right-handed, with cell heights strictly above twice the
    bias cutoff. The optimized Verlet, spin, embedded MC and arbitrary geometry
    constraints are not supported by this bridge.
-5. For resident execution, use one built-in NEP and one static dynamic
+5. For resident execution, use one built-in NEP or an eligible short-range
+   OptimizedMiaoForceModel with HotPP replay ABI 1 and energy, forces and
+   virial enabled. Combine it with one static dynamic
    `pairs_v1` TorchScript bias, each at weight `1.0`, with checked views of the
    same shared service. The bias is the sole hook. Pass an in-memory model
    for scripting or a saved TorchScript artifact. After `prepare(backend="device")`,
@@ -71,8 +73,10 @@ Call `save_checkpoint(sim, path, physical_id=...)` after a complete step. Use
 `load_checkpoint(fresh_sim, path, physical_id=...)` with matching potential
 identity and composition. Instantiate fresh objects with `initializer=[]` and
 a fresh log directory before loading. Prepare again to resume in device mode.
-Validate split runs against uninterrupted execution, including sampling and
-chain state.
+Alternatively, compatible hosts and providers with checkpoint identity methods
+support sim.save_checkpoint(path) and fresh_sim.restore_checkpoint(path) before
+preparation. Keep these formats separate. Validate split runs against
+uninterrupted execution, including sampling and chain state.
 
 Keep calculations under ignored `workspace/<task>/`. `GASCVsteps.txt` maps log
 rows to full MD steps. Convert to time with the explicit `dt` in ps. Use the
