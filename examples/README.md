@@ -35,6 +35,9 @@ Auxiliary scripts keep purpose-specific names such as `convert.py`.
 
 ## Dynamics
 
+- [dynamics/npt-hotpp-hhe](dynamics/npt-hotpp-hhe/README.md)
+  runs isotropic H–He NPT with resident HotPP Flash, separate equilibration
+  and production output, and full-step checkpoints across jobs.
 - [dynamics/nvt-nhc-hotpp-carbon](dynamics/nvt-nhc-hotpp-carbon/README.md):
   NVT Nose-Hoover-chain dynamics with a HOTPP carbon model.
 - [dynamics/npt-emt-3d-hydro](dynamics/npt-emt-3d-hydro/README.md):

@@ -59,6 +59,10 @@ fresh.run(5000 - fresh.step_count)
 
 ## 加速 HotPP 简明教程
 
+[H–He NPT 样例](../examples/dynamics/npt-hotpp-hhe/README.md) 要求 Flash 常驻执行。
+用 `--temperature-K` 和 `--pressure-GPa` 指定温压，`--stop-after-equil` 在平衡终点存档，
+检查后用同一任务目录和 `--resume` 进入生产段。
+
 在下方示例命令中增加 `--resident --backend flash` 可要求原生常驻执行，也可选择 `fused` 或 `fast`。
 示例在常驻 NVE 下使用标准 Velocity Verlet。Flash 的 `--inline-radial` 和 `--compensated`
 分别启用径向插值和补偿式矩阵乘法。两个选项相互独立，默认关闭。启用前请用自己的权重核对数值误差。

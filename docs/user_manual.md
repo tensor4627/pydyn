@@ -76,6 +76,11 @@ in Å, momenta in amu·Å/ps, and velocities in Å/ps when available.
 
 ## Accelerated HotPP quick start
 
+The [H–He NPT example](../examples/dynamics/npt-hotpp-hhe/README.md)
+requires resident Flash, accepts temperature in K and pressure in GPa,
+and can pause at the end of equilibration for inspection. Use `--resume`
+with the same run directory to continue from its complete checkpoint.
+
 Use a CUDA PyTorch/CuPy environment with ASE, PyDyn and HotPP's
 `hotpp.inference.PreparedInference`. The accelerated adapter needs an **eager**
 model saved with `torch.save(model.cpu().eval(), "model.eager.pt")` after loading
