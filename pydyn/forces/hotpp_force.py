@@ -146,6 +146,8 @@ class OptimizedMiaoForceModel(TorchMLForceModel):
     produced by ``torch.save(model)``), not the legacy frozen TorchScript
     archive. Runtime properties are fixed at construction because CUDA Graph
     capture cannot change output/gradient structure between MD steps.
+    With a compatible HotPP build, flash and fused accept compensated=True
+    independently of radial_table. Recreate the provider to change precision.
     """
 
     def neighbor_request(self):
@@ -173,12 +175,17 @@ class OptimizedMiaoForceModel(TorchMLForceModel):
         fuse_radial=False,
         backend="fast",
         radial_table=False,
+        compensated=False,
         resident_edge_capacity=None,
         publish_fresh_cache=False,
     ) -> None:
         super().__init__()
         if (model is None) == (model_file is None):
             raise ValueError("Provide exactly one of model or model_file")
+        if type(compensated) is not bool:
+            raise TypeError("compensated must be a bool")
+        if compensated and backend not in ("flash", "fused"):
+            raise ValueError("compensated=True requires backend='flash' or 'fused'")
         if getattr(neighbor_list, "list_type", "full") != "full":
             raise ValueError("HotPP requires a full directed neighbor list")
         if resident_edge_capacity is not None:
@@ -236,6 +243,7 @@ class OptimizedMiaoForceModel(TorchMLForceModel):
             staged_inputs=True,
             **({"backend": backend, "radial_table": radial_table}
                if backend != "fast" or radial_table else {}),
+            **({"compensated": True} if compensated else {}),
             **({"fuse_radial": True} if fuse_radial else {}),
         )
         self.model = model
@@ -254,8 +262,14 @@ class OptimizedMiaoForceModel(TorchMLForceModel):
             f"compile={bool(compile_model)}:flatten={bool(flatten)}:"
             f"radial={bool(fuse_radial)}:backend={backend}:table={radial_table}"
         )
+        # Omission means disabled, including checkpoints from earlier PyDyn builds.
+        if compensated:
+            self._checkpoint_inference_options["compensated"] = True
+            self.physical_id += ":compensated=True"
 
     def checkpoint_identity(self):
+        if getattr(self.runtime, "compensated", False) != self._checkpoint_inference_options.get("compensated", False):
+            raise ValueError("HotPP compensated setting changed; recreate the provider")
         weights = (eager_model_fingerprint(self.model) if self._checkpoint_model_sha256 is None
                    else {"artifact_sha256": self._checkpoint_model_sha256})
         return {"weights": weights, "cutoff": self.cutoff,

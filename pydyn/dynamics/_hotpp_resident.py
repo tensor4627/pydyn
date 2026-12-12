@@ -66,6 +66,7 @@ def signature(provider):
             tuple(id(getattr_static(provider, name, None)) for name in _RESIDENT_ORIGINALS),
             tuple(rt.properties), rt.capacity_factor, rt.capacity_multiple,
             getattr(rt, "backend", "fast"), getattr(rt, "radial_table", False),
+            getattr(rt, "compensated", False),
             tuple((id(t), t.data_ptr(), t._version) for m in (provider.model, rt.model)
                   for t in (*m.parameters(), *m.buffers())))
 

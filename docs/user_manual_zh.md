@@ -59,8 +59,20 @@ fresh.run(5000 - fresh.step_count)
 
 ## 加速 HotPP 简明教程
 
-在下方示例命令中增加 `--resident --backend fused` 或 `--resident --backend fast` 可要求原生常驻执行。
-示例在常驻 NVE 下使用标准 Velocity Verlet。确认径向插值误差可接受后再加 `--inline-radial`。
+在下方示例命令中增加 `--resident --backend flash` 可要求原生常驻执行，也可选择 `fused` 或 `fast`。
+示例在常驻 NVE 下使用标准 Velocity Verlet。Flash 的 `--inline-radial` 和 `--compensated`
+分别启用径向插值和补偿式矩阵乘法。两个选项相互独立，默认关闭。启用前请用自己的权重核对数值误差。
+同时启用的 Python 写法如下。
+
+```python
+provider = OptimizedMiaoForceModel(
+    None, model_file="model.eager.pt", backend="flash",
+    radial_table="inline", compensated=True,
+)
+```
+
+需要安装支持所选参数的 HotPP。补偿式矩阵乘法要求 `flash` 或 `fused`。
+续跑时保持后端名称和精度选项与存档时一致。
 用 `--checkpoint-every 1000` 定期存档，续跑加 `--resume previous/latest.npz --outdir new-run`，
 保持模型选项相同，步数表示新增步数。请使用新的输出目录。
 

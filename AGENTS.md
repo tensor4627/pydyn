@@ -338,6 +338,9 @@
 
 
 - The native HotPP replay ABI is independent of the operator plan and NEP ABI.
+  Freeze compensated projections in resident signatures and distinguish
+  enabled compensation in physical IDs and checkpoint identity. Preserve
+  legacy disabled identities and omit the optional keyword when disabled.
   Keep the exact built-in staged provider, checked shared full view and model
   identity guards. Capture a private replay on independent geometry, own it
   through the last launch and allow checked observer inference to recapture

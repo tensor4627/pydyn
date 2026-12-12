@@ -1618,6 +1618,11 @@ the first continued step with a continuous run in a fresh-process restart test.
 
 ### HotPP resident execution
 
+`compensated=True` is opt-in for the flash and fused backends. Forward the
+keyword only when enabled so older HotPP versions still load. The runtime
+signature freezes the flag. Preserve the original physical ID and checkpoint
+keys when disabled. A missing checkpoint key means compensation was off.
+
 The optional LibTorch device module advertises `hotpp_replay_abi = 1`.
 Only the original OptimizedMiaoForceModel with a matching full shared view,
 staged short-range FP32 inputs, distributed padding and a Torch graph exposing

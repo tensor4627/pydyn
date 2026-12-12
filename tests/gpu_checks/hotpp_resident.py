@@ -107,9 +107,13 @@ def fp64(path, state):
     return {k: outputs[k + "_p"].detach().numpy() for k in ("energy", "forces", "virial")}, len(i)
 
 
-@pytest.mark.parametrize("backend,table", [("fast", False), ("fused", False), ("fused", "inline")])
-def test_geometry(weights, backend, table):
-    sim, physical = make(weights, backend, radial_table=table)
+@pytest.mark.parametrize("backend,table,compensated", [
+    ("fast", False, False), ("fused", False, False), ("fused", "inline", False),
+    ("flash", "inline", True), ("fused", False, True),
+])
+def test_geometry(weights, backend, table, compensated):
+    sim, physical = make(weights, backend, radial_table=table, compensated=compensated)
+    assert getattr(physical.runtime, "compensated", False) is compensated
     native = prepare(sim)
     counts = []
     for x in (4.9, 5.3, 2.6, 4.9):
@@ -127,6 +131,39 @@ def test_geometry(weights, backend, table):
         cp.testing.assert_allclose(native.force, physical.results[FORCES], rtol=0, atol=1e-5)
     assert len(set(counts)) > 1
     assert native.program.hotpp_replays == 8
+
+
+def test_compensated_restart_and_plan_identity(weights, tmp_path):
+    sim, physical = make(weights, "flash", compensated=True, radial_table="inline")
+    native = prepare(sim)
+    sim.run(2)
+    path = sim.save_checkpoint(tmp_path / "flash.npz")
+    fresh, _ = make(weights, "flash", compensated=True, radial_table="inline")
+    fresh.restore_checkpoint(path)
+    prepare(fresh)
+    fresh.run(1)
+    sim.run(1)
+    cp.testing.assert_allclose(sim.state.r, fresh.state.r, atol=1e-10, rtol=0)
+    cp.testing.assert_allclose(sim.state.p, fresh.state.p, atol=1e-8, rtol=0)
+    other, default = make(weights, "flash", radial_table="inline")
+    assert "compensated" not in default.checkpoint_identity()
+    assert physical.physical_id != default.physical_id
+    with pytest.raises(ValueError, match="mismatch"):
+        other.restore_checkpoint(path)
+    calls = native.program.hotpp_replays
+    physical.runtime.compensated = False
+    with pytest.raises(RuntimeError, match="configuration changed"):
+        sim.run(1)
+    assert native.program.hotpp_replays == calls
+    with pytest.raises(ValueError, match="compensated"):
+        physical.checkpoint_identity()
+
+
+def test_compensated_requires_explicit_flash_backend(weights):
+    with pytest.raises(ValueError, match="compensated"):
+        make(weights, compensated=True)
+    with pytest.raises(TypeError, match="compensated"):
+        make(weights, "flash", compensated="false")
 
 
 @pytest.mark.parametrize("biased", [False, True])

@@ -1377,6 +1377,10 @@ MC 采样尝试流和计数，以及 FIRE 的速度、混合系数和正功计�
 
 ### HotPP 常驻执行
 
+`compensated=True` 由 flash 和 fused 后端显式启用。为兼容旧版 HotPP，
+仅在开启时向推理实例传入此关键字。常驻执行签名固定该选项。
+关闭时保留旧的物理模型标识和检查点字段，存档中缺少此字段表示关闭。
+
 可选 LibTorch 扩展声明 `hotpp_replay_abi = 1`。仅原始 OptimizedMiaoForceModel、
 匹配的共享全向视图、固定缓冲区的短程 FP32 输入、分散补边和提供
 `raw_cuda_graph_exec()` 的 Torch 图可以进入原生路径。准备时使用独立几何和单独的

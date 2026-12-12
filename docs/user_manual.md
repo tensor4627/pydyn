@@ -88,10 +88,23 @@ python examples/hotpp_dynamics.py --model model.eager.pt --structure model.xyz \
   --ensemble nve --steps 20 --dt-fs 0.25 --outdir outputs/hotpp-nve
 ```
 
-To require native execution, add `--resident --backend fused` (or `fast`).
-The example uses standard Velocity Verlet for resident NVE. Add
-`--inline-radial` only after checking the interpolated radial functions against
-your model. Use `--checkpoint-every 1000` and resume with
+To require native execution, add `--resident --backend flash` (also available
+with `fused` or `fast`). Resident NVE uses standard Velocity Verlet.
+With HotPP Flash, the two independent options `--inline-radial` and
+`--compensated` enable radial interpolation and compensated matrix products.
+Both default to off. Check the result against your own weights before using
+either approximation. The equivalent Python configuration is
+
+```python
+provider = OptimizedMiaoForceModel(
+    None, model_file="model.eager.pt", backend="flash",
+    radial_table="inline", compensated=True,
+)
+```
+
+Use a HotPP build that supports the selected options. Compensation requires
+`flash` or `fused`. Keep the same backend spelling and precision on restore.
+Use `--checkpoint-every 1000` and resume with
 `--resume previous/latest.npz --outdir new-run` and matching model options.
 The resumed step count is additional. A fresh output directory avoids overwrites.
 

@@ -21,15 +21,16 @@ def main():
     parser.add_argument('--pause', type=float, default=1., help='seconds between chunks; 0 for uninterrupted MD')
     parser.add_argument('--outdir', type=Path, default=Path('outputs/hotpp-dynamics'))
     parser.add_argument('--resident', action='store_true', help='require a full native operator loop')
-    parser.add_argument('--backend', choices=('fast', 'fused'), default='fast')
+    parser.add_argument('--backend', choices=('fast', 'flash', 'fused'), default='fast')
     parser.add_argument('--inline-radial', action='store_true', help='opt in to fused radial interpolation')
+    parser.add_argument('--compensated', action='store_true', help='enable compensated HotPP Flash projections')
     parser.add_argument('--no-compile', action='store_true', help='disable torch.compile, keep CUDA Graph')
     parser.add_argument('--edge-capacity', type=int, help='maximum directed edges for resident capture')
     parser.add_argument('--resume', type=Path, help='restore before preparing, then run --steps more steps')
     parser.add_argument('--checkpoint-every', type=int, help='replace outdir/latest.npz every N global steps')
     args = parser.parse_args()
-    if args.inline_radial and args.backend != 'fused':
-        parser.error('--inline-radial requires --backend fused')
+    if (args.inline_radial or args.compensated) and args.backend == 'fast':
+        parser.error('--inline-radial and --compensated each require --backend flash or fused')
     if args.edge_capacity is not None and not args.resident:
         parser.error('--edge-capacity requires --resident')
     if min(args.steps,args.chunk,args.dt_fs,args.temperature,args.t_tau_ps,args.p_tau_ps)<=0 or min(args.pause,args.skin)<0:
@@ -52,6 +53,7 @@ def main():
     provider = OptimizedMiaoForceModel(
         None, model_file=args.model, runtime_properties=properties,
         backend=args.backend, radial_table="inline" if args.inline_radial else False,
+        compensated=args.compensated,
         compile_model=not args.no_compile, resident_edge_capacity=args.edge_capacity,
     )
     if args.resident:
