@@ -4,19 +4,10 @@ PyDyn is a GPU-accelerated molecular dynamics simulation framework leveraging CU
 
 ## Prerequisites
 
-The `sampling` branch bundles pyGAS main for native Python CV/bias definitions,
-NEP biased MD, paired restart, and `.pt`/`.pt2` deployment. Install
-`pip install -e ".[sampling,cuda12]"` in a matching Python 3.10+ CUDA environment.
-Start with [the native sampling example](examples/nep_sampling.py),
-[the user manual](docs/user_manual.md#native-pygas-sampling), or
-the [native sampling agent skill](agents/skills/pydyn-sampling/SKILL.md).
-Use `pydyn-sampling gui` for the bundled CV graph editor. Source updates are pinned
-and verified by `tools/sync_pygas.py`; ordinary `main` is maintained separately.
-
 - Python 3.10 or higher
 - CUDA Toolkit 11.0 or later
 - NVIDIA GPU with compute capability 8.0 or higher (Ampere architecture and newer)
-- CMake 3.15 or later
+- CMake 3.20 or later for the CUDA neighbor extension
 - One CuPy package matching your CUDA runtime, for example `cupy-cuda12x`
 
 ## Dependencies
@@ -60,6 +51,20 @@ Check that the environment contains a single CuPy package:
 pip freeze | grep -i cupy
 python -c "import cupy as cp; print(cp.__version__); print(cp.cuda.runtime.runtimeGetVersion())"
 ```
+
+### Optional sampling with standalone pyGAS
+
+For biased MD, install a standalone pyGAS wheel or source checkout in the
+same CUDA Python environment as PyDyn. Compose `pygas.pydyn.PyGASForceModel`
+with your physical force model and pass that same bias instance in `hooks`.
+Use `pygas gui` for the CV graph editor. [Sampling user manual](docs/user_manual.md#native-pygas-sampling) · [NEP example](examples/nep_sampling.py) · [PyDyn sampling skill](agents/skills/pydyn-sampling/SKILL.md)
+
+The experimental resident path uses static TorchScript with shared-neighbor
+NEP. Build a PyDyn wheel in the active Linux CUDA environment with
+`PYDYN_WITH_TORCH=ON`, the target `CUDA_ARCHES` and `--no-build-isolation`.
+Install a pyGAS build with the resident adapter, then request
+`sim.prepare(backend="device")` and inspect the native fragments and reported
+`resident`, `hybrid` or `fallback` path. [Resident eligibility and reports](docs/user_manual.md#experimental-static-torchscript-resident-execution)
 
 ## Dynamics API
 

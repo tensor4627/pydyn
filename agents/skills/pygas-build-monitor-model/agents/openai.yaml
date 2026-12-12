@@ -1,4 +1,0 @@
-interface:
-  display_name: "Build pyGAS Monitor Model"
-  short_description: "Build path and FFS dual monitor artifacts"
-  default_prompt: "Use $pygas-build-monitor-model to build and test a path-sampling or FFS model."

@@ -1,4 +1,0 @@
-interface:
-  display_name: "Build and validate pyGAS OPES"
-  short_description: "Build and validate dual-backend OPES"
-  default_prompt: "Use $pygas-opes to build an independent OPES model, validate its exact state ABI, and compare it with PLUMED."

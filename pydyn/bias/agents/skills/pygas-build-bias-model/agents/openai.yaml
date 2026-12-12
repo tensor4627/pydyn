@@ -1,4 +1,0 @@
-interface:
-  display_name: "Build pyGAS Bias Model"
-  short_description: "Build MetaD dual artifact bundles"
-  default_prompt: "Use $pygas-build-bias-model to build and test a GPUMD-ready bias model."

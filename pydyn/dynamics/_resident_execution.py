@@ -51,6 +51,18 @@ def stress_schedules(sim):
     return {} if target is None else target._schedules
 
 
+_DEFAULT_REBUILD_SCHEDULE = (0, 1, True, True)
+
+
+def neighbor_rebuild_schedule(service):
+    # A checked query can lazily allocate the Python master while a resident
+    # plan is active. Allocation alone does not change its rebuild policy.
+    master = service._master
+    if master is None:
+        return _DEFAULT_REBUILD_SCHEDULE
+    return master.delay, master.every, master.check, master.safety_check
+
+
 def native_support(sim, instructions=None):
     evaluator, reason = resident_evaluator(sim.ensemble)
     if reason:
@@ -58,11 +70,12 @@ def native_support(sim, instructions=None):
     from ._atomic_nodes import thermal_methods_supported
     if not thermal_methods_supported(sim):
         return "Custom temperature/DOF semantics retain Python execution"
-    from ._execution import trusted_evaluator
-    from ._execution_adapters import resident_binding
+    from ._execution import function, trusted_evaluator
+    from ._execution_adapters import (
+        public_registry_supported, resident_binding, resident_hooks_are_trusted,
+    )
     from ..state import State
     from ..context import SimulationContext, TargetStress, _RESIDENT_RESOLVERS
-    from ._execution import function
     if type(sim.state) is not State or type(sim.context) is not SimulationContext or 'resolve' in vars(sim.context):
         return 'Custom state/context execution retains Python boundaries'
     target = sim.context.target_stress
@@ -73,10 +86,15 @@ def native_support(sim, instructions=None):
     # Plain providers must not import the optional sampling/Torch stack merely
     # to discover that the native NEP adapter does not apply.
     from ..forces.nep_force import NEPForceModel
-    binding = resident_binding(evaluator)
-    if binding is None or not trusted_evaluator(evaluator):
+    if not trusted_evaluator(evaluator, resident=True):
         return 'Unknown force evaluator retains checked Python execution'
-    if type(binding.base.registry.default_model) is not NEPForceModel:
+    binding, public = resident_binding(evaluator)
+    if binding is None:
+        return 'Unknown force evaluator retains checked Python execution'
+    base = binding.base
+    if public is not None and (not public_registry_supported(base) or not trusted_evaluator(base)):
+        return 'Public resident binding requires an ordinary physical evaluator'
+    if type(base.registry.default_model) is not NEPForceModel:
         return 'Native loop requires one NEP provider; use checked Python boundaries'
     reason = binding.unsupported(sim)
     if reason:
@@ -96,7 +114,9 @@ def native_support(sim, instructions=None):
     if instructions is None:
         return 'Resident execution requires a compiled operator program'
     from ..constraints import RemoveCOMMomentum, _RESIDENT_COM_APPLY
-    if (sim.hooks != binding.hooks or sim.updaters
+    if (len(sim.hooks) != len(binding.hooks)
+            or any(hook is not bound for hook, bound in zip(sim.hooks, binding.hooks))
+            or not resident_hooks_are_trusted(evaluator, sim.hooks) or sim.updaters
             or any(type(c) is not RemoveCOMMomentum or function(c.apply) is not _RESIDENT_COM_APPLY for c in sim.context.constraints)):
         return 'Custom hooks/updaters/constraints retain Python execution'
     from ..schedules import Constant, LinearRamp, as_schedule, _RESIDENT_SCHEDULE_VALUES
@@ -108,12 +128,11 @@ def native_support(sim, instructions=None):
     sources.extend(v.source for v in stress_schedules(sim).values())
     if any(function(s.value_at) is not _RESIDENT_SCHEDULE_VALUES[type(s)] for s in sources):
         return 'Overridden schedules retain Python execution'
-    base = binding.base
     physical = base.registry.default_model
     if type(physical) is not NEPForceModel or any(v is not physical for v in base.registry._providers.values()):
         return 'Native loop requires one NEP provider'
     from ..forces.nep_force import _RESIDENT_ORIGINALS as nep_methods
-    if any(function(getattr(physical,k)) is not v for k,v in nep_methods.items()):
+    if any(function(getattr(physical,k,None)) is not v for k,v in nep_methods.items()):
         return 'Overridden NEP methods retain Python execution'
     abi=getattr(physical._lib,'pydyn_nep_candidates_abi_version',None)
     if abi is None:
@@ -128,8 +147,7 @@ def native_support(sim, instructions=None):
     service = physical.neighbor_list.service
     if type(service) is not SharedNeighborList or not binding.check_neighbor_service(service):
         return 'Native loop requires one shared neighbor service'
-    master=service._master
-    if master is not None and (master.delay,master.every,master.check,master.safety_check)!=(0,1,True,True):
+    if neighbor_rebuild_schedule(service) != _DEFAULT_REBUILD_SCHEDULE:
         return 'Custom neighbor rebuild schedules retain Python execution'
     return None
 
@@ -150,7 +168,8 @@ class ResidentExecution:
         instructions = getattr(plan, "native_operator_program", None)
         from .compiler.npt import BAROSTAT, THERMOSTAT, DRIVE, POINTWISE, ATOMIC_POSITION, ATOMIC_MOMENTUM, BERENDSEN
         from ._execution_adapters import resident_binding
-        self.binding = resident_binding(evaluator)
+        self.evaluator = evaluator
+        self.binding, self.public_adapter = resident_binding(evaluator)
         self.physical = self.binding.base.registry.default_model
         service = self.physical.neighbor_list.service
         self.service = service
@@ -268,7 +287,7 @@ class ResidentExecution:
                     continue
                 index = node.indices[0]
                 from .compiler.planner import lower
-                program, reason = lower(sim.ensemble.op_list[index][0])
+                program, reason = lower(sim.ensemble.op_list[index][0], resident=True)
                 if program is None:
                     raise RuntimeError(reason)
                 region = CompiledRegion([program])
@@ -355,9 +374,9 @@ class ResidentExecution:
         from ..forces.nep_force import _RESIDENT_ORIGINALS as nep_methods
         from ._execution import function
         return (runtime_methods(self.sim),self.sim.context.target_temp,repr(stress_schedules(self.sim)),
-                tuple(id(function(getattr(p,k))) for k in nep_methods),
+                tuple(id(function(getattr(p,k,None))) for k in nep_methods),
                 self.binding.key(),
-                (s._master.delay,s._master.every,s._master.check,s._master.safety_check) if s._master is not None else None,
+                neighbor_rebuild_schedule(s),
                 p.cache_parameter_key(),id(p._candidates), s.cutoff,s.skin,s.cell_policy,
                 self.barostat.reference_hydrostatic_pressure if self.barostat is not None else None,
                 tuple((name,tuple((k,repr(v)) for k,v in sorted(vars(ext).items())
@@ -373,6 +392,15 @@ class ResidentExecution:
             raise RuntimeError("Temperature/DOF semantics changed; call prepare() again")
         if cp.cuda.runtime.getDevice()!=self.sim.state.r.device.id:
             raise RuntimeError("Current CUDA device differs from resident state")
+        if self.public_adapter is not None:
+            from ._execution import trusted_evaluator
+            from ._execution_adapters import public_registry_supported, public_resident_provider
+            public = public_resident_provider(self.evaluator)
+            if (public is None or public[1] is not self.public_adapter
+                    or not public_registry_supported(self.binding.base)
+                    or not trusted_evaluator(self.binding.base)
+                    or not self.public_adapter.trusts_hooks(self.sim.hooks)):
+                raise RuntimeError('Resident provider or hook configuration changed; call prepare() again')
         if self._model_signature() != self.model_signature:
             raise RuntimeError('Native sampling model/configuration changed; call prepare() again')
         if self.key()!=self.frozen:
@@ -420,10 +448,7 @@ class ResidentExecution:
             self.sim.step_count=self.program.step_count
             self.sim.time=self.program.time
             done=cp.cuda.Stream.null.record();origin.wait_event(done)
-            delta=self.program.force_calls-self.last_calls
-            self.physical.evaluation_count+=delta
-            self.binding.record_calls(delta)
-            self.last_calls=self.program.force_calls
+            self._record_force_calls()
             if failure is not None:
                 self.sim._hook_error(failure)
                 self.sim._failed = True
@@ -431,9 +456,65 @@ class ResidentExecution:
             self._publish()
             self.sim.conditions=self.sim.context.resolve(step=self.sim.step_count-1,time=self.program.last_time)
 
+    def _record_force_calls(self):
+        calls = self.program.force_calls
+        delta = calls - self.last_calls
+        self.physical.evaluation_count += delta
+        self.binding.record_calls(delta)
+        self.last_calls = calls
+
     def _publish(self):
-        self.binding.publish(self)
-        self.sim.invalidate_caches()
+        if self.public_adapter is not None:
+            self.sim.invalidate_caches()
+            self.binding.publish(self)
+        else:
+            self.binding.publish(self)
+            self.sim.invalidate_caches()
+
+    @property
+    def committed_step(self):
+        """Completed step number for the packet available to publish()."""
+        return self.program.committed_step
+
+    def committed_values(self):
+        """Return independent model outputs ready on the caller's Torch stream."""
+        import torch
+
+        device = self.sim.state.r.device.id
+        producer = torch.cuda.default_stream(device)
+        consumer = torch.cuda.current_stream(device)
+        if consumer == producer:
+            return self.program.values()
+        consumer.wait_stream(producer)
+        try:
+            return self.program.values()
+        finally:
+            # Keep native source tensors alive through the copy without recording
+            # future allocator work on a caller-owned stream that may be destroyed.
+            producer.wait_stream(consumer)
+
+    def refresh_at_current_step(self):
+        """Refresh changed geometry at a public boundary without advancing MD.
+
+        The binding calls this from publish_boundary() after finding a change
+        in its geometry snapshot. This method validates the plan, uses the
+        current clock, and republishes the refreshed packet through publish().
+        """
+        self.plan.validate()
+        origin = cp.cuda.get_current_stream()
+        native = cp.cuda.Stream.null
+        native.wait_event(origin.record())
+        try:
+            try:
+                self.program.refresh(self.sim.step_count, self.sim.time)
+            finally:
+                origin.wait_event(native.record())
+                self._record_force_calls()
+            self._publish()
+        except BaseException as error:
+            self.sim._hook_error(error)
+            self.sim._failed = True
+            raise
 
     def publish_boundary(self):
         self.binding.publish_boundary(self)

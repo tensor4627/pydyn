@@ -14,7 +14,7 @@ python -m jupyterlab examples/notebooks/md_frontend.ipynb
 
 选择 `Python (PyDyn)` kernel。在集群上，kernel 必须位于已分配的 GPU 计算节点；在登录节点打开网页不代表 kernel 已获得 GPU。项目不在 notebook 中硬编码队列、个人路径或安装命令。
 
-默认 notebook 使用生成的 32 原子 Cu 晶体和 EMT 势，无需下载模型。EMT 在 CPU 上求力，PyDyn 状态和积分仍依赖 CuPy，因此该示例也需要 GPU。它用于说明接口，不用于评估常驻后端性能。可选 NEP＋sampling 路径还需要匹配环境的 Torch、NEP 动态库及原生设备扩展；缺失的可选执行能力会在准备报告中说明，损坏或不兼容的已安装扩展会报错。
+默认 notebook 使用生成的 32 原子 Cu 晶体和 EMT 势。EMT 在 CPU 上求力，PyDyn 状态和积分依赖 CUDA 与 CuPy。可选 NEP＋sampling 路径需要提供 `pygas.pydyn` 接口的独立 pyGAS、匹配环境的 CUDA PyTorch 和 NEP 动态库。[采样安装手册](user_manual_zh.md#原生-pygas-采样)
 
 ## 一次模拟由哪些对象组成
 
@@ -137,7 +137,7 @@ finally:
 
 ## 原始 NEP＋pyGAS 产物
 
-在 notebook 的参数单元设置 `PROFILE = "nep_sampling"` 和实际文件路径；默认后端随之选择 `device`。`sampling.json` 由模型定义决定，例如单 CV 静态模型的配置形状为：
+在 notebook 的参数单元设置 `PROFILE = "nep_sampling"` 和实际文件路径。两个 profile 默认使用 `backend="auto"`。以下是单 CV 静态模型的 `sampling.json` 示例。
 
 ```json
 {"mode": "static", "cv_size": 1, "neighbor_rc": 3.0, "max_neighbors": 64, "log_interval": 100}
@@ -145,27 +145,33 @@ finally:
 
 数值必须符合你的模型。全三维 PBC、FP64、右手晶胞、严格大于两倍采样 cutoff 的晶胞高度和有效邻居容量要求仍有效。模型文件决定 CV 与偏置参数，notebook 不根据文件名猜测模型类型，也不重写 umbrella 公式。
 
-物理模型由 `NEPForceModel` 加载；采样模型由 `PyGASForceModel` 加载；`SharedNeighborList.bind` 合并搜索请求；`BiasedForceEvaluator` 组合物理与偏置力；同一个 bias 通过 `hooks=[bias]` 管理生命周期。静态原始 `pairs_v1` TorchScript 可进入受支持的原生路径；其他模型按报告保留 Python 路径。采样日志频率也可能成为 Python 交接边界。
+`NEPForceModel` 加载物理模型，`pygas.pydyn.PyGASForceModel` 加载采样模型。
+`SharedNeighborList.bind` 合并近邻搜索请求，PyDyn 的 `LinearCombinationForceModel`
+和 `ForceEvaluator` 组合物理与偏置力，同一个 bias 通过 `hooks=[bias]` 管理生命周期。
+如环境已安装匹配的原生扩展和独立 pyGAS 适配器，可选 `backend="device"`。
+符合条件的单位权重 NEP 与静态 TorchScript 组合可驻留执行，其他组合保留受检 Python
+边界。以准备报告为准。见[构建与资格条件](user_manual_zh.md#静态-torchscript-的实验性驻留执行)。
 
 ## 保存与续算
 
-`TrajectoryWriter`、普通 `CheckpointWriter` 和 `state.to_atoms()` 输出原子结构，不包含完整 NPT 链或采样历史。采样任务使用配对 checkpoint：
+`TrajectoryWriter`、普通 `CheckpointWriter` 和 `state.to_atoms()` 输出原子结构。
+采样任务可用独立 pyGAS 的检查点同时保存 NPT 链与采样历史。
 
 ```python
 import hashlib
-from pydyn.bias import save_checkpoint, load_checkpoint
+from pygas.pydyn import save_checkpoint, load_checkpoint
 
 physical_id = "NEP:" + hashlib.sha256(NEP_MODEL.read_bytes()).hexdigest()
-save_checkpoint(sim, bias, OUTPUT / "checkpoint.json", physical_id=physical_id)
+save_checkpoint(sim, OUTPUT / "checkpoint.pt", physical_id=physical_id)
 ```
 
 恢复时，重新创建相同配置的 State、力模型、bias、系综和 Simulation，使用 `initializer=[]`，不要先调用 `initialize()` 或 `prepare()`。随后执行：
 
 ```python
-load_checkpoint(fresh_sim, fresh_bias, OUTPUT / "checkpoint.json", physical_id=physical_id)
+load_checkpoint(fresh_sim, OUTPUT / "checkpoint.pt", physical_id=physical_id)
 fresh_sim.attach(record, interval=100)
-fresh_sim.prepare(backend="device")
+fresh_sim.prepare(backend="auto")
 fresh_sim.run(100)
 ```
 
-模型产物身份、物理势、时间步及系综配置仍需匹配；不要仅复制 `final.xyz` 后重新采样动量，并称之为精确续算。图、指针、工作区及回调注册不写入 checkpoint；恢复后重新注册回调、准备后端，并按前述方式清理资源。采样轨迹运行中失败后停止续跑，应使用新的模拟对象从成功的 checkpoint 恢复。
+续算要求 pyGAS 模型身份、物理势、时间步、系综和组合力配置一致。恢复后重新注册回调并准备 PyDyn 执行后端，结束时按前述方式清理资源。采样轨迹运行失败后，使用新的模拟对象从已成功写入的检查点恢复。

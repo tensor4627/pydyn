@@ -4,12 +4,12 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from pydyn.bias.base.artifact import export_model_bundle, representative_inputs_from_atoms
-from pydyn.bias.base.bias import MetaDGaussianBias, WTMetaDGaussianBias
-from pydyn.bias.base.combine import CVOnlyProcedure, MetaDProcedure, WTMetaDProcedure
-from pydyn.bias.base.neighbor import PCVectorLB
-from pydyn.bias.base.opes import OPESProcedure
-from pydyn.bias.runtime import SamplingConfig
+from pygas.base.artifact import export_model_bundle, representative_inputs_from_atoms
+from pygas.base.bias import MetaDGaussianBias, WTMetaDGaussianBias
+from pygas.base.combine import CVOnlyProcedure, MetaDProcedure, WTMetaDProcedure
+from pygas.base.neighbor import PCVectorLB
+from pygas.base.opes import OPESProcedure
+from pygas.runtime import SamplingConfig
 
 
 class PairDistance(nn.Module):
@@ -24,7 +24,7 @@ class PairDistance(nn.Module):
 
 class PairCV(CVOnlyProcedure):
     def __init__(self):
-        super().__init__({})
+        super().__init__()
         self.cv_dim = 1
         self.distance = PairDistance()
 
@@ -34,7 +34,7 @@ class PairCV(CVOnlyProcedure):
 
 class PairUmbrella(MetaDProcedure):
     def __init__(self):
-        super().__init__({})
+        super().__init__()
         self.cv_dim = 1
         self.distance = PairDistance()
 
@@ -45,7 +45,7 @@ class PairUmbrella(MetaDProcedure):
 
 class PairMetaD(WTMetaDProcedure):
     def __init__(self, well_tempered=False):
-        super().__init__({})
+        super().__init__()
         self.cv_dim = 1
         self.distance = PairDistance()
         args = dict(sigma=torch.tensor([0.15], dtype=torch.double),

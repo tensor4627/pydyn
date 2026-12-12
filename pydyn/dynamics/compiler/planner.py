@@ -26,7 +26,7 @@ def configuration_key(op):
     return None
 
 
-def lower(op):
+def lower(op, *, resident=False):
     from .._execution import function, trusted_evaluator
     from .registry import registration, registered_program
     if registration(op) is not None:
@@ -44,7 +44,7 @@ def lower(op):
         return PointwiseProgram((Store('r', field('r') + timestep()*field('p')/field('m')),)), None
     if (type(op) is MomentumOp and function(op.apply) is _MOMENTUM_APPLY
             and function(op._apply_forces) is _MOMENTUM_FORCES):
-        if not trusted_evaluator(op.force_evaluator):
+        if not trusted_evaluator(op.force_evaluator, resident=resident):
             return None, 'Unknown force provider: original checked Python boundary'
         # Match the original FP64 ElementwiseKernel contraction and host scale.
         return PointwiseProgram((Store('p', fma(Expr('parameter', ('kick',)), field('force'), field('p'))),)), None

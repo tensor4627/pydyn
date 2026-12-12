@@ -4,8 +4,8 @@ from types import SimpleNamespace
 import cupy as cp
 import pytest
 import torch
-from pydyn.bias.integrations._outputs import grouped_outputs
-from pydyn.bias.integrations.pydyn import PyGASForceModel
+from pygas.pydyn import _grouped_outputs as grouped_outputs
+from pygas.pydyn import PyGASForceModel
 from tools._output_handoff_reference import individual_set_results
 
 @pytest.mark.parametrize('mode',['same','torch_default','cupy_default','different'])

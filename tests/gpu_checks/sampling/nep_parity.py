@@ -25,8 +25,10 @@ from pydyn.dynamics import Simulation, VelocityVerlet
 from pydyn.forces.nep_force import NEPForceModel
 from pydyn.forces import ForceEvaluator, LinearCombinationForceModel
 from pydyn.neighbors.cuda_neighbor import CudaNeighborList
-from pydyn.bias import SamplingConfig, PyGASForceModel, save_checkpoint, load_checkpoint
-from pydyn.bias.base.artifact import export_model_bundle, representative_inputs_from_atoms
+from pygas.pydyn import PyGASForceModel, save_checkpoint, load_checkpoint
+from pygas.resources import SKILLS_ROOT
+from pygas.runtime import SamplingConfig
+from pygas.base.artifact import export_model_bundle, representative_inputs_from_atoms
 
 
 def main():
@@ -70,7 +72,7 @@ def main():
     results = {"scope": __doc__, "torch": torch.__version__, "cases": [],
                "inputs_sha256": {str(p): hashlib.sha256(p.read_bytes()).hexdigest()
                                  for p in (args.model, args.library, args.gpumd)}}
-    source_root = Path(__file__).resolve().parents[3]
+    write_gascfg = SKILLS_ROOT / "pygas-check-gpumd-contract/scripts/write_gascfg.py"
     for artifact in (bundle.torchscript, bundle.aoti):
         run = root / artifact.suffix[1:]
         run.mkdir()
@@ -78,7 +80,7 @@ def main():
         initial.arrays["vel"] = velocities / 1000.0
         initial.arrays["mass"] = initial.get_masses()
         write(run / "model.xyz", initial, columns=["symbols", "positions", "mass", "vel"])
-        command = [sys.executable, str(source_root / "agents/skills/pygas-check-gpumd-contract/scripts/write_gascfg.py"),
+        command = [sys.executable, str(write_gascfg),
                    str(run / "model.xyz"), str(run / "GAScfg.yaml"), "--mode", "bias", "--model", str(artifact),
                    "--cv-size", "1", "--neighbor-rc", "3", "--max-neighbors", "64", "--max-cv-nums", "2",
                    "--cv-storage-interval", "100", "--cv-log-interval", "1"]
@@ -119,10 +121,10 @@ def main():
         errors = np.max(packet_errors, axis=0)
         assert max(positions) < 1e-4, positions
         assert errors[0] / len(atoms) < 2e-5 and errors[1] < 3e-4 and errors[2] / len(atoms) < 3e-5, errors
-        checkpoint = save_checkpoint(sim, bias, run / "checkpoint.json", physical_id=physical_id)
+        checkpoint = save_checkpoint(sim, run / "checkpoint.pt", physical_id=physical_id)
         sim.run(4)
         resumed, restored_bias = make(artifact)
-        load_checkpoint(resumed, restored_bias, checkpoint, physical_id=physical_id)
+        load_checkpoint(resumed, checkpoint, physical_id=physical_id)
         resumed.run(4)
         cp.testing.assert_array_equal(sim.state.r, resumed.state.r)
         cp.testing.assert_array_equal(sim.state.p, resumed.state.p)

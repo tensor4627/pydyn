@@ -5,8 +5,8 @@ import cupy as cp
 import pytest
 import torch
 
-from pydyn.bias.runtime import BiasRuntime, _check_finite_outputs
-from pydyn.bias.integrations.pydyn import PyGASForceModel
+from pygas.runtime import BiasRuntime, _check_finite_outputs
+from pygas.pydyn import PyGASForceModel
 from tools._sampling_outputs_reference import serial_finite_outputs, uncached_set_results
 from .models import make_bundle
 

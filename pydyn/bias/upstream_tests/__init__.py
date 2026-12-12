@@ -1,1 +1,0 @@
-"""pyGAS test support package."""

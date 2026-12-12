@@ -39,7 +39,8 @@ def pressure_config(sim):
 
 def lower_program(sim):
     """Return a complete program or an explicit unsupported-boundary reason."""
-    from .._execution import function, trusted_evaluator, trusted_hook
+    from .._execution import function, trusted_evaluator
+    from .._execution_adapters import resident_hooks_are_trusted
     from .._npt_fusion import supported
     from .._evaluator_routes import resident_evaluator
     evaluator, reason = resident_evaluator(sim.ensemble)
@@ -49,7 +50,7 @@ def lower_program(sim):
     chain = sim.state.get_extension('mttk_barostat')
     if config is not None and (chain is None or not supported(config, sim.state, chain)):
         return None, 'Native operator plan requires supported normal-only FP64 NPT state'
-    if not trusted_evaluator(evaluator) or any(not trusted_hook(h) for h in sim.hooks):
+    if not trusted_evaluator(evaluator, resident=True) or not resident_hooks_are_trusted(evaluator, sim.hooks):
         return None, 'Unknown force or geometry callback: Python execution boundary'
     from ..ensembles.barostat import _COMPILER_METHODS
     if config is not None and any(function(getattr(config,k)) is not v for k,v in _COMPILER_METHODS.items()):
@@ -79,7 +80,7 @@ def lower_program(sim):
         from .registry import registration
         if cls in (PointwiseOp, base.PositionOp, base.MomentumOp) or registration(op) is not None:
             from .planner import lower
-            program, reason = lower(op)
+            program, reason = lower(op, resident=True)
             if program is None:
                 return None, f'Operator {i}: {reason}'
             kind = {base.PositionOp: ATOMIC_POSITION, base.MomentumOp: ATOMIC_MOMENTUM}.get(cls, POINTWISE)
@@ -141,7 +142,8 @@ def lower_program(sim):
             program.append(Instruction(FORCE, node.indices))
             current_force = True
         program.append(node)
-        writes_position = (node.kind == POINTWISE and 'r' in lower(entries[node.indices[0]][0])[0].writes)
+        writes_position = (node.kind == POINTWISE and
+                           'r' in lower(entries[node.indices[0]][0], resident=True)[0].writes)
         if node.kind in (POSITION, BOX, ATOMIC_POSITION) or writes_position:
             program.append(Instruction(GEOMETRY, node.indices))
             current_force = False

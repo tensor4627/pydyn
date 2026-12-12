@@ -16,7 +16,8 @@ import cupy as cp
 import numpy as np
 from ase.io import read, write
 
-from pydyn.bias import PyGASForceModel, SamplingConfig
+from pygas.pydyn import PyGASForceModel
+from pygas.runtime import SamplingConfig
 from pydyn.context import SimulationContext
 from pydyn.dynamics import Simulation, VelocityVerlet
 from pydyn.forces import ForceEvaluator, LinearCombinationForceModel, NEPForceModel

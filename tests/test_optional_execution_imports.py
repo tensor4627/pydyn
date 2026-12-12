@@ -8,9 +8,12 @@ def test_core_execution_does_not_import_optional_stack():
     source = '''
 import importlib.abc
 import sys
+def optional(fullname):
+    return fullname.partition('.')[0] in ('torch', 'pygas') or fullname.startswith(
+        ('pydyn.bias', 'pydyn.sampling'))
 class BlockOptional(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if fullname == 'torch' or fullname.startswith(('torch.', 'pydyn.bias')):
+        if optional(fullname):
             raise AssertionError('Core execution imported optional stack: ' + fullname)
 sys.meta_path.insert(0, BlockOptional())
 from ase.build import bulk
@@ -24,8 +27,7 @@ sim = Simulation(state, SimulationContext(), .001, [], VelocityVerlet(evaluator)
 sim.prepare()
 sim.run(1)
 assert sim.step_count == 1
-assert not any(name == 'torch' or name.startswith(('torch.', 'pydyn.bias'))
-               for name in sys.modules)
+assert not any(optional(name) for name in sys.modules)
 '''
     result = subprocess.run([sys.executable, '-c', source],
                             cwd=Path(__file__).resolve().parents[1],

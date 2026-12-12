@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from pydyn.neighbors import SharedNeighborList
-from pydyn.bias import save_checkpoint, load_checkpoint
+from pygas.pydyn import save_checkpoint, load_checkpoint
 from .engine import make_sim, ENSEMBLES, PHYSICAL_ID
 from .models import MODES, fixture_config
 from .test_native import model_for
@@ -35,10 +35,10 @@ def _checked_inputs_match_strict_and_restart(mode, ensemble, tmp_path):
         cp.testing.assert_array_equal(getattr(fast.state, name), getattr(strict.state, name))
     for name in bias.runtime.current:
         torch.testing.assert_close(bias.runtime.current[name], reference_bias.runtime.current[name], rtol=0, atol=0)
-    path = save_checkpoint(fast, bias, tmp_path/'checkpoint.json', physical_id=PHYSICAL_ID)
+    path = save_checkpoint(fast, tmp_path/'checkpoint.pt', physical_id=PHYSICAL_ID)
     fast.run(2)
     resumed, second, _ = make(mode, ensemble)
-    load_checkpoint(resumed, second, path, physical_id=PHYSICAL_ID)
+    load_checkpoint(resumed, path, physical_id=PHYSICAL_ID)
     resumed.run(2)
     for name in ('r', 'p', 'box'):
         cp.testing.assert_array_equal(getattr(fast.state, name), getattr(resumed.state, name))

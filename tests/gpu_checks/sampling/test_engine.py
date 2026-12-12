@@ -1,12 +1,9 @@
 """Must run in a separate process from PyDyn's Torch-mocking unit suite."""
-import json
-
 import cupy as cp
 import pytest
 import torch
 
-from pydyn.bias.integrations.pydyn import PyGASForceModel
-from pydyn.bias.integrations.pydyn_checkpoint import save_checkpoint, load_checkpoint
+from pygas.pydyn import PyGASForceModel, save_checkpoint, load_checkpoint
 from pydyn.forces.properties import FORCES, VIRIAL, POTENTIAL_ENERGY
 from .engine import make_sim, PHYSICAL_ID, ENSEMBLES
 from .models import MODES, make_bundle
@@ -32,11 +29,11 @@ def test_md_queries_and_exact_restart(artifact, ensemble, tmp_path):
         assert bias.runtime.model_calls == calls
     sim.observers.append(query_observer)
     sim.run(5)
-    checkpoint = save_checkpoint(sim, bias, tmp_path / "checkpoint.json", physical_id=PHYSICAL_ID)
+    checkpoint = save_checkpoint(sim, tmp_path / "checkpoint.pt", physical_id=PHYSICAL_ID)
     sim.run(5)
     assert bias.runtime.model_calls == 11
     resumed, next_bias, _ = make_sim(bundle.manifest, config, ensemble, tmp_path / "resumed")
-    load_checkpoint(resumed, next_bias, checkpoint, physical_id=PHYSICAL_ID)
+    load_checkpoint(resumed, checkpoint, physical_id=PHYSICAL_ID)
     resumed.run(5)
     assert next_bias.runtime.model_calls == 5  # Restore uses saved old-state force packet.
     assert resumed.step_count == next_bias.runtime.last_step == 10
@@ -78,15 +75,15 @@ def test_bad_checkpoint_and_plugin_registration(artifact, tmp_path, monkeypatch)
     bundle, config = artifact
     sim, bias, _ = make_sim(bundle.manifest, config)
     sim.run(2)
-    path = save_checkpoint(sim, bias, tmp_path / "pair.json", physical_id=PHYSICAL_ID)
+    path = save_checkpoint(sim, tmp_path / "pair.pt", physical_id=PHYSICAL_ID)
     fresh, new_bias, _ = make_sim(bundle.manifest, config)
     with pytest.raises(ValueError, match="mismatch"):
-        load_checkpoint(fresh, new_bias, path, physical_id="wrong")
-    manifest = json.loads(path.read_text())
-    manifest["step"] += 1
-    path.write_text(json.dumps(manifest))
+        load_checkpoint(fresh, path, physical_id="wrong")
+    payload = torch.load(path, map_location="cpu", weights_only=True)
+    payload["components"]["clock"]["step"] += 1
+    torch.save(payload, path)
     with pytest.raises(ValueError, match="steps differ"):
-        load_checkpoint(fresh, new_bias, path, physical_id=PHYSICAL_ID)
+        load_checkpoint(fresh, path, physical_id=PHYSICAL_ID)
     monkeypatch.setitem(plugins._PLUGIN_REGISTRIES, "force", {})
     register_plugin(PyGASForceModel)
     model = create_force_model("pygas", artifact=bundle.manifest, config=config,
@@ -115,16 +112,16 @@ def test_failed_step_keeps_previous_checkpoint(artifact, tmp_path):
     bundle, config = artifact
     sim, bias, _ = make_sim(bundle.manifest, config)
     sim.run(2)
-    path = save_checkpoint(sim, bias, tmp_path / "pair.json", physical_id=PHYSICAL_ID)
+    path = save_checkpoint(sim, tmp_path / "pair.pt", physical_id=PHYSICAL_ID)
     original = path.read_bytes()
     sim.state.box *= 0.1
     with pytest.raises(ValueError):
         sim.step()
-    with pytest.raises(RuntimeError, match="complete MD step"):
-        save_checkpoint(sim, bias, path, physical_id=PHYSICAL_ID)
+    with pytest.raises(RuntimeError, match="successful initialized boundary"):
+        save_checkpoint(sim, path, physical_id=PHYSICAL_ID)
     assert path.read_bytes() == original
     resumed, other, _ = make_sim(bundle.manifest, config)
-    load_checkpoint(resumed, other, path, physical_id=PHYSICAL_ID)
+    load_checkpoint(resumed, path, physical_id=PHYSICAL_ID)
     resumed.step()
     assert resumed.step_count == 3
 
@@ -145,9 +142,9 @@ def test_pointwise_compiler_sampling_and_cross_mode_restart(artifact, ensemble, 
     report = compiled.prepare()
     assert any(r['kind'] == 'fused_kernel' for r in report['operator_compilation'])
     reference.run(4); compiled.run(4)
-    path = save_checkpoint(compiled, compiled_bias, tmp_path / 'compiled.json', physical_id=PHYSICAL_ID)
+    path = save_checkpoint(compiled, tmp_path / 'compiled.pt', physical_id=PHYSICAL_ID)
     resumed, resumed_bias = assemble()
-    load_checkpoint(resumed, resumed_bias, path, physical_id=PHYSICAL_ID)
+    load_checkpoint(resumed, path, physical_id=PHYSICAL_ID)
     assert resumed._execution_plan is None
     reference.run(2); compiled.run(2); resumed.run(2)
     for other, bias in ((compiled, compiled_bias), (resumed, resumed_bias)):

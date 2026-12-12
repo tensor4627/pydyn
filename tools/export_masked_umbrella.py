@@ -10,7 +10,7 @@ def main():
     parser.add_argument('--output',type=Path,required=True)
     args=parser.parse_args()
     import torch
-    from pydyn.bias.masked import MaskedMeanDistanceUmbrella
+    from pygas.base.bias import MaskedMeanDistanceUmbrella
     model=torch.jit.script(MaskedMeanDistanceUmbrella(args.center,args.stiffness))
     args.output.parent.mkdir(parents=True,exist_ok=True)
     torch.jit.save(model,str(args.output))
