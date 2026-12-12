@@ -44,6 +44,19 @@ device 准备按 `op_list` 收集并按身份去重 evaluator。可选的系综�
 
 `_native_npt` 需设置 `PYDYN_BUILD_NATIVE_NPT=1` 和对应 GPU 的 `CUDA_ARCHES` 构建。设置 `PYDYN_WITH_TORCH=ON`，可在 wheel 或源码安装中同时构建 `_native_npt` 和 `_native_device`。用 `--no-build-isolation` 复用当前 CUDA PyTorch 工具链。源码变更或切换构建选项后使用新的构建目录。二进制与测速结果不纳入版本库。默认安装独立于采样包。
 
+## NEP 批处理与独立轨迹组
+
+`NEPBatch` 拼接相互隔离的轨迹坐标与完整有向邻居 CSR，在每个力求值边界调用一次
+原生 E/F/virial 计算。每行使用所属副本的固定晶胞。各副本的独立邻居服务检查几何和
+重建边界，副本势函数发布具有独立存储、按精确几何标记的力数据。批量 ABI v1 使用
+内置邻居实现的整数周期镜像。经覆写的邻居方法和旧 NEP 库走带检查的笛卡尔位移
+CSR 路径。
+
+`ParallelSimulation` 检查状态绑定、力路由、时钟、设备、算子布局及副本间的存储
+隔离。轨迹组复用普通模拟的步前逻辑、算子请求作用域、几何钩子和步完成流程。各
+副本的算子同步推进，该副本完成提交后运行其观察者。部分执行失败会使缓存失效并
+锁定轨迹组。恢复时创建新模拟，并在新批次第一次力求值前重新绑定。
+
 ## 原生 NEP 后端约定
 
 `pydyn/forces/native/nep_bridge.cu` 持有 GPUMD NEP 对象和 GPU 缓冲区，

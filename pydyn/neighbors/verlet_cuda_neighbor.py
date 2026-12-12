@@ -286,3 +286,7 @@ class VerletCudaNeighborList:
 
 
 __all__ = ["VerletCudaNeighborList"]
+
+# Definition-time identities for the private batched candidate consumer.
+_BATCH_DEFINITION = {name: value for name, value in vars(VerletCudaNeighborList).items()
+                     if callable(value) or isinstance(value, property)}

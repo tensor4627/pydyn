@@ -91,6 +91,15 @@
 
 ## Force cache invariants
 
+- NEPBatch owns one native engine for disconnected fixed-cell replicas. Keep
+  directed image edges within their replica and retain trajectory-local
+  neighbor safety checks and owned E/F/virial packets. The batch candidate
+  ABI uses per-row cells and the original built-in neighbor methods.
+  Overrides and older libraries use checked Cartesian-offset graphs.
+  ParallelSimulation reuses ordinary NVE/NVT operators and lifecycle hooks.
+  Require independent neighbor services and lock the group after partial
+  integration failure. Measure throughput using paired complete-step timings.
+
 - Candidate rows and images may persist until rebuild, while distances and exact geometry validity must be refreshed against current coordinates and cell. Native NEP applies its physical cutoffs to the whole candidate graph, including skin and larger shared requests. Preserve every image edge, row capacity and current-stream ownership.
 
 - Linear force composition owns scaled totals and unscaled component snapshots.

@@ -7,6 +7,10 @@ For native NEP + a Python-defined CV umbrella, use
 the script runs biased NVE and saves the MD and sampling state in `checkpoint.pt`. See the
 [sampling user manual](../docs/user_manual.md#native-pygas-sampling).
 
+For independent fixed-cell NEP trajectories on one GPU, run
+[`nep_parallel.py`](nep_parallel.py) with a structure, model, and native
+NEP library. The runner writes a final structure for each trajectory.
+
 `dynamics/operator-compiler/run.py` demonstrates supported immutable pointwise CUDA programs and compares generated regions with independent kernels. It uses no private model. Run on a GPU with `python examples/dynamics/operator-compiler/run.py --steps 10`; the damping expression is a composition example, not an equilibrium thermostat.
 
 For a small accelerated HotPP NVE/NVT/NPT run, use
