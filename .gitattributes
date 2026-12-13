@@ -3,3 +3,4 @@ pydyn/bias/** text eol=lf
 pydyn/sampling/** text eol=lf
 agents/skills/** text eol=lf
 tools/run_sampling_wsl.sh text eol=lf
+install.sh text eol=lf

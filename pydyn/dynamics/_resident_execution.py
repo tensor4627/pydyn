@@ -205,6 +205,8 @@ class ResidentExecution:
             if getattr(module, "hotpp_replay_abi", None) != 1:
                 raise RuntimeError("Rebuild _native_device with HotPP replay ABI 1")
             self.hotpp = HotPPGraph(self.physical, state.copy())
+            if self.hotpp.geometry64 and getattr(module, "hotpp_geometry64_abi", None) != 1:
+                raise RuntimeError("Rebuild _native_device for HotPP FP64 geometry")
             self.buffers["physical_force"] = self.force = cp.empty_like(state.r)
         else:
             self.engine = self.physical._new_engine(state.N, state.r.device.id)
@@ -245,7 +247,7 @@ class ResidentExecution:
                 module, self.physical, self.hotpp.cell_cache)
             self.hotpp.displacement_abi = getattr(module, "hotpp_displacement_abi", None)
             add_kernels(self.kernel_owners, self.hotpp.bridge, self.hotpp.cell_cache,
-                        self.hotpp.displacement)
+                        self.hotpp.displacement, geometry64=self.hotpp.geometry64)
             kernels.update({k: v.kernel.ptr for k, v in self.kernel_owners.items() if k.startswith("hotpp_")})
         self.neighbors = module.NativeNeighbors(self.tensors['r'],self.tensors['h'],service.cutoff,service.skin,
             *self.binding.neighbor_parameters(service),kernels)

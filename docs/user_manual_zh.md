@@ -59,6 +59,26 @@ fresh.run(5000 - fresh.step_count)
 
 ## 加速 HotPP 简明教程
 
+在 Linux x86-64 或 WSL2 上，先准备 NVIDIA 驱动、可见 GPU、CUDA Toolkit 12.8
+（含 nvcc）、Python 3.12（含 venv 和开发头文件）、g++、make 和 curl。在本分支根目录运行
+
+```bash
+bash install.sh
+source .venv/activate-pydyn
+```
+
+脚本下载并校验指定版本的 HotPP，安装 CUDA 版 PyTorch 和 CuPy，按所有可见 GPU
+的计算能力编译 PyDyn。在第一张可见 GPU 上，脚本用同一份临时 GaN 测试权重分别跑
+Flash 和 Native CUDA 常驻 NPT，核对 CUDA Graph 回放以及能量、力、维里与 FP64
+参考结果的误差。看到两行 `PASS` 和 `Ready` 后再使用。Native CUDA 首次使用某个
+架构时会自动编译并缓存。测试无需用户模型，生产前仍需验证实际权重。
+
+已有其他虚拟环境时可用 `PYDYN_ENV=$HOME/venvs/pydyn bash install.sh`，
+随后执行 `source "$HOME/venvs/pydyn/activate-pydyn"`。新终端也需激活。
+用 `CUDA_VISIBLE_DEVICES` 选择 GPU，用 `CUDA_HOME` 指定工具包。
+可用 `HOTPP_SOURCE=../HotPP` 改用自己信任的本地源码，此时跳过下载和版本校验。
+安装的是 wheel，源码改动后需重新执行安装。普通 PyDyn 用户可跳过此流程。
+
 [H–He NPT 样例](../examples/dynamics/npt-hotpp-hhe/README.md) 要求 Flash 常驻执行。
 用 `--temperature-K` 和 `--pressure-GPa` 指定温压，`--stop-after-equil` 在平衡终点存档，
 检查后用同一任务目录和 `--resume` 进入生产段。

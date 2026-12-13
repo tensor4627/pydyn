@@ -76,6 +76,29 @@ in Å, momenta in amu·Å/ps, and velocities in Å/ps when available.
 
 ## Accelerated HotPP quick start
 
+On Linux x86-64 or WSL2, provide Python 3.12 with venv and development headers,
+CUDA Toolkit 12.8 with nvcc, a compatible NVIDIA driver and visible GPU, g++,
+make and curl. From the root of this branch run
+
+```bash
+bash install.sh
+source .venv/activate-pydyn
+```
+
+The script verifies a pinned HotPP archive, installs CUDA PyTorch and CuPy
+and builds PyDyn wheels for all visible GPU architectures. On the first GPU
+it checks Flash and Native CUDA resident NPT graph replays and compares energy,
+forces and virial against an independent FP64 calculation using the same
+temporary GaN test weights. Look for two `PASS` lines and `Ready`. Native CUDA
+builds and caches its library per architecture on first use. Validate your
+own weights separately before production.
+
+Set `PYDYN_ENV=$HOME/venvs/pydyn` before the command to select a new directory
+and source its `activate-pydyn` in each shell. Use `CUDA_VISIBLE_DEVICES` to
+restrict GPU selection and `CUDA_HOME` to select the toolkit. Setting
+`HOTPP_SOURCE=../HotPP` uses trusted local sources and skips archive verification.
+Rerun the installer after source edits. Ordinary PyDyn use can skip this setup.
+
 The [H–He NPT example](../examples/dynamics/npt-hotpp-hhe/README.md)
 requires resident Flash, accepts temperature in K and pressure in GPa,
 and can pause at the end of equilibration for inspection. Use `--resume`

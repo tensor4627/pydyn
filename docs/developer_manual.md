@@ -1633,7 +1633,7 @@ match the configured mode. Restore rejects a change in either direction.
 
 The optional LibTorch device module advertises `hotpp_replay_abi = 1`.
 Only the original OptimizedMiaoForceModel with a matching full shared view,
-staged short-range FP32 inputs, distributed padding and a graph exposing
+staged short-range FP32 inference, distributed padding and a graph exposing
 `raw_cuda_graph_exec()` can use the direct replay path. For native_cuda,
 `fresh_native()` supplies an independent executable owner sharing frozen
 weights. The private runtime must keep its original handle and buffer
@@ -1643,6 +1643,13 @@ captures using independent geometry and retains the original HotPP
 model, its input tensors, outputs and executable separately from the checked
 provider's graph. C++ holds the replay owner and waits for the last replay
 event before releasing it. An observer may use the checked graph independently.
+
+Native CUDA coordinates and image offsets must match the captured geometry
+dtype. Legacy buffers use FP32. FP64 requires `hotpp_geometry64_abi = 1` and
+matching pack kernels in both bridge and ordinary replay. Keep displacement
+inputs in FP64 until the model performs the subtraction. Run
+`tests/gpu_checks/installed_hotpp.py` with `python -I` against installed
+wheels outside the checkout to verify both backends without private weights.
 
 The native neighbor service computes current FP64 integer-image distances,
 compacts strict-cutoff edges in candidate order, and normally reads back their count.

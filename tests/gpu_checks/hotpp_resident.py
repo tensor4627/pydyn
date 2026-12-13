@@ -23,15 +23,15 @@ PROPERTIES = (POTENTIAL_ENERGY, FORCES, VIRIAL)
 
 @pytest.fixture(scope="module")
 def weights(tmp_path_factory):
-    return _save_weights(tmp_path_factory, 16)
+    return _save_weights(tmp_path_factory.mktemp("miao"), 16)
 
 
 @pytest.fixture(scope="module")
 def native_weights(tmp_path_factory):
-    return _save_weights(tmp_path_factory, 64)
+    return _save_weights(tmp_path_factory.mktemp("miao"), 64)
 
 
-def _save_weights(tmp_path_factory, width):
+def _save_weights(directory, width):
     # Actual short-range MiaoNet with deterministic engineering weights.
     settings = dict(ELEMENTS=[7, 31], ELEMENT_MODE="none", CONV_MODE="node_j",
                     EDGE_UPDATE_MODE="no_update", SHARE_RADIAL_PARA=False,
@@ -50,19 +50,20 @@ def _save_weights(tmp_path_factory, width):
         # Training checkpoints can store the scalar cutoff as FP64 metadata.
         model.register_buffer("cutoff", torch.tensor(5., dtype=torch.float64 if width == 64 else torch.float32))
         model.register_buffer("all_elements", torch.tensor([7, 31]))
-        path = tmp_path_factory.mktemp("miao") / "weights.pt"
+        path = directory / "weights.pt"
         torch.save(model.eval().requires_grad_(False), path)
         return path
 
 
-def make(path, backend="fast", *, npt=False, bias=False, capacity=64, properties=PROPERTIES, **kwargs):
+def make(path, backend="fast", *, npt=False, bias=False, capacity=64, properties=PROPERTIES,
+         compile_model=False, **kwargs):
     atoms = Atoms(numbers=[31, 7, 7, 31], positions=[[.2, 0, 0], [13., .3, .2],
                   [.1, 1.7, .4], [4.9, .2, .3]], cell=[[14., .4, 0], [0, 13, .2], [0, 0, 12]], pbc=True)
     state = State().from_atoms(atoms)
     state.p = cp.asarray(np.random.default_rng(3).normal(size=(4, 3)))
     physical = OptimizedMiaoForceModel(
         SmallCellNeighborList(5.), model_file=path, backend=backend, runtime_properties=properties,
-        compile_model=False, resident_edge_capacity=capacity, **kwargs)
+        compile_model=compile_model, resident_edge_capacity=capacity, **kwargs)
     models = {"physical": physical}
     hooks = []
     if bias:
@@ -437,6 +438,26 @@ def test_native_cuda_bridge_differential(native_weights):
     provider.native_bridge = False
     with pytest.raises(RuntimeError, match="configuration changed"):
         sim.run(1)
+
+
+@pytest.mark.parametrize("bridge", [False, True])
+def test_native_geometry_precision(native_weights, bridge):
+    sim, _, plan = _bridged(native_weights, native_bridge=bridge)
+    sim.state.r[0, 0] += 2.**-34
+    sim.state.box[0, 1] += 2.**-33
+    sim.run(1)
+    graph = plan.hotpp.replay.graph
+    dtype = getattr(graph, "geometry_dtype", torch.float32)
+    if hasattr(graph, "geometry_dtype"):
+        assert dtype == torch.float64
+    inputs = graph.inputs
+    assert inputs["coordinate"].dtype == inputs["offset"].dtype == dtype
+    torch.testing.assert_close(inputs["coordinate"], torch.from_dlpack(sim.state.r).to(dtype),
+                               rtol=0, atol=0)
+    edge = (inputs["idx_i"] == 0) & (inputs["idx_j"] == 1)
+    assert edge.sum().item() == 1
+    torch.testing.assert_close(inputs["offset"][edge][0], -torch.from_dlpack(sim.state.box)[0].to(dtype),
+                               rtol=0, atol=0)
 
 
 def test_native_cuda_bridge_candidate_bound(native_weights):

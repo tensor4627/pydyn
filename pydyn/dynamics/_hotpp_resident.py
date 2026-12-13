@@ -98,9 +98,12 @@ class _NativeReplay:
         self.graph = native
         self.inputs, self.outputs = native.inputs, native.outputs
         cap = rt.capacity
-        schema = {"atomic_number": ((n,), torch.int64), "coordinate": ((n, 3), torch.float32),
+        geometry = getattr(native, "geometry_dtype", torch.float32)
+        if geometry not in (torch.float32, torch.float64):
+            raise RuntimeError("Unsupported native_cuda geometry precision")
+        schema = {"atomic_number": ((n,), torch.int64), "coordinate": ((n, 3), geometry),
                   "idx_i": ((cap,), torch.int64), "idx_j": ((cap,), torch.int64),
-                  "offset": ((cap, 3), torch.float32)}
+                  "offset": ((cap, 3), geometry)}
         if "virial" in rt.properties:
             schema["scaling"] = ((1, 3, 3), torch.float32)
         if (set(self.inputs) != set(schema) or cap < 1 or cap != native.capacity
@@ -177,6 +180,7 @@ class HotPPGraph:
                 raise RuntimeError("Incompatible HotPP fixed-buffer replay interface")
         self.replay = replay
         self.capacity = rt.capacity
+        self.geometry64 = is_native and replay.inputs["coordinate"].dtype == torch.float64
         self.label = f"HotPP {getattr(rt, 'backend', 'fast')} CUDA Graph"
         self.tensors = {"hp_" + name: replay.inputs[key].detach() for name, key in (
             ("i", "idx_i"), ("j", "idx_j"), ("coordinate", "coordinate"), ("offset", "offset"))}
@@ -230,15 +234,16 @@ def select_displacement(module, provider, cell_cache):
     return True, "combine when current, validated and rebuild cells match exactly"
 
 
-def add_kernels(owners, native_bridge=False, cell_cache=False, displacement=False):
+def add_kernels(owners, native_bridge=False, cell_cache=False, displacement=False, *, geometry64=False):
     # Same FP64 order as neighbors._image_kernels.image_geometry. The scan
     # compacts only strict physical edges. Every unused slot gets a legal
     # self-loop with a displacement beyond cutoff, as in PreparedInference.
+    source = ("using Geometry = double;\n" if geometry64 else "using Geometry = float;\n") + _SOURCE
     for name in ("hotpp_count", "hotpp_pack"):
-        owners[name] = cp.RawKernel(_SOURCE, name, options=("--fmad=false",))
+        owners[name] = cp.RawKernel(source, name, options=("--fmad=false",))
     if native_bridge:
         for name in ("hotpp_native_pack", "hotpp_state", "hotpp_geometry", "hotpp_publish"):
-            owners[name] = cp.RawKernel(_SOURCE + _NATIVE, name, options=("--fmad=false",))
+            owners[name] = cp.RawKernel(source + _NATIVE, name, options=("--fmad=false",))
         if cell_cache:
             owners["hotpp_cell_geometry"] = cp.RawKernel(_CELL_CHECK, "hotpp_cell_geometry",
                                                          options=("--fmad=false",))
@@ -312,13 +317,13 @@ extern "C" __global__ void hotpp_count(I edges, const int* src, const int* dst,
 }
 extern "C" __global__ void hotpp_pack(I edges, I limit, I active, I n,
     const int* src, const int* dst, const I* im, const double* h,
-    const I* prefix, I* i, I* j, float* offset, float pad) {
+    const I* prefix, I* i, I* j, Geometry* offset, float pad) {
     I e = (I)blockIdx.x*blockDim.x + threadIdx.x;
     if (e < edges && prefix[e+1] != prefix[e]) {
         I out = prefix[e];
         i[out] = src[e];
         j[out] = dst[e];
-        for (int k=0; k<3; ++k) offset[3*out+k] = (float)shift(e,k,im,h);
+        for (int k=0; k<3; ++k) offset[3*out+k] = Geometry(shift(e,k,im,h));
     }
     if (e >= active && e < limit) {
         i[e] = j[e] = e % n;
@@ -334,19 +339,19 @@ _NATIVE = r"""
 // If edges > limit, C++ has checked this exact prefix before launch.
 extern "C" __global__ void hotpp_native_pack(I edges, I limit, I n,
     const int* src, const int* dst, const I* im, const double* h,
-    const I* prefix, I* i, I* j, float* offset, float pad,
-    const double* r, float* coordinates) {
+    const I* prefix, I* i, I* j, Geometry* offset, float pad,
+    const double* r, Geometry* coordinates) {
     const I e = (I)blockIdx.x*blockDim.x + threadIdx.x;
     const I active = prefix[edges];
     if (active < 0 || active > limit) return;
     if (e < n) {
-        for (int k=0; k<3; ++k) coordinates[3*e+k] = (float)r[3*e+k];
+        for (int k=0; k<3; ++k) coordinates[3*e+k] = Geometry(r[3*e+k]);
     }
     if (e < edges && prefix[e+1] != prefix[e]) {
         const I out = prefix[e];
         i[out] = src[e];
         j[out] = dst[e];
-        for (int k=0; k<3; ++k) offset[3*out+k] = (float)shift(e,k,im,h);
+        for (int k=0; k<3; ++k) offset[3*out+k] = Geometry(shift(e,k,im,h));
     }
     if (e >= active && e < limit) {
         i[e] = j[e] = e % n;

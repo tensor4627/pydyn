@@ -1388,11 +1388,16 @@ native_cuda 的径向求值可选择直接计算（`False`）或插值（`"inlin
 普通与常驻私有实例均须与配置一致，两种模式不能交叉恢复。
 
 可选 LibTorch 扩展声明 `hotpp_replay_abi = 1`。仅原始 OptimizedMiaoForceModel、
-匹配的共享全向视图、固定缓冲区的短程 FP32 输入、分散补边和提供
+匹配的共享全向视图、固定缓冲区的短程 FP32 推理、分散补边和提供
 `raw_cuda_graph_exec()` 的图可以进入原生路径。native_cuda 通过 `fresh_native()` 共享冻结权重，
 持有独立的推理实例、输入、输出和可执行图。每个运行段启动前核对原生图句柄和缓冲区地址。
 Torch 图后端沿用独立推理实例。两种后端均在独立几何上捕获图。
 C++ 保留图的所有者，释放前等待最后一次重放事件完成。观察器可另用常规推理图。
+
+Native CUDA 的坐标和镜像偏移须匹配捕获图的几何精度。旧版使用 FP32；
+FP64 需要 `hotpp_geometry64_abi = 1`，普通回放和原生桥接都使用对应精度的打包内核，
+在模型计算相对位移之前保留双精度。安装 wheel 后，在源码目录外用 `python -I`
+运行 `tests/gpu_checks/installed_hotpp.py` 即可验证两个后端，无需私人权重。
 
 原生近邻服务按当前坐标、晶胞和整数镜像以 FP64 计算距离，按候选顺序筛选严格小于截断的边，
 常规路径回读边数。不带偏置的 native_cuda 常驻路径可使用 `hotpp_native_bridge_abi = 1`，

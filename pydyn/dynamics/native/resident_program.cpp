@@ -235,8 +235,10 @@ public:
         TORCH_CHECK(limit>0 && limit<=INT_MAX,"Invalid HotPP edge capacity");
         check("hp_i",torch::kInt64,{limit});
         check("hp_j",torch::kInt64,{limit});
-        check("hp_offset",torch::kFloat32,{limit,3});
-        check("hp_coordinate",torch::kFloat32,{flow.n,3});
+        const auto geometry=a.at("hp_coordinate").scalar_type();
+        TORCH_CHECK(geometry==torch::kFloat32 || geometry==torch::kFloat64,"Invalid HotPP geometry dtype");
+        check("hp_offset",geometry,{limit,3});
+        check("hp_coordinate",geometry,{flow.n,3});
         check("hp_forces",torch::kFloat32,{flow.n,3});
         TORCH_CHECK(a.at("hp_energy").numel()==1,"Invalid HotPP energy");
         TORCH_CHECK(!flow.count || a.count("hp_virial"),"Missing HotPP pressure output");
@@ -388,6 +390,7 @@ public:
 void bind_resident_program(py::module_& m) {
     m.attr("operator_plan_abi")=4;
     m.attr("hotpp_replay_abi")=1;
+    m.attr("hotpp_geometry64_abi")=1;
     m.attr("hotpp_native_bridge_abi")=1;
     m.attr("hotpp_cell_cache_abi")=1;
     m.attr("hotpp_displacement_abi")=1;

@@ -190,12 +190,12 @@ bool NativeNeighbors::stage_hotpp(Tensor i, Tensor j, Tensor offsets, double cut
     if(coordinates.defined()) {
         launch("hotpp_native_pack",blocks(std::max({edges,limit,n})),256,0,edges,limit,n,
                src.data_ptr(),dst.data_ptr(),images.data_ptr(),h.data_ptr(),prefix.data_ptr(),
-               i.data_ptr<int64_t>(),j.data_ptr<int64_t>(),offsets.data_ptr<float>(),
-               float(std::sqrt(cutoff2)+1.0),r.data_ptr<double>(),coordinates.data_ptr<float>());
+               i.data_ptr<int64_t>(),j.data_ptr<int64_t>(),offsets.data_ptr(),
+               float(std::sqrt(cutoff2)+1.0),r.data_ptr<double>(),coordinates.data_ptr());
     } else {
         launch("hotpp_pack",blocks(std::max(edges,limit)),256,0,edges,limit,active,n,
                src.data_ptr(),dst.data_ptr(),images.data_ptr(),h.data_ptr(),prefix.data_ptr(),
-               i.data_ptr<int64_t>(),j.data_ptr<int64_t>(),offsets.data_ptr<float>(),
+               i.data_ptr<int64_t>(),j.data_ptr<int64_t>(),offsets.data_ptr(),
                float(std::sqrt(cutoff2)+1.0));
     }
     return read_count;
