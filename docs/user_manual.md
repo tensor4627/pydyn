@@ -76,7 +76,7 @@ in Å, momenta in amu·Å/ps, and velocities in Å/ps when available.
 
 ## Accelerated HotPP quick start
 
-On Linux x86-64 or WSL2, provide Python 3.12 with venv and development headers,
+On a Linux x86-64 GPU node, provide CPython 3.10–3.12 with venv, ensurepip and headers,
 CUDA Toolkit 12.8 with nvcc, a compatible NVIDIA driver and visible GPU, g++,
 make and curl. From the root of this branch run
 
@@ -84,6 +84,27 @@ make and curl. From the root of this branch run
 bash install.sh
 source .venv/activate-pydyn
 ```
+
+The installer tries `python3`, `python`, then versioned interpreters on PATH.
+If none qualify and uv is available, it tries to install user-level Python 3.10.
+Select a specific interpreter with `PYTHON=python3.10 bash install.sh`. Choose
+a fresh `PYDYN_ENV` to change Python versions.
+
+On clusters without compute-node internet access, use the same Linux environment
+and shared paths for the checkout, Python installation, venv and caches
+(`XDG_CACHE_HOME`, `UV_CACHE_DIR`) on both nodes.
+
+```bash
+# Connected login node, no CUDA or GPU required
+bash install.sh --prepare
+# Allocated GPU node with the same Python module, CUDA and compiler loaded
+bash install.sh --offline
+source .venv/activate-pydyn
+```
+
+Later jobs can load the same modules and source the activation file. Use
+separate environments for different GPU architectures and avoid concurrent
+installation into a shared environment.
 
 The script verifies a pinned HotPP archive, installs CUDA PyTorch and CuPy
 and builds PyDyn wheels for all visible GPU architectures. On the first GPU

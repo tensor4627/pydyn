@@ -59,13 +59,32 @@ fresh.run(5000 - fresh.step_count)
 
 ## 加速 HotPP 简明教程
 
-在 Linux x86-64 或 WSL2 上，先准备 NVIDIA 驱动、可见 GPU、CUDA Toolkit 12.8
-（含 nvcc）、Python 3.12（含 venv 和开发头文件）、g++、make 和 curl。在本分支根目录运行
+在 Linux x86-64 集群上可直接安装，无需 Windows 或 WSL。先在已分配的 GPU 节点上
+加载 CUDA Toolkit 12.8（含 nvcc）、兼容的 g++ 和 CPython 3.10–3.12（含 venv、
+ensurepip 和开发头文件）。还需可用的 NVIDIA 驱动、make 和 curl。在本分支根目录运行
 
 ```bash
 bash install.sh
 source .venv/activate-pydyn
 ```
+
+脚本优先探测 PATH 中的 `python3`、`python`，再尝试带版本号的解释器。找不到时，如有
+`uv`，会尝试安装用户级 Python 3.10。指定解释器可用 `PYTHON=python3.10 bash install.sh`。
+已有环境会沿用原 Python 版本，换版本请指定新的 `PYDYN_ENV`。
+
+如果计算节点无法联网，可分两步完成。登录节点和计算节点需要使用相同的 Linux 环境，
+并共享源码、Python 安装路径、虚拟环境和缓存目录（包括 `XDG_CACHE_HOME` 和 `UV_CACHE_DIR`）。
+
+```bash
+# 联网的登录节点，无需 GPU 和 CUDA 工具包
+bash install.sh --prepare
+# 已分配的 GPU 节点，加载相同的 Python 模块及 CUDA、编译器后执行
+bash install.sh --offline
+source .venv/activate-pydyn
+```
+
+首次安装完成后，后续作业加载相同模块并激活环境即可。在不同 GPU 架构的节点上首次安装时，
+建议分别指定环境目录。不要从多个作业同时写入同一环境。
 
 脚本下载并校验指定版本的 HotPP，安装 CUDA 版 PyTorch 和 CuPy，按所有可见 GPU
 的计算能力编译 PyDyn。在第一张可见 GPU 上，脚本用同一份临时 GaN 测试权重分别跑

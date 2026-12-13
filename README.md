@@ -26,14 +26,20 @@ exactly one CuPy package for your environment before running PyDyn.
 
 ### HotPP Flash and Native CUDA resident
 
-From this branch's root on Linux x86-64 or WSL2, with Python 3.12
-(venv and headers), CUDA Toolkit 12.8, a compatible NVIDIA driver and GPU,
+From this branch's root on a Linux x86-64 GPU node, with CPython 3.10–3.12
+(venv, ensurepip and headers), CUDA Toolkit 12.8, a compatible NVIDIA driver and GPU,
 g++, make and curl, run
 
 ```bash
 bash install.sh
 source .venv/activate-pydyn
 ```
+
+Native Linux requires no Windows tools. The installer searches PATH for a
+compatible Python. Use `PYTHON=python3.10 bash install.sh` to select one.
+For compute nodes without internet, run `bash install.sh --prepare` on a
+connected login node, then `bash install.sh --offline` on the GPU node with
+the same shared checkout, Python installation, environment and caches.
 
 The installer creates a dedicated environment, fetches pinned HotPP source,
 builds PyDyn for the visible GPU architectures and checks both backends on
