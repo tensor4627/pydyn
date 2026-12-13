@@ -107,8 +107,29 @@ provider = OptimizedMiaoForceModel(
 )
 ```
 
-Use a HotPP build that supports the selected options. Compensation requires
-`flash` or `fused`. Keep the same backend spelling and precision on restore.
+HotPP Native CUDA is optional. The default remains `fast`. With PyDyn's
+staged inputs, `backend="auto"` selects Flash without probing the native
+library. Only explicit `native_cuda` requests load that backend. Flash
+resident execution still needs PyDyn's own compiled device extensions.
+
+Select `--backend native_cuda` to evaluate the Bessel MLP directly in CUDA
+with a compatible HotPP build. The equivalent provider settings are
+`backend="native_cuda", radial_table=False, compensated=False`. To opt in to
+radial interpolation, add `--inline-radial` or pass `radial_table="inline"`.
+The native backend rejects `radial_table=True` and `fuse_radial=True`.
+Add `--resident` to require the native integration loop.
+The native backend needs a CUDA toolkit with nvcc and a supported frozen
+short-range MiaoNet. Compensation defaults to off for all providers.
+For a resident native_cuda run without a bias, `native_bridge=True` selects
+grouped validation and input/output copies when the extension supports them.
+Inspect `hotpp_native_bridge` and `hotpp_native_bridge_reason` in the prepare
+report. Pass `native_bridge=False` to use the original replay interface.
+Where available, this bridge also reuses validated cell metadata when all
+nine cell values are unchanged. Inspect `hotpp_cell_cache` and
+`hotpp_cell_cache_reason` or pass `native_cell_cache=False` to disable only
+this optimization. Atomic positions and physical edges are checked on each
+geometry update.
+Keep the same backend spelling, interpolation and precision on restore.
 Use `--checkpoint-every 1000` and resume with
 `--resume previous/latest.npz --outdir new-run` and matching model options.
 The resumed step count is additional. A fresh output directory avoids overwrites.

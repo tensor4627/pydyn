@@ -234,9 +234,18 @@ class ResidentExecution:
         self.tensors = {k:tensor(a) for k,a in arrays.items()}
         kernels,self.kernel_owners = kernel_packet()
         if self.hotpp is not None:
-            from ._hotpp_resident import add_kernels
+            from ._hotpp_resident import add_kernels, select_bridge, select_cell_cache, select_displacement
             self.tensors.update(self.hotpp.tensors)
-            add_kernels(self.kernel_owners)
+            self.hotpp.bridge, self.hotpp.bridge_reason = select_bridge(
+                module, self.physical, self.binding.cv_size)
+            self.hotpp.cell_cache, self.hotpp.cell_cache_reason = select_cell_cache(
+                module, self.physical, self.hotpp.bridge)
+            self.hotpp.cell_cache_abi = getattr(module, "hotpp_cell_cache_abi", None)
+            self.hotpp.displacement, self.hotpp.displacement_reason = select_displacement(
+                module, self.physical, self.hotpp.cell_cache)
+            self.hotpp.displacement_abi = getattr(module, "hotpp_displacement_abi", None)
+            add_kernels(self.kernel_owners, self.hotpp.bridge, self.hotpp.cell_cache,
+                        self.hotpp.displacement)
             kernels.update({k: v.kernel.ptr for k, v in self.kernel_owners.items() if k.startswith("hotpp_")})
         self.neighbors = module.NativeNeighbors(self.tensors['r'],self.tensors['h'],service.cutoff,service.skin,
             *self.binding.neighbor_parameters(service),kernels)
@@ -360,6 +369,14 @@ class ResidentExecution:
             self.binding.cv_size)
         if self.hotpp is not None:
             self.program.configure_hotpp(self.hotpp.replay, self.physical.cutoff**2)
+            if self.hotpp.bridge:
+                # configure_hotpp keeps the private owner through the last event.
+                self.hotpp.replay.kernel_owners = self.kernel_owners
+                self.program.enable_hotpp_native_bridge()
+                if self.hotpp.cell_cache:
+                    self.program.enable_hotpp_cell_cache()
+                    if self.hotpp.displacement:
+                        self.program.enable_hotpp_displacement()
         if instructions is not None:
             thermal_slots = {g.operator_index:i for i,g in enumerate(thermal)}
             drive_slots = iter(range(len(thermal),len(thermal)+len(self.drive_segments)))
@@ -429,6 +446,7 @@ class ResidentExecution:
             from ._hotpp_resident import unsupported
             if unsupported(self.physical, self.sim):
                 raise RuntimeError("HotPP resident configuration changed; call prepare() again")
+            self.hotpp.validate()
         if self.public_adapter is not None:
             from ._execution import trusted_evaluator
             from ._execution_adapters import public_registry_supported, public_resident_provider

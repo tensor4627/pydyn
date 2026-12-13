@@ -1618,22 +1618,49 @@ the first continued step with a continuous run in a fresh-process restart test.
 
 ### HotPP resident execution
 
-`compensated=True` is opt-in for the flash and fused backends. Forward the
+Run `python -m tests.gpu_checks.hotpp_without_native` to exercise ordinary
+replay, diagnostics and restart with imports of `hotpp.native_cuda` blocked.
+Run `python -m pytest tests/gpu_checks/sampling/native_cuda_hotpp.py --confcutdir=tests/gpu_checks/sampling`
+explicitly for optional Native CUDA plus standalone pyGAS coverage.
+
+`compensated=True` is opt-in for flash, fused and native_cuda. Forward the
 keyword only when enabled so older HotPP versions still load. The runtime
 signature freezes the flag. Preserve the original physical ID and checkpoint
 keys when disabled. A missing checkpoint key means compensation was off.
+The native_cuda radial mode is either direct evaluation (`False`) or
+interpolation (`"inline"`). Both checked and private replay owners must
+match the configured mode. Restore rejects a change in either direction.
 
 The optional LibTorch device module advertises `hotpp_replay_abi = 1`.
 Only the original OptimizedMiaoForceModel with a matching full shared view,
-staged short-range FP32 inputs, distributed padding and a Torch graph exposing
-`raw_cuda_graph_exec()` can use the direct replay path. The private runtime
-shell captures using independent geometry. It retains the original HotPP
+staged short-range FP32 inputs, distributed padding and a graph exposing
+`raw_cuda_graph_exec()` can use the direct replay path. For native_cuda,
+`fresh_native()` supplies an independent executable owner sharing frozen
+weights. The private runtime must keep its original handle and buffer
+addresses for the life of the plan. Validate them before launching each
+chunk. Torch graph backends use a private runtime shell. Each runtime
+captures using independent geometry and retains the original HotPP
 model, its input tensors, outputs and executable separately from the checked
 provider's graph. C++ holds the replay owner and waits for the last replay
 event before releasing it. An observer may use the checked graph independently.
 
 The native neighbor service computes current FP64 integer-image distances,
-compacts strict-cutoff edges in candidate order, and reads back their count.
+compacts strict-cutoff edges in candidate order, and normally reads back their count.
+The optional `hotpp_native_bridge_abi = 1` groups output and state checks on
+plain native_cuda runs. It still verifies finite values, positive masses and
+exact geometry at the original boundaries. When the current candidate count
+fits the graph, each 0/1 mask entry contributes at most one edge, so the pack
+kernel can read the prefix total on device. Otherwise read and check the total
+before writing any graph input. `hotpp_count_readbacks` counts successful
+stages using this host check. Sampling retains the original interface.
+
+The independent `hotpp_cell_cache_abi = 1` tracks `hotpp_cell_hits` and
+`hotpp_cell_refreshes`. Each force update checks all positions and cell entries
+for finiteness and compares all nine FP64 cell entries with an owned copy of
+the last host-validated box. Only a complete match reuses the host cell,
+inverse, heights and device inverse. Any change runs the original determinant,
+conditioning and inverse checks. Always evaluate Verlet expiry with respect
+to the last neighbor rebuild, which can predate the cached box.
 Every unused edge is a legal self-loop beyond the cutoff. Reject overflow before
 writing graph inputs. A failed chunk requires fresh restoration. The loop copies
 the energy, force and required virial into trajectory-owned FP64 storage before

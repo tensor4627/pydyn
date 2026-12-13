@@ -16,6 +16,13 @@ class NativeNeighbors {
     Tensor r,h,ref_r,ref_h,ref_wind,ref_box;
     Tensor src,dst,images,rows,inv;
     Tensor pairs_,mask_,count_;
+    // This is the most recently validated cell, not the cell of the last
+    // Verlet rebuild. They can differ for many consecutive force calls.
+    struct CellCache {
+        Tensor host, device, inverse, device_inverse, height;
+        double magnitude=0.;
+    } hotpp_cell;
+    uint64_t cell_hits=0,cell_refreshes=0,displacement_hits=0,displacement_uncertain=0;
     int64_t n,capacity;
     double cutoff,skin,sampling,roundoff=1.;
     int maximum=1,cell_policy=0;
@@ -43,7 +50,7 @@ class NativeNeighbors {
         return first+second;
     }
     Tensor heights(const Tensor& inverse) {return torch::reciprocal(torch::sqrt((inverse*inverse).sum(0)));}
-    void rebuild(const Tensor& box,const Tensor& inverse);
+    void rebuild(const Tensor& box,const Tensor& inverse,const Tensor& cached_height);
 public:
     NativeNeighbors(Tensor positions,Tensor cell,double radius,double pad,double sample,int64_t max_neighbors,
                     std::map<std::string,uintptr_t> functions)
@@ -59,8 +66,32 @@ public:
         count_=torch::zeros({},r.options().dtype(torch::kInt64));
     }
     void set_policy(int value){if(value<0 || value>2)throw std::invalid_argument("Invalid cell policy");cell_policy=value;}
-    void prepare(bool check_sampling_cell=true);
-    void stage_hotpp(Tensor i, Tensor j, Tensor offsets, double cutoff2);
+    void prepare(bool check_sampling_cell=true, Tensor hotpp_status={}, bool cache_cell=false,
+                 bool fuse_displacement=false);
+    bool supports_hotpp_displacement() const {
+        return kernels.count("hotpp_displacement_geometry") && kernels.at("hotpp_displacement_geometry");
+    }
+    uint64_t hotpp_displacement_hits() const {return displacement_hits;}
+    uint64_t hotpp_displacement_uncertain() const {return displacement_uncertain;}
+    bool supports_hotpp_cell_cache() const {
+        return kernels.count("hotpp_cell_geometry") && kernels.at("hotpp_cell_geometry");
+    }
+    uint64_t hotpp_cell_hits() const {return cell_hits;}
+    uint64_t hotpp_cell_refreshes() const {return cell_refreshes;}
+    bool stage_hotpp(Tensor i, Tensor j, Tensor offsets, double cutoff2, Tensor coordinates={});
+
+    // Optional native_cuda bridge. Only the C++ resident loop has access to
+    // these launches. The Python preparation owns the corresponding modules.
+    bool hotpp_bridge_matches(const Tensor& positions, const Tensor& cell) const {
+        if(r.data_ptr()!=positions.data_ptr() || h.data_ptr()!=cell.data_ptr() ||
+           !r.is_same(positions) || !h.is_same(cell)) return false;
+        for(const char* name:{"hotpp_count","hotpp_native_pack","hotpp_state","hotpp_geometry","hotpp_publish"})
+            if(!kernels.count(name) || !kernels.at(name)) return false;
+        return true;
+    }
+    template<class... Args> void hotpp_check(const char* name,Args... args) {
+        launch(name,unsigned((std::max<int64_t>(3*n,9)+255)/256),256,0,n,args...);
+    }
     void select();
     std::vector<Tensor> candidates() const {return {src,dst,images,rows};}
     std::vector<Tensor> packet() const {return {pairs_,mask_,count_};}

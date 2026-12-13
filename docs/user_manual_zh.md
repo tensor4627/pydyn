@@ -75,8 +75,23 @@ provider = OptimizedMiaoForceModel(
 )
 ```
 
-需要安装支持所选参数的 HotPP。补偿式矩阵乘法要求 `flash` 或 `fused`。
-续跑时保持后端名称和精度选项与存档时一致。
+HotPP Native CUDA 是可选后端。默认仍为 `fast`，PyDyn 使用固定输入缓冲区时，
+`backend="auto"` 直接选择 Flash。仅显式指定 `native_cuda` 时才加载该后端。
+使用 Flash resident 仍需编译 PyDyn 自身的设备扩展。
+
+安装支持原生 CUDA 后端的 HotPP 和含 nvcc 的 CUDA 工具包后，短程 MiaoNet 的冻结模型
+可选择 `backend="native_cuda"`。默认 `radial_table=False, compensated=False`，
+直接在 CUDA 上计算 Bessel 基函数和径向网络。通用示例中用 `--backend native_cuda`
+选择该后端。需要插值时另加 `--inline-radial` 或设置 `radial_table="inline"`。
+该后端不接受 `radial_table=True` 和 `fuse_radial=True`。
+另加 `--resident` 要求使用原生常驻积分循环。
+不带偏置的 native_cuda 常驻执行默认启用 `native_bridge=True`。扩展支持时会合并
+输入输出复制和校验，准备报告的 `hotpp_native_bridge` 与 `hotpp_native_bridge_reason`
+会注明实际选择和原因。设置 `native_bridge=False` 可使用原有的图重放接口。
+当扩展支持且九个晶胞分量均未改变时，默认复用已验证的晶胞信息。准备报告的
+`hotpp_cell_cache` 和 `hotpp_cell_cache_reason` 记录选择和原因。可用
+`native_cell_cache=False` 单独关闭此优化。每次更新几何仍检查坐标和物理边。
+续跑时保持后端名称、插值和精度选项与存档时一致。
 用 `--checkpoint-every 1000` 定期存档，续跑加 `--resume previous/latest.npz --outdir new-run`，
 保持模型选项相同，步数表示新增步数。请使用新的输出目录。
 

@@ -4,26 +4,91 @@
 #include <torch/csrc/utils/pybind.h>
 namespace py=pybind11;
 
-void NativeNeighbors::prepare(bool check_sampling_cell) {
-    if(!torch::isfinite(r).all().item<bool>() || !torch::isfinite(h).all().item<bool>())
+void NativeNeighbors::prepare(bool check_sampling_cell, Tensor hotpp_status, bool cache_cell,
+                              bool fuse_displacement) {
+    bool reuse=false,checked_displacement=false,exceeded=false;
+    if(cache_cell) {
+        TORCH_CHECK(!check_sampling_cell && hotpp_status.defined(), "Expected unbiased HotPP native bridge");
+        hotpp_status.zero_();
+        const auto& last=hotpp_cell.device;
+        // A hit for the last validated cell alone cannot certify the Verlet
+        // reference. Compare the two owned CPU boxes first. The CUDA check
+        // below also compares all nine entries of the *current* device box.
+        double threshold2=0.;
+        if(fuse_displacement && last.defined() && ref_r.defined() && skin>0. &&
+           torch::equal(ref_box,hotpp_cell.host)) {
+            const double guard=64*std::numeric_limits<double>::epsilon()*
+                std::max({cutoff+skin,hotpp_cell.magnitude,1.});
+            // Preserve the subtraction rounding of the stretch=1 branch.
+            const double remaining=(cutoff+skin)-cutoff;
+            if(remaining>guard) {
+                const double threshold=(remaining-guard)/2.;
+                threshold2=threshold*threshold;
+            }
+        }
+        const bool combined=threshold2>0. && std::isfinite(threshold2);
+        if(combined)
+            launch("hotpp_displacement_geometry",unsigned((std::max<int64_t>(n,9)+255)/256),
+                   256,0,n,r.data_ptr<double>(),h.data_ptr<double>(),last.data_ptr<double>(),
+                   ref_r.data_ptr<double>(),threshold2,hotpp_status.data_ptr<int>());
+        else
+            hotpp_check("hotpp_cell_geometry",r.data_ptr<double>(),h.data_ptr<double>(),
+                        last.defined()?last.data_ptr<double>():nullptr,hotpp_status.data_ptr<int>());
+        const int flags=hotpp_status.item<int>();
+        if(flags&1)throw std::invalid_argument("Geometry must be finite");
+        reuse=last.defined() && !(flags&2);
+        if(combined && reuse) {
+            if(flags&8) {
+                ++displacement_uncertain; // Original Torch reduction below.
+            } else {
+                checked_displacement=true;
+                exceeded=(flags&4)!=0;
+                ++displacement_hits;
+            }
+        }
+    } else if(hotpp_status.defined()) {
+        hotpp_status.zero_();
+        hotpp_check("hotpp_geometry",r.data_ptr<double>(),h.data_ptr<double>(),
+                    static_cast<double*>(nullptr),static_cast<double*>(nullptr),hotpp_status.data_ptr<int>());
+        if(hotpp_status.item<int>())throw std::invalid_argument("Geometry must be finite");
+    } else if(!torch::isfinite(r).all().item<bool>() || !torch::isfinite(h).all().item<bool>())
         throw std::invalid_argument("Geometry must be finite");
-    auto box=h.cpu();auto det=torch::linalg_det(box).item<double>();
-    if(!std::isfinite(det) || det<=0 || torch::linalg_cond(box).item<double>()>1.e12)
-        throw std::invalid_argument("Cell must be finite, right-handed and well-conditioned");
-    auto inverse=torch::linalg_inv(box);auto height=heights(inverse);
-    auto contiguous_box=box.contiguous();auto hp=contiguous_box.data_ptr<double>();
-    if(check_sampling_cell)for(int a=0;a<3;++a){int b=(a+1)%3,c=(a+2)%3;
-        double x=hp[3*b+1]*hp[3*c+2]-hp[3*b+2]*hp[3*c+1];
-        double y=hp[3*b+2]*hp[3*c]-hp[3*b]*hp[3*c+2];
-        double z=hp[3*b]*hp[3*c+1]-hp[3*b+1]*hp[3*c];
-        if(det/std::sqrt((x*x+y*y)+z*z)<=2*sampling)throw std::invalid_argument("Cell heights must be > 2 * neighbor_rc");
+    Tensor box,inverse,height;
+    if(reuse) {
+        box=hotpp_cell.host;
+        inverse=hotpp_cell.inverse;
+        inv=hotpp_cell.device_inverse;
+        height=hotpp_cell.height;
+        ++cell_hits;
+    } else {
+        box=h.cpu();
+        const auto det=torch::linalg_det(box).item<double>();
+        if(!std::isfinite(det) || det<=0 || torch::linalg_cond(box).item<double>()>1.e12)
+            throw std::invalid_argument("Cell must be finite, right-handed and well-conditioned");
+        inverse=torch::linalg_inv(box);
+        height=heights(inverse);
+        auto contiguous_box=box.contiguous();auto hp=contiguous_box.data_ptr<double>();
+        if(check_sampling_cell)for(int a=0;a<3;++a){int b=(a+1)%3,c=(a+2)%3;
+            double x=hp[3*b+1]*hp[3*c+2]-hp[3*b+2]*hp[3*c+1];
+            double y=hp[3*b+2]*hp[3*c]-hp[3*b]*hp[3*c+2];
+            double z=hp[3*b]*hp[3*c+1]-hp[3*b+1]*hp[3*c];
+            if(det/std::sqrt((x*x+y*y)+z*z)<=2*sampling)throw std::invalid_argument("Cell heights must be > 2 * neighbor_rc");
+        }
+        inv=inverse.contiguous().to(r.device());
+        if(cache_cell) {
+            // Copy from the validated CPU snapshot, not the caller's mutable h.
+            hotpp_cell=CellCache{box,box.to(r.device()),inverse,inv,height,absmax(box)};
+            ++cell_refreshes;
+        }
     }
-    inv=inverse.contiguous().to(r.device());
-    bool expired=!ref_r.defined() || skin==0.;
-    if(!expired) {
+    // Always evaluate displacement and deformation against the build state.
+    // Equal consecutive boxes do not imply unchanged positions or topology.
+    bool expired=!ref_r.defined() || skin==0. || exceeded;
+    if(!expired && !checked_displacement) {
         bool changed=!torch::equal(ref_box,box);
-        double basic_guard=64*std::numeric_limits<double>::epsilon()*std::max({cutoff+skin,absmax(box),1.});
-        double guard=64*std::numeric_limits<double>::epsilon()*std::max({cutoff+skin,absmax(box),roundoff,1.});
+        const double magnitude=cache_cell?hotpp_cell.magnitude:absmax(box);
+        double basic_guard=64*std::numeric_limits<double>::epsilon()*std::max({cutoff+skin,magnitude,1.});
+        double guard=64*std::numeric_limits<double>::epsilon()*std::max({cutoff+skin,magnitude,roundoff,1.});
         if(changed && cell_policy==2)expired=true;
         else if(changed && cell_policy==0 && reference_single_image && (height>2*(cutoff+skin+guard)).all().item<bool>()) {
             double remaining=skin-corner_motion(ref_box,box);
@@ -48,16 +113,16 @@ void NativeNeighbors::prepare(bool check_sampling_cell) {
             }
         }
     }
-    if(expired)rebuild(box,inverse);
+    if(expired)rebuild(box,inverse,cache_cell?height:Tensor{});
     ++refreshes;
 }
 
-void NativeNeighbors::rebuild(const Tensor& box,const Tensor& inverse) {
+void NativeNeighbors::rebuild(const Tensor& box,const Tensor& inverse,const Tensor& cached_height) {
     roundoff=std::max({absmax(r),absmax(box),cutoff+skin,1.});
     double radius=std::nextafter(cutoff+skin+64*std::numeric_limits<double>::epsilon()*roundoff,
                                 std::numeric_limits<double>::infinity());
     if(!std::isfinite(radius*radius))throw std::invalid_argument("Unrepresentable neighbor radius");
-    auto height=heights(inverse);
+    auto height=cached_height.defined()?cached_height:heights(inverse);
     reference_single_image=(height>2*radius).all().item<bool>();
     auto fractional=torch::matmul(r,inv);auto winding=longs({n,3});auto flag=ints({});flag.zero_();
     launch("wind",(3*n+255)/256,256,0,fractional.data_ptr(),int64_t(3*n),7,winding.data_ptr(),flag.data_ptr());
@@ -103,7 +168,7 @@ void NativeNeighbors::rebuild(const Tensor& box,const Tensor& inverse) {
 
 // Keep integer image multiplicity and candidate order, including multiple
 // images of a single atom. Check capacity before writing the captured inputs.
-void NativeNeighbors::stage_hotpp(Tensor i, Tensor j, Tensor offsets, double cutoff2) {
+bool NativeNeighbors::stage_hotpp(Tensor i, Tensor j, Tensor offsets, double cutoff2, Tensor coordinates) {
     const auto edges=dst.numel(), limit=i.numel();
     const auto blocks=[](int64_t count){return unsigned((count+255)/256);};
     TORCH_CHECK(edges<=INT_MAX && limit<=INT_MAX, "HotPP edge range exceeds int32");
@@ -113,13 +178,27 @@ void NativeNeighbors::stage_hotpp(Tensor i, Tensor j, Tensor offsets, double cut
         launch("hotpp_count",blocks(edges),256,0,edges,src.data_ptr(),dst.data_ptr(),
                images.data_ptr(),r.data_ptr(),h.data_ptr(),cutoff2,prefix.data_ptr());
     prefix=prefix.cumsum(0);
-    auto active=prefix[edges].item<int64_t>();
-    TORCH_CHECK(active<=limit, "HotPP resident edge capacity exceeded (",active," > ",limit,
-                "). Restore a complete checkpoint and prepare with a larger resident_edge_capacity.");
-    launch("hotpp_pack",blocks(std::max(edges,limit)),256,0,edges,limit,active,n,
-           src.data_ptr(),dst.data_ptr(),images.data_ptr(),h.data_ptr(),prefix.data_ptr(),
-           i.data_ptr<int64_t>(),j.data_ptr<int64_t>(),offsets.data_ptr<float>(),
-           float(std::sqrt(cutoff2)+1.0));
+    // Each candidate contributes either 0 or 1. Re-evaluate this bound for
+    // every rebuilt list, independently of the preceding physical edge count.
+    const bool read_count=!coordinates.defined() || edges>limit;
+    int64_t active=0;
+    if(read_count) {
+        active=prefix[edges].item<int64_t>();
+        TORCH_CHECK(active>=0 && active<=limit, "HotPP resident edge capacity exceeded (",active," > ",limit,
+                    "). Restore a complete checkpoint and prepare with a larger resident_edge_capacity.");
+    }
+    if(coordinates.defined()) {
+        launch("hotpp_native_pack",blocks(std::max({edges,limit,n})),256,0,edges,limit,n,
+               src.data_ptr(),dst.data_ptr(),images.data_ptr(),h.data_ptr(),prefix.data_ptr(),
+               i.data_ptr<int64_t>(),j.data_ptr<int64_t>(),offsets.data_ptr<float>(),
+               float(std::sqrt(cutoff2)+1.0),r.data_ptr<double>(),coordinates.data_ptr<float>());
+    } else {
+        launch("hotpp_pack",blocks(std::max(edges,limit)),256,0,edges,limit,active,n,
+               src.data_ptr(),dst.data_ptr(),images.data_ptr(),h.data_ptr(),prefix.data_ptr(),
+               i.data_ptr<int64_t>(),j.data_ptr<int64_t>(),offsets.data_ptr<float>(),
+               float(std::sqrt(cutoff2)+1.0));
+    }
+    return read_count;
 }
 
 void NativeNeighbors::select() {

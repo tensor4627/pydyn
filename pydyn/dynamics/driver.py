@@ -288,6 +288,14 @@ class Simulation(CheckpointDriver):
                 "native_fragments": [],
                 "python_boundaries": [],
                 "readback_boundaries": [],
+                "hotpp_native_bridge": False,
+                "hotpp_native_bridge_reason": "no resident HotPP graph",
+                "hotpp_cell_cache_abi": None,
+                "hotpp_cell_cache": False,
+                "hotpp_cell_cache_reason": "no resident HotPP graph",
+                "hotpp_displacement_abi": None,
+                "hotpp_displacement": False,
+                "hotpp_displacement_reason": "no resident HotPP graph",
                 "buffer_bytes": 0,
                 "prepare_seconds": time.perf_counter() - start,
             }
@@ -311,6 +319,13 @@ class Simulation(CheckpointDriver):
                 "neighbor validity/rebuild/allocation",
                 "HotPP active edge count and finite outputs" if hotpp else "NEP allocation status",
             ]
+            if hotpp and hotpp.bridge:
+                readback_boundaries[1] = "HotPP grouped status and active edge count when candidates exceed capacity"
+                native_fragments.append("HotPP native_cuda I/O bridge")
+                if hotpp.cell_cache:
+                    native_fragments.append("HotPP validated cell reuse")
+                    if hotpp.displacement:
+                        native_fragments.append("HotPP fixed-cell Verlet check")
             if plan.resident_execution.binding.cv_size:
                 readback_boundaries.extend(["dynamic sampling pair count", "sampling output and commit validation"])
         else:
@@ -324,6 +339,17 @@ class Simulation(CheckpointDriver):
             "fallbacks": list(plan.fallbacks),
             "backend": plan.backend,
             "resident_edge_capacity": native.hotpp.capacity if has_native_loop and native.hotpp else None,
+            "hotpp_native_bridge": bool(has_native_loop and native.hotpp and native.hotpp.bridge),
+            "hotpp_native_bridge_reason": (native.hotpp.bridge_reason if has_native_loop and native.hotpp
+                                           else "no resident HotPP graph"),
+            "hotpp_cell_cache_abi": native.hotpp.cell_cache_abi if has_native_loop and native.hotpp else None,
+            "hotpp_cell_cache": bool(has_native_loop and native.hotpp and native.hotpp.cell_cache),
+            "hotpp_cell_cache_reason": (native.hotpp.cell_cache_reason if has_native_loop and native.hotpp
+                                        else "no resident HotPP graph"),
+            "hotpp_displacement_abi": native.hotpp.displacement_abi if has_native_loop and native.hotpp else None,
+            "hotpp_displacement": bool(has_native_loop and native.hotpp and native.hotpp.displacement),
+            "hotpp_displacement_reason": (native.hotpp.displacement_reason if has_native_loop and native.hotpp
+                                          else "no resident HotPP graph"),
             "execution_type": getattr(plan, "execution_type", "fallback"),
             "native_fragments": native_fragments,
             "python_boundaries": python_boundaries,

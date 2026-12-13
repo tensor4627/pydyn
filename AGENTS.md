@@ -338,14 +338,23 @@
 
 
 - The native HotPP replay ABI is independent of the operator plan and NEP ABI.
+  Only explicit native_cuda requests may probe or load HotPP's native library.
+  Keep staged auto on Flash and native-only tests out of default sampling collection.
   Freeze compensated projections in resident signatures and distinguish
   enabled compensation in physical IDs and checkpoint identity. Preserve
   legacy disabled identities and omit the optional keyword when disabled.
   Keep the exact built-in staged provider, checked shared full view and model
   identity guards. Capture a private replay on independent geometry, own it
   through the last launch and allow checked observer inference to recapture
-  independently. Compact all current FP64 physical image edges stably, pad
+  independently. Native CUDA replay uses fresh_native() and keeps the private
+  executable owner alive. Validate its handle and buffer identities at chunk
+  boundaries. Compact all current FP64 physical image edges stably, pad
   every unused slot beyond cutoff and reject overflow before input writes.
+  Only omit the count readback if the current candidate count proves the
+  bound. Group checks within their existing boundaries only. Keep optional
+  native I/O independent of biased execution and restart identity.
+  Reuse validated cell metadata only on a complete FP64 device comparison.
+  Keep the most recent validated cell separate from the Verlet build reference.
   Copy results into owned FP64 buffers. Never serialize CUDA graph handles.
   Rebuild after restore and verify energy, force and virial against same-weight
   FP64 inference with independently generated ASE neighbors.
