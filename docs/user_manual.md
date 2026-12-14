@@ -76,49 +76,48 @@ in Å, momenta in amu·Å/ps, and velocities in Å/ps when available.
 
 ## Accelerated HotPP quick start
 
-On a Linux x86-64 GPU node, provide CPython 3.10–3.12 with venv, ensurepip and headers,
-CUDA Toolkit 12.8 with nvcc, a compatible NVIDIA driver and visible GPU, g++,
-make and curl. From the root of this branch run
+Use Linux x86-64, a compatible NVIDIA driver, CUDA Toolkit with nvcc, GCC
+with g++, curl and flock. Load the desired modules first. The installer
+prefers nvcc on PATH, then CUDA_HOME. It uses CPython 3.10–3.12 with venv,
+ensurepip and headers, or fetches Python 3.10 if needed. Set `PYTHON` to
+select an interpreter. Without a system Python, specify the target GPU.
+On a connected GPU node run `bash install.sh` and source the path printed
+after `Ready`.
+
+| Target | Toolkit | Resident checks |
+|---|---|---|
+| P100, V100 | Prefer 12.6 | Experimental Native CUDA with cu126 |
+| 2080 Ti, T4 | 12.6, 12.8, 12.9 | Experimental Native CUDA |
+| A100, A800, 3090, 4090, H100, H200 | 12.6, 12.8, 12.9 | Flash and Native CUDA |
+| B100, B200, 5090 | 12.8, 12.9 | Flash and Native CUDA |
+
+For P100 and V100 with nvcc 12.8 or 12.9, the installer selects the cu126
+Torch wheel. This mixed-minor combination requires on-device validation.
+For pre-Ampere runs use `--resident --backend native_cuda --no-compile`
+without compensation. Installation checks do not override your run script.
 
 ```bash
-bash install.sh
-source .venv/activate-pydyn
-```
-
-The installer tries `python3`, `python`, then versioned interpreters on PATH.
-If none qualify and uv is available, it tries to install user-level Python 3.10.
-Select a specific interpreter with `PYTHON=python3.10 bash install.sh`. Choose
-a fresh `PYDYN_ENV` to change Python versions.
-
-On clusters without compute-node internet access, use the same Linux environment
-and shared paths for the checkout, Python installation, venv and caches
-(`XDG_CACHE_HOME`, `UV_CACHE_DIR`) on both nodes.
-
-```bash
-# Connected login node, no CUDA or GPU required
-bash install.sh --prepare
-# Allocated GPU node with the same Python module, CUDA and compiler loaded
+# Login node with internet access, no GPU needed
+bash install.sh --plan --gpu H100 --cuda 12.9
+bash install.sh --prepare --gpu H100 --cuda 12.9
+# Allocated GPU node after loading CUDA 12.9 and GCC
 bash install.sh --offline
-source .venv/activate-pydyn
+source workspace/hotpp-envs/cuda129-cu129-sm90/activate-pydyn
 ```
 
-Later jobs can load the same modules and source the activation file. Use
-separate environments for different GPU architectures and avoid concurrent
-installation into a shared environment.
+Replace H100 with the target name or SM (e.g. sm_90). Share the checkout,
+Python installation and environment under identical paths. The environment
+contains the HotPP source snapshot. Use `HOTPP_SOURCE` only for trusted local
+source during preparation or online installation. The default archive is
+checksum verified. Use `PYDYN_ENV_ROOT` for a shared environment directory or
+`PYDYN_ENV` for a specific new environment. Existing legacy .venv directories
+are left untouched. Choose one architecture per allocation and respect the
+scheduler's CUDA_VISIBLE_DEVICES. Reuse the same modules for later jobs.
 
-The script verifies a pinned HotPP archive, installs CUDA PyTorch and CuPy
-and builds PyDyn wheels for all visible GPU architectures. On the first GPU
-it checks Flash and Native CUDA resident NPT graph replays and compares energy,
-forces and virial against an independent FP64 calculation using the same
-temporary GaN test weights. Look for two `PASS` lines and `Ready`. Native CUDA
-builds and caches its library per architecture on first use. Validate your
-own weights separately before production.
-
-Set `PYDYN_ENV=$HOME/venvs/pydyn` before the command to select a new directory
-and source its `activate-pydyn` in each shell. Use `CUDA_VISIBLE_DEVICES` to
-restrict GPU selection and `CUDA_HOME` to select the toolkit. Setting
-`HOTPP_SOURCE=../HotPP` uses trusted local sources and skips archive verification.
-Rerun the installer after source edits. Ordinary PyDyn use can skip this setup.
+Checks run on the first visible GPU and compare resident NPT graph replays
+with an independent FP64 energy, force and virial calculation using temporary
+GaN test weights. Expect one PASS per selected backend and Ready. Validate
+production weights separately. Rerun installation after source changes.
 
 The [H–He NPT example](../examples/dynamics/npt-hotpp-hhe/README.md)
 requires resident Flash, accepts temperature in K and pressure in GPa,
