@@ -1397,7 +1397,9 @@ C++ 保留图的所有者，释放前等待最后一次重放事件完成。观�
 Native CUDA 的坐标和镜像偏移须匹配捕获图的几何精度。旧版使用 FP32；
 FP64 需要 `hotpp_geometry64_abi = 1`，普通回放和原生桥接都使用对应精度的打包内核，
 在模型计算相对位移之前保留双精度。安装 wheel 后，在源码目录外用 `python -I`
-运行 `tests/gpu_checks/installed_hotpp.py` 即可验证两个后端，无需私人权重。
+运行 `tests/gpu_checks/installed_hotpp.py`。所有目标均检查 Native CUDA，仅 SM80 及以上
+额外检查编译版 Flash。无卡可用 `bash tests/hotpp_install.sh` 验证配置选择。
+交叉编译成功不能证明对应卡上的运行兼容性。
 
 原生近邻服务按当前坐标、晶胞和整数镜像以 FP64 计算距离，按候选顺序筛选严格小于截断的边，
 常规路径回读边数。不带偏置的 native_cuda 常驻路径可使用 `hotpp_native_bridge_abi = 1`，

@@ -1649,7 +1649,10 @@ dtype. Legacy buffers use FP32. FP64 requires `hotpp_geometry64_abi = 1` and
 matching pack kernels in both bridge and ordinary replay. Keep displacement
 inputs in FP64 until the model performs the subtraction. Run
 `tests/gpu_checks/installed_hotpp.py` with `python -I` against installed
-wheels outside the checkout to verify both backends without private weights.
+wheels outside the checkout. Check Native CUDA on all supported targets,
+and compiled Flash only for SM80 and newer. Run `bash tests/hotpp_install.sh`
+to check the selection matrix without GPU access. Cross-compilation alone
+does not establish runtime compatibility.
 
 The native neighbor service computes current FP64 integer-image distances,
 compacts strict-cutoff edges in candidate order, and normally reads back their count.

@@ -59,44 +59,41 @@ fresh.run(5000 - fresh.step_count)
 
 ## 加速 HotPP 简明教程
 
-在 Linux x86-64 集群上可直接安装，无需 Windows 或 WSL。先在已分配的 GPU 节点上
-加载 CUDA Toolkit 12.8（含 nvcc）、兼容的 g++ 和 CPython 3.10–3.12（含 venv、
-ensurepip 和开发头文件）。还需可用的 NVIDIA 驱动、make 和 curl。在本分支根目录运行
+在 Linux x86-64 上准备兼容的 NVIDIA 驱动、CUDA Toolkit、GCC（含 g++）、curl 和 flock。
+脚本先检查 PATH 中的 nvcc，再检查 CUDA_HOME。使用带 venv、ensurepip 和开发头文件的
+CPython 3.10–3.12，可通过 `PYTHON` 指定。若系统没有 Python，请用 `--gpu` 指定型号，
+联网准备时脚本可下载 Python 3.10。在联网 GPU 节点直接运行 `bash install.sh`，
+成功后执行 `Ready` 行给出的激活命令。
+
+| 目标卡 | CUDA Toolkit | 常驻验收 |
+|---|---|---|
+| P100、V100 | 推荐 12.6 | 实验性 Native CUDA，使用 cu126 |
+| 2080 Ti、T4 | 12.6、12.8、12.9 | 实验性 Native CUDA |
+| A100、A800、3090、4090、H100、H200 | 12.6、12.8、12.9 | Flash 和 Native CUDA |
+| B100、B200、5090 | 12.8、12.9 | Flash 和 Native CUDA |
+
+P100 和 V100 加载 nvcc 12.8 或 12.9 时仍使用 cu126 的 PyTorch，跨小版本组合需要上卡验证。
+早于 Ampere 的卡运行示例时请指定 `--resident --backend native_cuda --no-compile`，
+关闭 compensated。安装验收不会修改生产脚本参数。
 
 ```bash
-bash install.sh
-source .venv/activate-pydyn
-```
-
-脚本优先探测 PATH 中的 `python3`、`python`，再尝试带版本号的解释器。找不到时，如有
-`uv`，会尝试安装用户级 Python 3.10。指定解释器可用 `PYTHON=python3.10 bash install.sh`。
-已有环境会沿用原 Python 版本，换版本请指定新的 `PYDYN_ENV`。
-
-如果计算节点无法联网，可分两步完成。登录节点和计算节点需要使用相同的 Linux 环境，
-并共享源码、Python 安装路径、虚拟环境和缓存目录（包括 `XDG_CACHE_HOME` 和 `UV_CACHE_DIR`）。
-
-```bash
-# 联网的登录节点，无需 GPU 和 CUDA 工具包
-bash install.sh --prepare
-# 已分配的 GPU 节点，加载相同的 Python 模块及 CUDA、编译器后执行
+# 登录节点，有网络即可
+bash install.sh --plan --gpu H100 --cuda 12.9
+bash install.sh --prepare --gpu H100 --cuda 12.9
+# 已分配的计算节点，加载 CUDA 12.9 和 GCC
 bash install.sh --offline
-source .venv/activate-pydyn
+source workspace/hotpp-envs/cuda129-cu129-sm90/activate-pydyn
 ```
 
-首次安装完成后，后续作业加载相同模块并激活环境即可。在不同 GPU 架构的节点上首次安装时，
-建议分别指定环境目录。不要从多个作业同时写入同一环境。
+把 H100 换成目标型号或架构编号（如 sm_90）。两个节点需通过相同绝对路径共享仓库、
+Python 和虚拟环境。准备阶段会将 HotPP 源码存入环境，默认校验下载文件。可在联网安装
+或准备时用 `HOTPP_SOURCE` 指定可信本地源码。用 `PYDYN_ENV_ROOT` 指定共享环境根目录，
+或用 `PYDYN_ENV` 指定新的独立环境。旧的 .venv 不受影响。每次申请同一架构的 GPU，
+遵守调度器的 CUDA_VISIBLE_DEVICES 设置，后续作业加载相同模块并激活环境。
 
-脚本下载并校验指定版本的 HotPP，安装 CUDA 版 PyTorch 和 CuPy，按所有可见 GPU
-的计算能力编译 PyDyn。在第一张可见 GPU 上，脚本用同一份临时 GaN 测试权重分别跑
-Flash 和 Native CUDA 常驻 NPT，核对 CUDA Graph 回放以及能量、力、维里与 FP64
-参考结果的误差。看到两行 `PASS` 和 `Ready` 后再使用。Native CUDA 首次使用某个
-架构时会自动编译并缓存。测试无需用户模型，生产前仍需验证实际权重。
-
-已有其他虚拟环境时可用 `PYDYN_ENV=$HOME/venvs/pydyn bash install.sh`，
-随后执行 `source "$HOME/venvs/pydyn/activate-pydyn"`。新终端也需激活。
-用 `CUDA_VISIBLE_DEVICES` 选择 GPU，用 `CUDA_HOME` 指定工具包。
-可用 `HOTPP_SOURCE=../HotPP` 改用自己信任的本地源码，此时跳过下载和版本校验。
-安装的是 wheel，源码改动后需重新执行安装。普通 PyDyn 用户可跳过此流程。
+脚本在第一张可见 GPU 上用临时 GaN 测试权重跑常驻 NPT，核对图重放和能量、力、维里的
+FP64 参考结果。每个选中的后端应输出一行 PASS，最后输出 Ready。生产前请验证实际模型。
+源码修改后需重新安装。
 
 [H–He NPT 样例](../examples/dynamics/npt-hotpp-hhe/README.md) 要求 Flash 常驻执行。
 用 `--temperature-K` 和 `--pressure-GPa` 指定温压，`--stop-after-equil` 在平衡终点存档，

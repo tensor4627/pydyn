@@ -16,7 +16,7 @@ from pydyn.neighbors import libneighbor
 
 
 def check_backend(helpers, weights, backend):
-    sim, provider = helpers["make"](weights, backend, npt=True, compile_model=True)
+    sim, provider = helpers["make"](weights, backend, npt=True, compile_model=backend == "flash", compensated=False)
     report = sim.prepare(backend="device")
     if (report["execution_type"] != "resident" or provider.runtime.backend != backend
             or f"HotPP {backend} CUDA Graph" not in report["native_fragments"]):
@@ -60,7 +60,9 @@ def main():
     helpers = runpy.run_path(str(Path(__file__).with_name("hotpp_resident.py")))
     with TemporaryDirectory() as directory:
         weights = helpers["_save_weights"](Path(directory), 64)
-        for backend in ("flash", "native_cuda"):
+        major, _ = torch.cuda.get_device_capability()
+        backends = ("flash", "native_cuda") if major >= 8 else ("native_cuda",)
+        for backend in backends:
             print(f"Checking {backend} ...", flush=True)
             check_backend(helpers, weights, backend)
             gc.collect()
